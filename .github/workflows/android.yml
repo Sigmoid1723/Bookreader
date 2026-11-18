@@ -23,6 +23,10 @@ jobs:
         with:
           name: bookreader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Fetch offline speech engine for emulator tests
+        run: |
+          curl -fsSL --retry 3 https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-1.52.0-signed.apk -o "$RUNNER_TEMP/espeak.apk"
+          echo "741b46abf84d843f9b0cce80136f60ffee9b9fe591601b9701aa2a9ff99c9ddf  $RUNNER_TEMP/espeak.apk" | sha256sum --check
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -30,9 +34,15 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
-          script: ./gradlew :app:connectedDebugAndroidTest
+          script: |
+            adb install "$RUNNER_TEMP/espeak.apk"
+            adb shell settings put secure tts_default_synth com.reecedunn.espeak
+            adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
+            ./gradlew :app:connectedDebugAndroidTest || { adb logcat -d -t 2000 > emulator.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: instrumentation-results
-          path: app/build/reports/androidTests/
+          path: |
+            app/build/reports/androidTests/
+            emulator.log

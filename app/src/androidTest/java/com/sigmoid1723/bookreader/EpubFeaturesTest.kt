@@ -1,0 +1,170 @@
+package com.sigmoid1723.bookreader
+
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.core.view.children
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiSelector
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.preferences.Theme
+
+@RunWith(AndroidJUnit4::class)
+class EpubFeaturesTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext.applicationContext as BookreaderApp
+    private val device = UiDevice.getInstance(instrumentation)
+
+    private fun fixture(name: String): Book {
+        val local = File(app.cacheDir, name)
+        instrumentation.context.assets.open(name).use { input -> local.outputStream().use { input.copyTo(it) } }
+        return runBlocking { app.library.import(Uri.fromFile(local)) }
+    }
+
+    private fun open(book: Book): ActivityScenario<ReaderActivity> =
+        ActivityScenario.launch(Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
+
+    private fun tap(label: String) {
+        val target = device.findObject(UiSelector().text(label))
+        assertTrue("Missing $label", target.waitForExists(15_000))
+        assertTrue("Could not tap $label", target.click())
+    }
+
+    private fun await(description: String, condition: () -> Boolean) {
+        val end = android.os.SystemClock.elapsedRealtime() + 30_000
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            if (condition()) return
+            Thread.sleep(150)
+        }
+        fail(description)
+    }
+
+    private fun views(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) view.children.forEach { yieldAll(views(it)) }
+    }
+
+    private fun visibleContent(scene: ActivityScenario<ReaderActivity>, script: String) {
+        val result = AtomicBoolean(false)
+        await("Expected visible EPUB content: $script") {
+            scene.onActivity { activity ->
+                views(activity.window.decorView).filterIsInstance<WebView>().filter { it.isShown }.forEach {
+                    it.evaluateJavascript(script) { value -> if (value == "true") result.set(true) }
+                }
+            }
+            result.get()
+        }
+    }
+
+    @Test fun epub2ContentsAndPassageSurviveReflowAndReopen() {
+        val book = fixture("harbour.epub")
+        val original = Appearance.load(app)
+        Appearance().save(app)
+        var anchor = 18
+        fun berthVisible(number: Int) = """Array.from(document.getElementById('berth$number')?.getClientRects() || [])
+            .some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight)"""
+        try {
+            open(book).use { scene ->
+                tap("Chapters")
+                tap("East wharf")
+                visibleContent(scene, berthVisible(18))
+                await("Missing saved wharf passage") {
+                    val locator = runBlocking { app.library.books.find(book.id)?.locator } ?: return@await false
+                    val highlight = JSONObject(locator).optJSONObject("text")?.optString("highlight").orEmpty()
+                    val berth = Regex("At berth ([0-9]+)").find(highlight)?.groupValues?.get(1)?.toIntOrNull()
+                    if (berth != null && berth in 10..18) anchor = berth
+                    berth != null && berth in 10..18
+                }
+                tap("Appearance")
+                assertTrue(device.findObject(UiSelector().description("Increase font size")).click())
+                tap("Sepia")
+                tap("Apply")
+                await("Reader did not apply font and theme") {
+                    var applied = false
+                    scene.onActivity {
+                        val settings = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
+                            .firstOrNull()?.settings?.value
+                        applied = settings?.theme == Theme.SEPIA && settings.fontSize == 1.25
+                    }
+                    applied
+                }
+                // Reflow may move adjacent paragraphs; the previously visible passage should remain on screen.
+                visibleContent(scene, berthVisible(anchor))
+            }
+            open(book).use { scene ->
+                visibleContent(scene, berthVisible(anchor))
+            }
+            assertEquals(Appearance(125, Theme.SEPIA), Appearance.load(app))
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun fixedLayoutEpubRenders() {
+        open(fixture("atlas.epub")).use { scene ->
+            visibleContent(scene, "document.body.innerText.includes('The north pier')")
+            assertFalse(device.findObject(UiSelector().text("Appearance")).exists())
+        }
+    }
+
+    @Test fun speechContinuesWithReaderClosedAndAcceptsMediaControls() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        var controller: MediaController? = null
+        try {
+            open(book).use {
+                tap("Chapters")
+                tap("The quay")
+                tap("Read aloud")
+                assertTrue(device.findObject(UiSelector().description("Increase speech speed")).click())
+                tap("Read from this page")
+                await("Engine did not play: ${ReadAloudService.state.value}") {
+                    check(ReadAloudService.state.value.status != SpeechStatus.ERROR) { ReadAloudService.state.value.toString() }
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
+            }
+            val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
+            val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
+            controller = media
+            val first = prefs.getString(book.id, null)
+            await("Speech did not advance after closing the reader") {
+                val saved = prefs.getString(book.id, null)
+                saved != null && first != saved && JSONObject(saved).getString("href") == "quay.xhtml"
+            }
+            instrumentation.runOnMainSync { media.pause() }
+            await("System pause failed") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
+            instrumentation.runOnMainSync { media.play() }
+            await("System play failed") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+            instrumentation.runOnMainSync { media.stop() }
+            await("System stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+            assertNotNull(prefs.getString(book.id, null))
+            open(book).use {
+                tap("Read aloud")
+                tap("Resume listening")
+                await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                tap("Stop listening")
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller?.release() }
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", oldSpeed).apply()
+        }
+    }
+}

@@ -26,6 +26,8 @@ import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
 import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +46,7 @@ class ReaderActivity : FragmentActivity() {
     private val library get() = (application as BookreaderApp).library
     private var book: Book? = null
     private var publication: Publication? = null
+    private var positionJob: Job? = null
     private var epub: EpubNavigatorFragment? = null
     private var pdf: PDFView? = null
     private lateinit var container: FrameLayout
@@ -121,16 +124,17 @@ class ReaderActivity : FragmentActivity() {
             val host = FragmentContainerView(this).apply { id = R.id.reader_container }
             container.addView(host)
             val initial = selected.locator?.let { Locator.fromJSON(JSONObject(it)) }
-            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial)
+            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial, initialPreferences = Appearance.load(this).preferences())
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
             epub = fragment
             supportFragmentManager.commitNow { add(host.id, fragment) }
             ready = true
-            lifecycleScope.launch {
+            positionJob = lifecycleScope.launch {
                 fragment.currentLocator.collect { locator ->
                     val progress = locator.locations.totalProgression
                     location = progress?.let { "${(it * 100).roundToInt()}%" } ?: ""
-                    library.books.savePosition(selected.id, locator.toJSON().toString(), progress)
+                    val visible = fragment.visiblePassage(locator)
+                    library.books.savePosition(selected.id, visible.toJSON().toString(), progress)
                 }
             }
         }
@@ -169,18 +173,35 @@ class ReaderActivity : FragmentActivity() {
                 }) { Text("Go") } },
                 dismissButton = { TextButton(onClick = { jumping = false }) { Text("Cancel") } })
         }
-        Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = ready && (pdf == null || page > 1), onClick = {
-                epub?.goBackward(true)
-                pdf?.jumpTo(page - 2, false)
-            }) { Text("Previous", color = Pine) }
-            if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages", color = Ink) }
-            else Text(location, color = Ink)
-            TextButton(enabled = ready && (pdf == null || page < pages), onClick = {
-                epub?.goForward(true)
-                pdf?.jumpTo(page, false)
-            }) { Text("Next", color = Pine) }
+        val opened = publication
+        val fragment = epub
+        val selected = book
+        Column {
+            if (ready && opened != null && fragment != null && selected != null) {
+                EpubTools(selected, opened, fragment) { appearance ->
+                    lifecycleScope.launch {
+                        positionJob?.cancelAndJoin()
+                        val locator = fragment.visiblePassage()
+                        library.books.savePosition(selected.id, locator.toJSON().toString(),
+                            fragment.currentLocator.value.locations.totalProgression)
+                        appearance.save(this@ReaderActivity)
+                        recreate()
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = ready && (pdf == null || page > 1), onClick = {
+                    epub?.goBackward(true)
+                    pdf?.jumpTo(page - 2, false)
+                }) { Text("Previous", color = Pine) }
+                if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages", color = Ink) }
+                else Text(location, color = Ink)
+                TextButton(enabled = ready && (pdf == null || page < pages), onClick = {
+                    epub?.goForward(true)
+                    pdf?.jumpTo(page, false)
+                }) { Text("Next", color = Pine) }
+            }
         }
     }
 

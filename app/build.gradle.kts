@@ -35,6 +35,8 @@ dependencies {
     val readiumVersion = "3.1.2"
     implementation("org.readium.kotlin-toolkit:readium-streamer:$readiumVersion")
     implementation("org.readium.kotlin-toolkit:readium-navigator:$readiumVersion")
+    implementation("org.readium.kotlin-toolkit:readium-navigator-media-tts:$readiumVersion")
+    implementation("androidx.media3:media3-session:1.7.1")
     implementation("org.readium.kotlin-toolkit:readium-adapter-pdfium-document:$readiumVersion")
     implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
