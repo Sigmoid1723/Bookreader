@@ -11,6 +11,9 @@ import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.github.barteksc.pdfviewer.PDFView
 import java.io.File
 import java.io.IOException
@@ -20,6 +23,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
+import org.readium.r2.navigator.Navigator
 
 @RunWith(AndroidJUnit4::class)
 class ReaderSmokeTest {
@@ -38,6 +43,14 @@ class ReaderSmokeTest {
         runBlocking {
             assertEquals(book.id, library.import(Uri.fromFile(file)).id)
             assertEquals(1, library.books.observeBooks().first().count { it.id == book.id })
+            // Start this fixture on chapter one even when repeating the suite on the same emulator.
+            val publication = library.open(library.file(book))
+            try {
+                val start = requireNotNull(publication.locatorFromLink(publication.readingOrder.first()))
+                library.books.savePosition(book.id, start.toJSON().toString(), 0.0)
+            } finally {
+                publication.close()
+            }
         }
         launch(book).use { scene ->
             val foundText = AtomicBoolean(false)
@@ -50,6 +63,22 @@ class ReaderSmokeTest {
                     }
                 }
                 foundText.get()
+            }
+            val device = UiDevice.getInstance(instrumentation)
+            requireNotNull(device.wait(Until.findObject(By.text("Next")), 10_000)).click()
+            eventually {
+                runBlocking { library.books.find(book.id)?.locator }
+                    ?.let { JSONObject(it).getString("href") } == "two.xhtml"
+            }
+        }
+        launch(book).use { scene ->
+            eventually {
+                var chapter: String? = null
+                scene.onActivity {
+                    val navigator = it.supportFragmentManager.fragments.filterIsInstance<Navigator>().firstOrNull()
+                    chapter = navigator?.currentLocator?.value?.href?.toString()
+                }
+                chapter == "two.xhtml"
             }
         }
     }
