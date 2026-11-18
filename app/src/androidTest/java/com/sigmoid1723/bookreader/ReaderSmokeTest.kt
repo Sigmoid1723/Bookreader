@@ -1,0 +1,120 @@
+package com.sigmoid1723.bookreader
+
+import android.content.Intent
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.core.view.children
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.github.barteksc.pdfviewer.PDFView
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ReaderSmokeTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext.applicationContext as BookreaderApp
+    private val library = app.library
+
+    @Test fun importAndRenderEpub() {
+        val file = File(app.cacheDir, "field-notes.epub")
+        instrumentation.context.assets.open(file.name).use { source ->
+            file.outputStream().use { source.copyTo(it) }
+        }
+        val book = runBlocking { library.import(Uri.fromFile(file)) }
+        assertEquals("Field Notes", book.title)
+        assertEquals("EPUB", book.format)
+        runBlocking {
+            assertEquals(book.id, library.import(Uri.fromFile(file)).id)
+            assertEquals(1, library.books.observeBooks().first().count { it.id == book.id })
+        }
+        launch(book).use { scene ->
+            val foundText = AtomicBoolean(false)
+            eventually {
+                scene.onActivity { activity ->
+                    activity.window.decorView.descendants().filterIsInstance<WebView>().forEach {
+                        it.evaluateJavascript("document.body.innerText") { text ->
+                            if (text.contains("Rain on the station roof")) foundText.set(true)
+                        }
+                    }
+                }
+                foundText.get()
+            }
+        }
+    }
+
+    @Test fun pdfOpensAndRestoresPage() {
+        val file = File(app.cacheDir, "platforms.pdf")
+        PdfDocument().use { document ->
+            for (i in 1..3) {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(360, 480, i).create())
+                page.canvas.drawText("Platform $i", 20f, 40f, Paint().apply { textSize = 20f })
+                document.finishPage(page)
+            }
+            file.outputStream().use(document::writeTo)
+        }
+        val book = runBlocking { library.import(Uri.fromFile(file)) }
+        assertEquals("PDF", book.format)
+        launch(book).use { scene ->
+            eventually {
+                var loaded = false
+                scene.onActivity {
+                    val viewer = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                    if (viewer?.pageCount == 3) {
+                        viewer.jumpTo(2, false)
+                        loaded = true
+                    }
+                }
+                loaded
+            }
+            eventually { runBlocking { library.books.find(book.id)?.locator == "3" } }
+        }
+        launch(book).use { scene ->
+            eventually {
+                var resumed = false
+                scene.onActivity {
+                    val viewer = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                    resumed = viewer?.pageCount == 3 && viewer.currentPage == 2
+                }
+                resumed
+            }
+        }
+    }
+
+    @Test fun invalidBookLeavesLibraryUnchanged() {
+        val file = File(app.cacheDir, "broken.epub").apply { writeText("unreadable") }
+        runBlocking {
+            val before = library.books.observeBooks().first()
+            assertThrows(IOException::class.java) { runBlocking { library.import(Uri.fromFile(file)) } }
+            assertEquals(before, library.books.observeBooks().first())
+        }
+    }
+
+    private fun launch(book: Book): ActivityScenario<ReaderActivity> =
+        ActivityScenario.launch(Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
+
+    private fun View.descendants(): Sequence<View> = sequence {
+        yield(this@descendants)
+        if (this@descendants is ViewGroup) children.forEach { yieldAll(it.descendants()) }
+    }
+
+    private fun eventually(check: () -> Boolean) {
+        val end = android.os.SystemClock.elapsedRealtime() + 30_000
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            if (check()) return
+            Thread.sleep(150)
+        }
+        fail("Reader did not reach the expected state within 30 seconds.")
+    }
+}

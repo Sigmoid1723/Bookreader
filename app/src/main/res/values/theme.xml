@@ -1,0 +1,8 @@
+<resources>
+    <style name="ReaderTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FBF8F0</item>
+    </style>
+    <item name="reader_container" type="id" />
+</resources>

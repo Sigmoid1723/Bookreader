@@ -1,0 +1,130 @@
+package com.sigmoid1723.bookreader
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.room.*
+import java.io.File
+import java.io.IOException
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.services.isRestricted
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.DefaultPublicationParser
+
+@Entity(tableName = "books")
+data class Book(
+    @PrimaryKey val id: String,
+    val title: String,
+    val author: String,
+    val format: String,
+    val added: Long,
+    val locator: String? = null,
+    val progress: Double? = null,
+)
+
+@Dao
+interface BookDao {
+    @Query("SELECT * FROM books ORDER BY added DESC, title")
+    fun observeBooks(): Flow<List<Book>>
+
+    @Query("SELECT * FROM books WHERE id = :id")
+    suspend fun find(id: String): Book?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(book: Book)
+
+    @Query("UPDATE books SET locator = :locator, progress = :progress WHERE id = :id")
+    suspend fun savePosition(id: String, locator: String, progress: Double?)
+}
+
+@Database(entities = [Book::class], version = 1, exportSchema = false)
+abstract class LibraryDatabase : RoomDatabase() {
+    abstract fun books(): BookDao
+}
+
+class BookreaderApp : Application() {
+    val library by lazy {
+        val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build()
+        Library(this, db.books())
+    }
+}
+
+class Library(private val context: Context, val books: BookDao) {
+    private val directory = File(context.filesDir, "books")
+    private val http = DefaultHttpClient()
+    private val assets = AssetRetriever(context.contentResolver, http)
+    private val opener = PublicationOpener(
+        publicationParser = DefaultPublicationParser(
+            context, httpClient = http, assetRetriever = assets, pdfFactory = PdfiumDocumentFactory(context)
+        )
+    )
+    private val importMutex = Mutex()
+
+    fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    suspend fun open(file: File): Publication {
+        val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
+        val publication = opener.open(asset, allowUserInteraction = false).getOrElse {
+            asset.close()
+            throw IOException("The book could not be opened. It may be damaged or protected.")
+        }
+        if (publication.isRestricted || format(publication) == null || publication.readingOrder.isEmpty()) {
+            publication.close()
+            throw IOException("Choose a DRM-free EPUB or PDF with readable pages.")
+        }
+        return publication
+    }
+
+    private fun format(publication: Publication): String? = when {
+        publication.conformsTo(Publication.Profile.EPUB) -> "EPUB"
+        publication.conformsTo(Publication.Profile.PDF) -> "PDF"
+        else -> null
+    }
+
+    suspend fun import(uri: Uri): Book = withContext(Dispatchers.IO) {
+        importMutex.withLock {
+            directory.mkdirs()
+            val temp = File.createTempFile("import-", ".tmp", directory)
+            try {
+                val resolver = context.contentResolver
+                val digest = MessageDigest.getInstance("SHA-256")
+                val input = resolver.openInputStream(uri) ?: throw IOException("The file is unavailable.")
+                DigestInputStream(input, digest).use { source ->
+                    temp.outputStream().use { destination -> source.copyTo(destination) }
+                }
+                val id = digest.digest().joinToString("") { "%02x".format(it) }
+                val existing = books.find(id)
+                if (existing != null && file(existing).isFile) return@withLock existing
+
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
+                }
+                val publication = open(temp)
+                val book = try {
+                    Book(id, publication.metadata.title?.takeIf { it.isNotBlank() } ?: name ?: "Untitled",
+                        publication.metadata.authors.joinToString(", ") { it.name },
+                        requireNotNull(format(publication)), System.currentTimeMillis())
+                } finally {
+                    publication.close()
+                }
+                if (!temp.renameTo(file(book))) throw IOException("The book could not be saved.")
+                books.insert(book)
+                existing ?: book
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+}

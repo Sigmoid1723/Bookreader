@@ -1,0 +1,188 @@
+package com.sigmoid1723.bookreader
+
+import android.os.Bundle
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.commitNow
+import androidx.lifecycle.lifecycleScope
+import com.github.barteksc.pdfviewer.PDFView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.readium.r2.navigator.epub.EpubNavigatorFactory
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.Publication
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalReadiumApi::class)
+class ReaderActivity : FragmentActivity() {
+    companion object { const val BOOK_ID = "book_id" }
+
+    private val library get() = (application as BookreaderApp).library
+    private var book: Book? = null
+    private var publication: Publication? = null
+    private var epub: EpubNavigatorFragment? = null
+    private var pdf: PDFView? = null
+    private lateinit var container: FrameLayout
+    private var title by mutableStateOf("Opening book…")
+    private var location by mutableStateOf("")
+    private var error by mutableStateOf<String?>(null)
+    private var page by mutableIntStateOf(1)
+    private var pages by mutableIntStateOf(0)
+    private var ready by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Navigator fragments require an open publication. Rebuild them from the saved book and locator.
+        super.onCreate(null)
+        enableEdgeToEdge()
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        layout.addView(ComposeView(this).apply { setContent { Header() } })
+        container = FrameLayout(this)
+        layout.addView(container, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        layout.addView(ComposeView(this).apply { setContent { Controls() } })
+        setContentView(layout)
+
+        lifecycleScope.launch {
+            try {
+                val selected = intent.getStringExtra(BOOK_ID)?.let { library.books.find(it) }
+                    ?: throw IllegalStateException("This book is unavailable.")
+                book = selected
+                title = selected.title
+                if (selected.format == "EPUB") {
+                    val opened = withContext(Dispatchers.IO) { library.open(library.file(selected)) }
+                    publication = opened
+                }
+                attachReader()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Could not open this book. Return to the library and import it again."
+            }
+        }
+    }
+
+    override fun onResumeFragments() {
+        super.onResumeFragments()
+        attachReader()
+    }
+
+    private fun attachReader() {
+        val selected = book ?: return
+        if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed || pdf != null || epub != null) return
+        if (selected.format == "PDF") {
+            val viewer = PDFView(this, null)
+            pdf = viewer
+            container.addView(viewer)
+            viewer.fromFile(library.file(selected))
+                .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
+                .spacing(8)
+                .onLoad { count -> pages = count; ready = true }
+                .onPageChange { index, count ->
+                    pages = count
+                    page = index + 1
+                    if (count > 0) save(selected, page.toString(), page.toDouble() / count)
+                }
+                .onError { error = "The PDF could not be displayed." }
+                .load()
+        } else {
+            val opened = publication ?: return
+            val host = FragmentContainerView(this).apply { id = R.id.reader_container }
+            container.addView(host)
+            val initial = selected.locator?.let { Locator.fromJSON(JSONObject(it)) }
+            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial)
+            val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
+            epub = fragment
+            supportFragmentManager.commitNow { add(host.id, fragment) }
+            ready = true
+            lifecycleScope.launch {
+                fragment.currentLocator.collect { locator ->
+                    val progress = locator.locations.totalProgression
+                    location = progress?.let { "${(it * 100).roundToInt()}%" } ?: ""
+                    library.books.savePosition(selected.id, locator.toJSON().toString(), progress)
+                }
+            }
+        }
+    }
+
+    private fun save(selected: Book, locator: String, progress: Double) {
+        lifecycleScope.launch { library.books.savePosition(selected.id, locator, progress) }
+    }
+
+    @Composable
+    private fun Header() {
+        Column(Modifier.fillMaxWidth().background(Paper)) {
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = ::finish) { Text("Library", color = Pine) }
+                Text(title, fontFamily = FontFamily.Serif, color = Ink, fontSize = 19.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            HorizontalDivider()
+            error?.let { Text(it, Modifier.padding(16.dp), color = Ink) }
+        }
+    }
+
+    @Composable
+    private fun Controls() {
+        var jumping by remember { mutableStateOf(false) }
+        if (jumping) {
+            var input by remember { mutableStateOf("") }
+            val target = input.toIntOrNull()?.takeIf { it in 1..pages }
+            AlertDialog(onDismissRequest = { jumping = false }, title = { Text("Go to page") },
+                text = { OutlinedTextField(input, { input = it }, singleLine = true,
+                    label = { Text("Page (1–$pages)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+                confirmButton = { TextButton(enabled = target != null, onClick = {
+                    target?.let { pdf?.jumpTo(it - 1, false) }
+                    jumping = false
+                }) { Text("Go") } },
+                dismissButton = { TextButton(onClick = { jumping = false }) { Text("Cancel") } })
+        }
+        Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = ready && (pdf == null || page > 1), onClick = {
+                epub?.goBackward(true)
+                pdf?.jumpTo(page - 2, false)
+            }) { Text("Previous", color = Pine) }
+            if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages", color = Ink) }
+            else Text(location, color = Ink)
+            TextButton(enabled = ready && (pdf == null || page < pages), onClick = {
+                epub?.goForward(true)
+                pdf?.jumpTo(page, false)
+            }) { Text("Next", color = Pine) }
+        }
+    }
+
+    override fun onDestroy() {
+        pdf?.recycle()
+        super.onDestroy()
+        publication?.close()
+    }
+}
