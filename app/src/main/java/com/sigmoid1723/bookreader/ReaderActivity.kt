@@ -71,20 +71,24 @@ class ReaderActivity : FragmentActivity() {
         setContentView(layout)
 
         lifecycleScope.launch {
+            var opening: Publication? = null
             try {
                 val selected = intent.getStringExtra(BOOK_ID)?.let { library.books.find(it) }
                     ?: throw IllegalStateException("This book is unavailable.")
                 book = selected
                 title = selected.title
                 if (selected.format == "EPUB") {
-                    val opened = withContext(Dispatchers.IO) { library.open(library.file(selected)) }
-                    publication = opened
+                    withContext(Dispatchers.IO) { opening = library.open(library.file(selected)) }
+                    publication = opening
+                    opening = null
                 }
                 attachReader()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = "Could not open this book. Return to the library and import it again."
+            } finally {
+                opening?.close()
             }
         }
     }

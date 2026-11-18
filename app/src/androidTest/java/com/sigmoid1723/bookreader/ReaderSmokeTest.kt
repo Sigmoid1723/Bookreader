@@ -56,13 +56,16 @@ class ReaderSmokeTest {
 
     @Test fun pdfOpensAndRestoresPage() {
         val file = File(app.cacheDir, "platforms.pdf")
-        PdfDocument().use { document ->
+        val document = PdfDocument()
+        try {
             for (i in 1..3) {
                 val page = document.startPage(PdfDocument.PageInfo.Builder(360, 480, i).create())
                 page.canvas.drawText("Platform $i", 20f, 40f, Paint().apply { textSize = 20f })
                 document.finishPage(page)
             }
             file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
         }
         val book = runBlocking { library.import(Uri.fromFile(file)) }
         assertEquals("PDF", book.format)
