@@ -108,12 +108,9 @@ class Library(private val context: Context, val books: BookDao) {
                 val existing = books.find(id)
                 if (existing != null && file(existing).isFile) return@withLock existing
 
-                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
-                }
                 val publication = open(temp)
                 val book = try {
-                    Book(id, publication.metadata.title?.takeIf { it.isNotBlank() } ?: name ?: "Untitled",
+                    Book(id, publication.metadata.title?.takeIf { it.isNotBlank() } ?: displayName(uri) ?: "Untitled",
                         publication.metadata.authors.joinToString(", ") { it.name },
                         requireNotNull(format(publication)), System.currentTimeMillis())
                 } finally {
@@ -125,6 +122,21 @@ class Library(private val context: Context, val books: BookDao) {
             } finally {
                 temp.delete()
             }
+        }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column < 0 || !it.moveToFirst()) null else it.getString(column)?.substringBeforeLast('.')
+            }
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 }

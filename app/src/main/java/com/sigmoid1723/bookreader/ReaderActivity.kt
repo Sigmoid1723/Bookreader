@@ -123,21 +123,40 @@ class ReaderActivity : FragmentActivity() {
             val opened = publication ?: return
             val host = FragmentContainerView(this).apply { id = R.id.reader_container }
             container.addView(host)
-            val initial = selected.locator?.let { Locator.fromJSON(JSONObject(it)) }
-            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial, initialPreferences = Appearance.load(this).preferences())
+            val appearance = Appearance.load(this)
+            val layout = layoutKey(appearance)
+            val initial = selected.locator?.let { json ->
+                val saved = JSONObject(json)
+                val locator = Locator.fromJSON(saved)
+                if (saved.optString("displayLayout") == layout && locator?.locations?.progression != null) {
+                    // A paragraph that spans two screens can begin on the preceding screen.
+                    // Within the same layout, Readium's page progression restores the exact screen.
+                    locator.copy(text = Locator.Text(), locations = locator.locations.copy(fragments = emptyList()))
+                } else locator
+            }
+            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial, initialPreferences = appearance.preferences())
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
             epub = fragment
             supportFragmentManager.commitNow { add(host.id, fragment) }
             ready = true
             positionJob = lifecycleScope.launch {
+                var first = true
                 fragment.currentLocator.collect { locator ->
+                    val restoring = first && initial != null && locator == initial
+                    first = false
                     val progress = locator.locations.totalProgression
                     location = progress?.let { "${(it * 100).roundToInt()}%" } ?: ""
-                    val visible = fragment.visiblePassage(locator)
-                    library.books.savePosition(selected.id, visible.toJSON().toString(), progress)
+                    if (!restoring) {
+                        val visible = fragment.visiblePassage(locator)
+                        library.books.savePosition(selected.id, visible.toJSON().put("displayLayout", layout).toString(), progress)
+                    }
                 }
             }
         }
+    }
+
+    private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
+        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}"
     }
 
     private fun save(selected: Book, locator: String, progress: Double) {

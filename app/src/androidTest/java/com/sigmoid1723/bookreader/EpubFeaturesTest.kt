@@ -3,6 +3,7 @@ package com.sigmoid1723.bookreader
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -127,11 +128,21 @@ class EpubFeaturesTest {
         val book = fixture("harbour.epub")
         val prefs = ReadAloudService.settings(app)
         val oldSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().putFloat("speed", 1f).apply()
         var controller: MediaController? = null
+        val emulator = Build.PRODUCT.contains("sdk")
         try {
-            open(book).use {
-                tap("Chapters")
-                tap("The quay")
+            runBlocking {
+                val publication = app.library.open(app.library.file(book))
+                try {
+                    val start = requireNotNull(publication.locatorFromLink(publication.readingOrder[1]))
+                    app.library.books.savePosition(book.id, start.toJSON().toString(), null)
+                } finally {
+                    publication.close()
+                }
+            }
+            open(book).use { scene ->
+                visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
                 tap("Read aloud")
                 assertTrue(device.findObject(UiSelector().description("Increase speech speed")).click())
                 tap("Read from this page")
@@ -143,6 +154,10 @@ class EpubFeaturesTest {
             val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
             val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
             controller = media
+            instrumentation.runOnMainSync {
+                assertEquals(1.25f, media.playbackParameters.speed, .001f)
+            }
+            if (emulator) device.sleep()
             val first = prefs.getString(book.id, null)
             await("Speech did not advance after closing the reader") {
                 val saved = prefs.getString(book.id, null)
@@ -155,6 +170,10 @@ class EpubFeaturesTest {
             instrumentation.runOnMainSync { media.stop() }
             await("System stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             assertNotNull(prefs.getString(book.id, null))
+            if (emulator) {
+                device.wakeUp()
+                device.executeShellCommand("wm dismiss-keyguard")
+            }
             open(book).use {
                 tap("Read aloud")
                 tap("Resume listening")
@@ -162,6 +181,7 @@ class EpubFeaturesTest {
                 tap("Stop listening")
             }
         } finally {
+            if (emulator && !device.isScreenOn) device.wakeUp()
             instrumentation.runOnMainSync { controller?.release() }
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()

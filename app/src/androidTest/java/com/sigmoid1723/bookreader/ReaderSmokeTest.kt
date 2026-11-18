@@ -1,6 +1,8 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Intent
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -13,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import com.github.barteksc.pdfviewer.PDFView
 import java.io.File
@@ -99,17 +102,42 @@ class ReaderSmokeTest {
         val book = runBlocking { library.import(Uri.fromFile(file)) }
         assertEquals("PDF", book.format)
         launch(book).use { scene ->
+            val bounds = Rect()
+            lateinit var viewer: PDFView
             eventually {
                 var loaded = false
                 scene.onActivity {
-                    val viewer = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
-                    if (viewer?.pageCount == 3) {
-                        viewer.jumpTo(2, false)
+                    val pdf = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                    if (pdf?.pageCount == 3 && pdf.getGlobalVisibleRect(bounds)) {
+                        viewer = pdf
+                        pdf.jumpTo(0, false)
                         loaded = true
                     }
                 }
                 loaded
             }
+            val device = UiDevice.getInstance(instrumentation)
+            val x = bounds.centerX()
+            val y = bounds.centerY()
+            val inner = bounds.width() / 12
+            val outer = bounds.width() / 3
+            val window = device.findObject(UiSelector().packageName(app.packageName))
+            assertTrue(window.performTwoPointerGesture(Point(x - inner, y), Point(x + inner, y),
+                Point(x - outer, y), Point(x + outer, y), 30))
+            eventually {
+                var zoom = 1f
+                scene.onActivity { zoom = viewer.zoom }
+                zoom > 1.1f
+            }
+            scene.onActivity { viewer.resetZoom() }
+            assertTrue(device.swipe(x, bounds.bottom - bounds.height() / 8,
+                x, bounds.top + bounds.height() / 8, 20))
+            eventually {
+                var pageIndex = 0
+                scene.onActivity { pageIndex = viewer.currentPage }
+                pageIndex > 0
+            }
+            scene.onActivity { viewer.jumpTo(2, false) }
             eventually { runBlocking { library.books.find(book.id)?.locator == "3" } }
         }
         launch(book).use { scene ->
