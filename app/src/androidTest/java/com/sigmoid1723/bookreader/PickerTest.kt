@@ -7,10 +7,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.Until
+import androidx.test.uiautomator.UiObject
+import androidx.test.uiautomator.UiSelector
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,18 +38,19 @@ class PickerTest {
 
             ActivityScenario.launch(MainActivity::class.java).use {
                 text("Import book").click()
-                val recent = device.wait(Until.findObject(By.text(name)), 4_000)
-                if (recent != null) {
+                val recent = device.findObject(UiSelector().text(name))
+                if (recent.waitForExists(4_000)) {
                     recent.click()
                 } else {
-                    requireNotNull(device.wait(Until.findObject(By.desc("Show roots")), 10_000)).click()
+                    device.findObject(UiSelector().description("Show roots")).click()
+                    device.waitForIdle()
                     text("Downloads").click()
                     text(name).click()
                 }
 
                 text("1 / 3").click()
-                val field = requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000))
-                field.text = "3"
+                val field = device.findObject(UiSelector().className("android.widget.EditText"))
+                assertTrue(field.setText("3"))
                 text("Go").click()
                 text("3 / 3")
                 text("Previous").click()
@@ -69,8 +69,9 @@ class PickerTest {
         }
     }
 
-    private fun text(label: String): UiObject2 =
-        requireNotNull(device.wait(Until.findObject(By.text(label)), 15_000)) {
-            "Could not find '$label' in ${device.currentPackageName}."
-        }
+    private fun text(label: String): UiObject {
+        val target = device.findObject(UiSelector().text(label))
+        check(target.waitForExists(15_000)) { "Could not find '$label' in ${device.currentPackageName}." }
+        return target
+    }
 }
