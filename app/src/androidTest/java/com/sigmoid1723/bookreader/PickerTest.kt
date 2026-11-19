@@ -48,7 +48,10 @@ class PickerTest {
                     text(name).click()
                 }
 
-                text("1 / 3").click()
+                // Re-importing this fixture on a phone can restore an earlier test's saved page.
+                val pageCounter = device.findObject(UiSelector().textMatches("[1-3] / 3"))
+                check(pageCounter.waitForExists(15_000)) { "The scanned PDF did not open." }
+                pageCounter.click()
                 val field = device.findObject(UiSelector().className("android.widget.EditText"))
                 assertTrue(field.setText("3"))
                 text("Go").click()
