@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -137,7 +139,7 @@ private fun SpeechDialog(id: String, navigator: EpubNavigatorFragment, status: S
     var speed by remember { mutableFloatStateOf(prefs.getFloat("speed", 1f)) }
     val active = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
     AlertDialog(onDismissRequest = close, title = { Text("Read aloud") }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Stepper("Speech speed", "${speed}×", speed > .5f, speed < 2f) {
                 speed += it * .25f
                 prefs.edit().putFloat("speed", speed).apply()

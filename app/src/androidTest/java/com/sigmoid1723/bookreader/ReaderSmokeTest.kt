@@ -1,8 +1,6 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Intent
-import android.graphics.Point
-import android.graphics.Rect
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -14,8 +12,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import com.github.barteksc.pdfviewer.PDFView
 import java.io.File
@@ -102,13 +100,12 @@ class ReaderSmokeTest {
         val book = runBlocking { library.import(Uri.fromFile(file)) }
         assertEquals("PDF", book.format)
         launch(book).use { scene ->
-            val bounds = Rect()
             lateinit var viewer: PDFView
             eventually {
                 var loaded = false
                 scene.onActivity {
                     val pdf = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
-                    if (pdf?.pageCount == 3 && pdf.getGlobalVisibleRect(bounds)) {
+                    if (pdf?.pageCount == 3 && pdf.hasWindowFocus()) {
                         viewer = pdf
                         pdf.jumpTo(0, false)
                         loaded = true
@@ -117,21 +114,15 @@ class ReaderSmokeTest {
                 loaded
             }
             val device = UiDevice.getInstance(instrumentation)
-            val x = bounds.centerX()
-            val y = bounds.centerY()
-            val inner = bounds.width() / 12
-            val outer = bounds.width() / 3
-            val window = device.findObject(UiSelector().packageName(app.packageName))
-            assertTrue(window.performTwoPointerGesture(Point(x - inner, y), Point(x + inner, y),
-                Point(x - outer, y), Point(x + outer, y), 30))
+            val page = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 1 of 3")), 10_000))
+            page.pinchOpen(.8f, 500)
             eventually {
                 var zoom = 1f
                 scene.onActivity { zoom = viewer.zoom }
                 zoom > 1.1f
             }
             scene.onActivity { viewer.resetZoom() }
-            assertTrue(device.swipe(x, bounds.bottom - bounds.height() / 8,
-                x, bounds.top + bounds.height() / 8, 20))
+            page.swipe(Direction.UP, .85f)
             eventually {
                 var pageIndex = 0
                 scene.onActivity { pageIndex = viewer.currentPage }

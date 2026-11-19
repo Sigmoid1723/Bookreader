@@ -106,6 +106,7 @@ class ReaderActivity : FragmentActivity() {
         if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed || pdf != null || epub != null) return
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
+            viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
             pdf = viewer
             container.addView(viewer)
             viewer.fromFile(library.file(selected))
@@ -115,6 +116,7 @@ class ReaderActivity : FragmentActivity() {
                 .onPageChange { index, count ->
                     pages = count
                     page = index + 1
+                    viewer.contentDescription = "PDF page $page of $count"
                     if (count > 0) save(selected, page.toString(), page.toDouble() / count)
                 }
                 .onError { error = "The PDF could not be displayed." }
