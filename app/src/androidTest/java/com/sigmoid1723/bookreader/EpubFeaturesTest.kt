@@ -2,6 +2,9 @@ package com.sigmoid1723.bookreader
 
 import android.content.ComponentName
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.view.View
@@ -159,6 +162,22 @@ class EpubFeaturesTest {
             instrumentation.runOnMainSync {
                 assertEquals(1.25f, media.playbackParameters.speed, .001f)
             }
+            // A second Android audio client takes focus, as when starting another media app.
+            val audio = app.getSystemService(AudioManager::class.java)
+            val interruption = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setOnAudioFocusChangeListener { }
+                .build()
+            assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, audio.requestAudioFocus(interruption))
+            try {
+                await("Speech continued after losing audio focus") {
+                    ReadAloudService.state.value.status == SpeechStatus.PAUSED
+                }
+            } finally {
+                audio.abandonAudioFocusRequest(interruption)
+            }
+            instrumentation.runOnMainSync { media.play() }
+            await("Speech did not resume after the interruption") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
             if (emulator) device.sleep()
             val first = prefs.getString(book.id, null)
             await("Speech did not advance after closing the reader") {

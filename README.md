@@ -22,7 +22,8 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **PDF reader.** Supports text-based and scanned PDFs, page jumps, pinch zoom, and swipe scrolling.
 - [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
-- [ ] **Physical device verification.** Check audible speech with the screen locked, lock-screen controls, interruption by another audio app or call, and PDF gestures on a phone.
+- [x] **Android 15 phone checks.** On an OPPO CPH2423, all eight tests passed with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
+- [ ] **Remaining playback checks.** Try the visible lock-screen media card and a real incoming call. The automated audio-focus test covers another client taking full media focus.
 - [ ] **Cloud-backed import.** The provider-stream test passed. Import from a live cloud provider through the system picker and reopen the book offline.
 - [ ] **PDF read-aloud.** Check text extraction and reading order on single-column and multi-column PDFs across supported Android versions. Image-only scans would require OCR. Extra formats, including TXT, remain in the backlog.
 
@@ -30,7 +31,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 
 All eight instrumentation tests passed on Android 15 (API 35). The debug APK builds with JDK 17 and passes APK signature verification. [Emulator run and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44442674721)
 
-The next hardware check needs an unlocked Android phone connected over USB with USB debugging enabled. Accept the computer's debugging prompt. In an EPUB, start read-aloud, return to the shelf, lock the phone, then exercise the media controls and an audio interruption. Reopen the book to check the saved reading and listening positions separately.
+To repeat the phone checks, enable USB debugging and authorize the computer. The instrumentation suite uses sample books and an English TTS voice. For screen-off playback, start a sample EPUB, return to the shelf, turn off the display, then pause and play using system media controls. Reopen the book to check its reading and listening positions separately.
 
 ## References
 
