@@ -1,33 +1,36 @@
 # Bookreader
 
-An Android app for reading local EPUB and PDF files. Background read-aloud is planned. ReadEra is a reference for the reading workflow. Bookreader will have its own interface.
+Bookreader is an Android app for reading DRM-free EPUB and PDF books offline. EPUB read-aloud uses the Android speech engine and continues after you leave the reader.
 
-## Run the Android app
+## Read a book
 
-Bookreader runs on Android 8.0 (API 26) and later. Open the project in Android Studio with JDK 17 and Android SDK 36, or run `./gradlew :app:assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+1. Tap **Import book** and pick an EPUB or PDF. Bookreader keeps a private copy. Opening the same file again returns you to its shelf entry.
+2. For EPUB, use **Chapters** to jump to a section. In a reflowable book, use **Appearance** to change the font size or theme. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
+3. Return to **Library** to see your reading progress. Reopening a book restores its EPUB passage or PDF page.
+4. To listen to an EPUB, open **Read aloud** and choose **Read from this page**. Playback speed ranges from 0.5× to 2×. Use Android's media controls to pause or play while using another app. **Resume listening** starts at the saved passage, independently of your reading position. An installed Android speech engine and a voice for the book's language are required.
 
-Tap **Import book**, select a DRM-free EPUB or PDF in the system picker, and use **Library** to return to the shelf. Bookreader keeps a private offline copy. In a PDF, tap the page counter to jump to a page.
+## Build and test
+
+Bookreader supports Android 8.0 (API 26) and later. Use JDK 17 and Android SDK 36. Run `./gradlew :app:assembleDebug` to build the debug APK at `app/build/outputs/apk/debug/app-debug.apk`.
+
+Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connectedDebugAndroidTest` with an unlocked device or emulator and an installed English voice for the playback test. On GitHub Actions, the API 35 emulator uses eSpeak NG. The Android workflow also publishes the APK as the `bookreader-debug` artifact.
 
 ## Feature tracker
 
-Check a milestone when its acceptance checks pass. Record the latest verification and the next unfinished check here before ending an implementation session.
-
-- [x] **Foundation and CI** — Kotlin, Compose, Readium 3.1.2, and the Gradle wrapper are in place. Both debug APKs build locally and in GitHub Actions. Four instrumentation tests passed on an Android 15 (API 35) emulator, covering the local file picker, EPUB rendering and chapter resume, and PDF navigation and page restoration. [Verified run and APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44343005127)
-- [x] **Local library** — The system file picker opens EPUB and PDF. Import validates the document, copies it to app storage, and records its metadata in Room. Emulator tests verified duplicate imports reuse the existing entry and an unreadable file leaves the shelf unchanged. A scanned PDF imported from Downloads through the system picker reopened from the shelf after the source file was deleted.
-- [ ] **EPUB reader** — The Readium navigator displays EPUB content and supports page turns. Chapter selection, font size, themes, and tests with EPUB 2 and fixed-layout books are next.
-- [ ] **PDF reader** — Readium’s PDFium adapter parses metadata. AndroidPdfViewer renders the file and provides scrolling, pinch zoom, page navigation, and a page counter. The emulator passed tests with text-based and image-only PDFs, including jumping to a page and using the Previous and Next controls. Pinch zoom and scrolling still need gesture testing.
-- [ ] **Reading progress** — Room stores the EPUB locator or PDF page, and the shelf shows reading progress. The emulator restored the saved EPUB chapter and PDF page. Verify passage-level resume after reflow when font controls are available.
-- [ ] **Background EPUB read-aloud** — Planned. Start with the installed Android speech engine, Readium TTS, and a Media3 session. Add play/pause, speed, listening-position resume, and lock-screen controls. Test screen-off playback and audio interruptions on a physical device.
-- [ ] **Text-based PDF read-aloud** — Planned. Check extraction and reading order on ordinary and multi-column PDFs before enabling speech. For scanned pages, explain that speech requires a text layer. OCR is deferred.
-- [ ] **Release verification** — A signed debug APK builds locally. Run the import, render, resume, and playback checks on an emulator and a physical device before release.
-
-Keep extra formats in the backlog. Consider TXT if it can reuse import, location, and speech with minimal work.
+- [x] **Offline library.** The system picker imports a private copy, validates the file, and stores metadata in Room. Tests cover duplicate and invalid imports, opening a scan after deleting the source, and importing a non-seekable provider stream without a display name.
+- [x] **EPUB reader.** Supports chapter navigation, nested contents, and fixed-layout rendering. Reflowable books support 75–200% font size and light, dark, and sepia themes. Tests cover EPUB 2 chapter anchors and fixed-layout EPUB 3.
+- [x] **PDF reader.** Supports text-based and scanned PDFs, page jumps, pinch zoom, and swipe scrolling.
+- [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
+- [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
+- [ ] **Physical device verification.** Check audible speech with the screen locked, lock-screen controls, interruption by another audio app or call, and PDF gestures on a phone.
+- [ ] **Cloud-backed import.** The provider-stream test passed. Import from a live cloud provider through the system picker and reopen the book offline.
+- [ ] **PDF read-aloud.** Check text extraction and reading order on single-column and multi-column PDFs across supported Android versions. Image-only scans would require OCR. Extra formats, including TXT, remain in the backlog.
 
 ## Implementation checkpoint
 
-Implementation commits `d4218bf` and `4e6bd29` contain the first reader build and smoke tests. Run `./gradlew :app:connectedDebugAndroidTest` with a connected emulator to repeat the smoke tests.
+All eight instrumentation tests passed on Android 15 (API 35). The debug APK builds with JDK 17 and passes APK signature verification. [Emulator run and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44442674721)
 
-Verification commit `bcf9bd0` adds the picker and resume checks. Next, test imports from a cloud-backed document provider, then add EPUB chapter selection and reading preferences. The next audio milestone is background EPUB speech and lock-screen playback controls.
+The next hardware check needs an unlocked Android phone connected over USB with USB debugging enabled. Accept the computer's debugging prompt. In an EPUB, start read-aloud, return to the shelf, lock the phone, then exercise the media controls and an audio interruption. Reopen the book to check the saved reading and listening positions separately.
 
 ## References
 
