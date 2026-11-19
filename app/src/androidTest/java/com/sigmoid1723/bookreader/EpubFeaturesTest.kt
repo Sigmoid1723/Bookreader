@@ -13,8 +13,11 @@ import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiSelector
+import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -41,11 +44,10 @@ class EpubFeaturesTest {
     private fun open(book: Book): ActivityScenario<ReaderActivity> =
         ActivityScenario.launch(Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
 
-    private fun tap(label: String) {
-        val target = device.findObject(UiSelector().text(label))
-        assertTrue("Missing $label", target.waitForExists(15_000))
-        assertTrue("Could not tap $label", target.click())
-    }
+    private fun control(selector: BySelector) =
+        requireNotNull(device.wait(Until.findObject(selector), 15_000)) { "Missing $selector" }
+
+    private fun tap(label: String) = control(By.text(label)).click()
 
     private fun await(description: String, condition: () -> Boolean) {
         val end = android.os.SystemClock.elapsedRealtime() + 30_000
@@ -93,7 +95,7 @@ class EpubFeaturesTest {
                     berth != null && berth in 10..18
                 }
                 tap("Appearance")
-                assertTrue(device.findObject(UiSelector().description("Increase font size")).click())
+                control(By.desc("Increase font size")).click()
                 tap("Sepia")
                 tap("Apply")
                 await("Reader did not apply font and theme") {
@@ -144,7 +146,7 @@ class EpubFeaturesTest {
             open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
                 tap("Read aloud")
-                assertTrue(device.findObject(UiSelector().description("Increase speech speed")).click())
+                control(By.desc("Increase speech speed")).click()
                 tap("Read from this page")
                 await("Engine did not play: ${ReadAloudService.state.value}") {
                     check(ReadAloudService.state.value.status != SpeechStatus.ERROR) { ReadAloudService.state.value.toString() }
@@ -178,7 +180,9 @@ class EpubFeaturesTest {
                 tap("Read aloud")
                 tap("Resume listening")
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                control(By.text("Pause"))
                 tap("Stop listening")
+                await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {
             if (emulator && !device.isScreenOn) device.wakeUp()
