@@ -23,13 +23,16 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
 - [x] **Android 15 phone checks.** On an OPPO CPH2423, all eight tests passed with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
-- [ ] **Remaining playback checks.** Try the visible lock-screen media card and a real incoming call. The automated audio-focus test covers another client taking full media focus.
+- [x] **Lock-screen controls.** With lock-screen media controls enabled on the OPPO, the tester paused and resumed audible EPUB narration from the “Harbour walks” media card while the phone stayed locked. The phone's original setting was restored after the test.
+- [ ] **Incoming calls.** Verify how narration behaves during and after a real incoming call. The automated audio-focus test covers another media client taking focus.
 - [ ] **Cloud-backed import.** The provider-stream test passed. Import from a live cloud provider through the system picker and reopen the book offline.
 - [ ] **PDF read-aloud.** Check text extraction and reading order on single-column and multi-column PDFs across supported Android versions. Image-only scans would require OCR. Extra formats, including TXT, remain in the backlog.
 
 ## Implementation checkpoint
 
-All eight instrumentation tests passed on Android 15 (API 35). The debug APK builds with JDK 17 and passes APK signature verification. [Emulator run and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44442674721)
+All eight instrumentation tests passed on the Android 15 emulator and again on the OPPO with previously imported books on its shelf. The debug APK builds with JDK 17 and passes APK signature verification. [Emulator run and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44445615507)
+
+When work resumes, start with text extraction and reading order for PDF read-aloud. A live cloud import and an incoming-call check are the remaining phone checks.
 
 To repeat the phone checks, enable USB debugging and authorize the computer. The instrumentation suite uses sample books and an English TTS voice. For screen-off playback, start a sample EPUB, return to the shelf, turn off the display, then pause and play using system media controls. Reopen the book to check its reading and listening positions separately.
 
