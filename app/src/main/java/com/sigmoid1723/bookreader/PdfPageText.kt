@@ -4,6 +4,7 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import java.io.StringWriter
+import java.text.Bidi
 import kotlin.math.abs
 
 /** Extract one page without walking the document's other content streams. */
@@ -75,10 +76,10 @@ internal class PdfPageText : PDFTextStripper() {
         val left = mutableListOf<TextPosition>()
         val right = mutableListOf<TextPosition>()
         fun flushColumns() {
-            // PDFBox resolves bidi within each article. Follow the dominant script between columns.
-            val rtl = java.text.Bidi(left.joinToString("") { it.unicode.orEmpty() },
-                java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight().not()
-            for (column in if (rtl) listOf(right, left) else listOf(left, right)) {
+            // Follow the first strong character for column order. PDFBox handles bidi within each column.
+            val direction = Bidi(left.joinToString("") { it.unicode.orEmpty() }, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT)
+            val columns = if (direction.baseIsLeftToRight()) listOf(left, right) else listOf(right, left)
+            for (column in columns) {
                 if (column.isNotEmpty()) groups.add(column.toMutableList())
             }
             left.clear()
@@ -92,7 +93,9 @@ internal class PdfPageText : PDFTextStripper() {
                 flushColumns()
                 groups.add(row.toMutableList())
             } else {
-                for (glyph in row) (if (glyph.xDirAdj < split) left else right).add(glyph)
+                for (glyph in row) {
+                    if (glyph.xDirAdj < split) left.add(glyph) else right.add(glyph)
+                }
             }
         }
         flushColumns()

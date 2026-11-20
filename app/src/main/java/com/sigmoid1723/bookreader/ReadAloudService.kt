@@ -139,8 +139,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     }
                 }
                 positions.cancelAndJoin()
-                if (terminal.state is TtsNavigator.State.Failure) {
-                    throw IOException("Read-aloud stopped. Check the voice for this book’s language and try again.")
+                val failure = terminal.state as? TtsNavigator.State.Failure
+                if (failure != null) {
+                    val reason = failure.error.cause?.message ?: failure.error.message
+                    throw IOException("Read-aloud stopped. $reason")
                 }
                 prefs.edit().remove(id).apply()
                 mutableState.value = SpeechState()

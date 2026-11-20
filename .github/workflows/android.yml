@@ -46,9 +46,11 @@ jobs:
           target: google_apis
           script: |
             adb install "$RUNNER_TEMP/espeak.apk"
-            adb shell settings put secure tts_default_synth com.reecedunn.espeak
+            adb shell 'if pm path com.google.android.tts | grep -q package:; then pm disable-user --user 0 com.google.android.tts; fi'
             adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
-            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || { adb logcat -d AndroidRuntime:E TestRunner:I "*:S" > emulator.log; exit 1; }
+            timeout 90 sh -c 'while adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*com.reecedunn.espeak/.DownloadVoiceData" >/dev/null; do sleep 1; done'
+            adb shell settings put secure tts_default_synth com.reecedunn.espeak
+            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || { adb logcat -d > emulator.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
