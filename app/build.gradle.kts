@@ -39,6 +39,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.7.1")
     implementation("org.readium.kotlin-toolkit:readium-adapter-pdfium-document:$readiumVersion")
     implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")

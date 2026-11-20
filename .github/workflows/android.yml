@@ -9,6 +9,15 @@ permissions:
 
 jobs:
   build:
+    name: Android API ${{ matrix.api }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 35
+            test-args: ""
+          - api: 26
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -20,6 +29,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
+        if: matrix.api == 35
         with:
           name: bookreader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -31,18 +41,18 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           script: |
             adb install "$RUNNER_TEMP/espeak.apk"
             adb shell settings put secure tts_default_synth com.reecedunn.espeak
             adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
-            ./gradlew :app:connectedDebugAndroidTest || { adb logcat -d -t 2000 > emulator.log; exit 1; }
+            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || { adb logcat -d AndroidRuntime:E TestRunner:I "*:S" > emulator.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: instrumentation-results
+          name: instrumentation-results-api-${{ matrix.api }}
           path: |
             app/build/reports/androidTests/
             emulator.log

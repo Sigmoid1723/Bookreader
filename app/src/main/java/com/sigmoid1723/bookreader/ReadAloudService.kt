@@ -93,14 +93,23 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         try {
             val library = (application as BookreaderApp).library
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
-            withContext(Dispatchers.IO) { opened = library.open(library.file(book)) }
+            withContext(Dispatchers.IO) {
+                val file = library.file(book)
+                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(file)
+            }
             val factory = AndroidTtsNavigatorFactory(application, requireNotNull(opened))
                 ?: throw IOException("This book has no readable text.")
             val initial = start ?: prefs.getString(id, null)
             val player = factory.createNavigator(this, initial?.let { Locator.fromJSON(JSONObject(it)) }, speechPreferences())
                 .getOrElse { error ->
-                    throw IOException(if (error is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication)
-                        "No readable text at this position." else "Check that an Android speech engine and voice are installed.")
+                    val message = when {
+                        error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication ->
+                            "Check that an Android speech engine and voice are installed."
+                        book.format == "PDF" ->
+                            "No readable text from this page onward. Scanned pages need a text layer for read-aloud."
+                        else -> "No readable text at this position."
+                    }
+                    throw IOException(message)
                 }
             speech = player
             currentCoroutineContext().ensureActive()
@@ -145,7 +154,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             if (session === media) session = null
             if (navigator === speech) navigator = null
             speech?.close()
-            opened?.close()
+            withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
             // A newer start may already own the foreground notification.
             if (currentRequest == startId) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
