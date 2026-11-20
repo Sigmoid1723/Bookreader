@@ -58,16 +58,12 @@ internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = curren
 @Composable
 internal fun EpubTools(book: Book, publication: Publication, navigator: EpubNavigatorFragment, onAppearance: (Appearance) -> Unit) {
     var panel by remember { mutableStateOf<String?>(null) }
-    val speech by ReadAloudService.state.collectAsState()
-    val status = if (speech.bookId == book.id) speech.status else SpeechStatus.IDLE
     Row(Modifier.fillMaxWidth().background(Paper), horizontalArrangement = Arrangement.SpaceEvenly) {
         TextButton(onClick = { panel = "chapters" }) { Text("Chapters", color = Pine) }
         if (publication.metadata.presentation.layout != EpubLayout.FIXED) {
             TextButton(onClick = { panel = "appearance" }) { Text("Appearance", color = Pine) }
         }
-        TextButton(onClick = { panel = "speech" }) {
-            Text(if (status == SpeechStatus.PLAYING) "Listening" else "Read aloud", color = Pine)
-        }
+        ReadAloudButton(book.id) { navigator.visiblePassage() }
     }
     val close = { panel = null }
     when (panel) {
@@ -114,7 +110,6 @@ internal fun EpubTools(book: Book, publication: Publication, navigator: EpubNavi
             }, confirmButton = { TextButton(onClick = { close(); onAppearance(choice) }) { Text("Apply") } },
                 dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
         }
-        "speech" -> SpeechDialog(book.id, navigator, status, speech.message, close)
     }
 }
 
@@ -132,7 +127,18 @@ private fun Stepper(label: String, value: String, canDecrease: Boolean, canIncre
 
 @OptIn(ExperimentalReadiumApi::class)
 @Composable
-private fun SpeechDialog(id: String, navigator: EpubNavigatorFragment, status: SpeechStatus, message: String?, close: () -> Unit) {
+internal fun ReadAloudButton(id: String, startLocator: suspend () -> Locator) {
+    var open by remember(id) { mutableStateOf(false) }
+    val speech by ReadAloudService.state.collectAsState()
+    val status = if (speech.bookId == id) speech.status else SpeechStatus.IDLE
+    TextButton(onClick = { open = true }) {
+        Text(if (status == SpeechStatus.PLAYING) "Listening" else "Read aloud", color = Pine)
+    }
+    if (open) SpeechDialog(id, startLocator, status, speech.message) { open = false }
+}
+
+@Composable
+private fun SpeechDialog(id: String, startLocator: suspend () -> Locator, status: SpeechStatus, message: String?, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { ReadAloudService.settings(context) }
@@ -158,7 +164,7 @@ private fun SpeechDialog(id: String, navigator: EpubNavigatorFragment, status: S
                 }
                 TextButton(onClick = {
                     scope.launch {
-                        val locator = navigator.visiblePassage()
+                        val locator = startLocator()
                         ReadAloudService.send(context, id, SpeechCommand.START, locator)
                     }
                 }) { Text("Read from this page") }

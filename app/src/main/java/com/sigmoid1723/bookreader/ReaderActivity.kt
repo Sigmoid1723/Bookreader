@@ -198,6 +198,11 @@ class ReaderActivity : FragmentActivity() {
         val fragment = epub
         val selected = book
         Column {
+            if (ready && selected?.format == "PDF") {
+                Row(Modifier.fillMaxWidth().background(Paper), horizontalArrangement = Arrangement.Center) {
+                    ReadAloudButton(selected.id) { PdfSpeech.locator(page) }
+                }
+            }
             if (ready && opened != null && fragment != null && selected != null) {
                 EpubTools(selected, opened, fragment) { appearance ->
                     lifecycleScope.launch {
