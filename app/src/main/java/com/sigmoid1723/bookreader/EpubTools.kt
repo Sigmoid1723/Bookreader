@@ -160,7 +160,9 @@ private fun SpeechDialog(id: String, startLocator: suspend () -> Locator, status
                 }
             } else if (status != SpeechStatus.LOADING) {
                 if (prefs.contains(id)) {
-                    Button(onClick = { ReadAloudService.send(context, id, SpeechCommand.START) }) { Text("Resume listening") }
+                    Button(onClick = {
+                        ReadAloudService.send(context, id, if (status == SpeechStatus.READY) SpeechCommand.PLAY else SpeechCommand.START)
+                    }) { Text("Resume listening") }
                 }
                 TextButton(onClick = {
                     scope.launch {
@@ -169,7 +171,7 @@ private fun SpeechDialog(id: String, startLocator: suspend () -> Locator, status
                     }
                 }) { Text("Read from this page") }
             }
-            if (active || status == SpeechStatus.LOADING) {
+            if (active || status == SpeechStatus.LOADING || status == SpeechStatus.READY) {
                 TextButton(onClick = { ReadAloudService.send(context, id, SpeechCommand.STOP) }) { Text("Stop listening") }
             }
         }

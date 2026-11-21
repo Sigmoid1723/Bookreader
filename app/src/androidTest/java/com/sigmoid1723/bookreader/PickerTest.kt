@@ -44,7 +44,9 @@ class PickerTest {
                 } else {
                     device.findObject(UiSelector().description("Show roots")).click()
                     device.waitForIdle()
-                    text("Downloads").click()
+                    val downloads = device.findObject(UiSelector().textMatches("Downloads?"))
+                    check(downloads.waitForExists(15_000)) { "The system picker's download folder was unavailable." }
+                    downloads.click()
                     text(name).click()
                 }
 

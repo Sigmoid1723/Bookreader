@@ -1,8 +1,11 @@
 package com.sigmoid1723.bookreader
 
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,6 +13,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -115,6 +119,55 @@ class PdfSpeechTest {
             assertTrue(device.wait(Until.hasObject(By.textContains("Scanned pages need a text layer")), 20_000))
             assertEquals(SpeechStatus.ERROR, ReadAloudService.state.value.status)
             tap("Close")
+        }
+    }
+
+    @Test fun resumingAfterSwitchingBooksUsesTheOpenBookAndItsOwnBookmark() {
+        val harbour = fixture("harbour.epub")
+        val river = fixture("river-survey.pdf")
+        val riverBookmark = PdfSpeech.locator(3).toJSON().toString()
+        prefs.edit().putString(river.id, riverBookmark).apply()
+        runBlocking { app.library.books.savePosition(river.id, "1", 1.0 / 3) }
+        fun playing(book: Book) = ReadAloudService.state.value.let { it.bookId == book.id && it.status == SpeechStatus.PLAYING }
+        var controller: MediaController? = null
+        try {
+            open(harbour).use {
+                tap("Read aloud")
+                tap("Read from this page")
+                await("Harbour did not start") { playing(harbour) && prefs.contains(harbour.id) }
+            }
+            val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
+            val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
+            controller = media
+            instrumentation.runOnMainSync { media.pause() }
+            await("Harbour did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
+            val harbourBookmark = prefs.getString(harbour.id, null)
+            open(river).use {
+                tap("Read aloud")
+                assertFalse(playing(river))
+                assertEquals(riverBookmark, prefs.getString(river.id, null))
+                // The system's existing controller must switch books without reconnecting.
+                instrumentation.runOnMainSync { media.play() }
+                await("System Play did not start narration") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                assertEquals("System Play resumed the wrong book", river.id, ReadAloudService.state.value.bookId)
+                await("System Play did not resume the PDF's saved listening page") {
+                    val saved = prefs.getString(river.id, null)
+                    playing(river) && saved != null && saved != riverBookmark &&
+                        JSONObject(saved).getString("href") == "page-3.html"
+                }
+                assertEquals(harbourBookmark, prefs.getString(harbour.id, null))
+            }
+            open(harbour).use {
+                tap("Read aloud")
+                tap("Resume listening")
+                await("Resume listening did not switch back to the EPUB") { playing(harbour) }
+                assertEquals("page-3.html", JSONObject(prefs.getString(river.id, null)!!).getString("href"))
+                tap("Stop listening")
+                await("Playback did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller?.release() }
+            app.stopService(Intent(app, ReadAloudService::class.java))
         }
     }
 }

@@ -24,6 +24,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -79,6 +80,7 @@ class ReaderActivity : FragmentActivity() {
                 val selected = intent.getStringExtra(BOOK_ID)?.let { library.books.find(it) }
                     ?: throw IllegalStateException("This book is unavailable.")
                 book = selected
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ReadAloudService.selectBook(this@ReaderActivity, selected)
                 title = selected.title
                 if (selected.format == "EPUB") {
                     withContext(Dispatchers.IO) { opening = library.open(library.file(selected)) }
@@ -98,6 +100,7 @@ class ReaderActivity : FragmentActivity() {
 
     override fun onResumeFragments() {
         super.onResumeFragments()
+        book?.let { ReadAloudService.selectBook(this, it) }
         attachReader()
     }
 
