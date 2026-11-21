@@ -2,7 +2,9 @@ package com.sigmoid1723.bookreader
 
 import android.content.ContentValues
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -65,13 +67,36 @@ class PickerTest {
                 text("Library").click()
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)
-                text("Scanned sample").click()
+                openShelfBook("Scanned sample")
                 text("3 / 3")
                 text("Library").click()
             }
         } finally {
             resolver.delete(source, null, null)
         }
+    }
+
+    private fun openShelfBook(title: String) {
+        fun findRow(node: AccessibilityNodeInfo?, row: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val clickable = if (node.isClickable) node else row
+            if (node.text?.toString() == title) return clickable
+            for (index in 0 until node.childCount) {
+                findRow(node.getChild(index), clickable)?.let { return it }
+            }
+            return null
+        }
+        val shelf = device.findObject(UiSelector().scrollable(true))
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        do {
+            val row = findRow(instrumentation.uiAutomation.rootInActiveWindow)
+            if (row?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return
+            val area = shelf.visibleBounds
+            device.swipe(area.centerX(), area.bottom - area.height() / 5,
+                area.centerX(), area.top + area.height() / 5, 85)
+            device.waitForIdle()
+        } while (SystemClock.elapsedRealtime() < deadline)
+        error("Could not open '$title' on the library shelf.")
     }
 
     private fun text(label: String): UiObject {
