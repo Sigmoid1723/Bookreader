@@ -29,7 +29,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
 - [x] **Switching books during narration.** An on-device test pauses “Harbour walks,” opens “River survey” on page one, and uses the same Android media controller to resume the PDF on its saved listening page three. Back in the EPUB, **Resume listening** uses the EPUB's own bookmark.
-- [x] **Android 15 phone checks.** On an OPPO CPH2423, all eight tests passed with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
+- [x] **Android 15 phone checks.** All 15 tests passed on an OPPO CPH2423 with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
 - [x] **Lock-screen controls.** With lock-screen media controls enabled on the OPPO, the tester paused and resumed audible EPUB narration from the “Harbour walks” media card while the phone stayed locked. The phone's original setting was restored after the test.
 - [x] **Incoming calls.** On the OPPO, background EPUB narration held the same passage while a real call rang and while it was connected. After hangup, playback resumed automatically and the listening position advanced again. Automated tests also cover a paused book, a stop during a call, and a request to play during a call.
 - [x] **Cloud-backed import.** A PDF selected through Google Drive in the system picker opened on the OPPO. Its app-private copy matched the import digest. With no active network, Bookreader restarted and opened the same PDF from the shelf. The original network settings were restored.
@@ -37,7 +37,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 
 ## Implementation checkpoint
 
-The Android workflow tests background narration and book switching with an installed speech engine. Its PDF fixture includes a two-column page whose text blocks alternate in the file. A successful Android 15 build publishes the debug APK. [Emulator results and debug APKs](https://github.com/Sigmoid1723/Bookreader/actions/workflows/android.yml?query=branch%3Amain)
+The build with per-book media controls passed all 15 instrumentation tests on Android 15 and all seven selected tests on Android 8.0, including switching between an EPUB and a PDF. [Emulator results and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44920841632)
 
 On the OPPO CPH2423 running Android 15, all three PDF narration tests passed with Google speech services. The tester heard the “River survey” sample. A Google Drive PDF reopened offline, and a real incoming call paused and resumed background EPUB narration at the same passage.
 
