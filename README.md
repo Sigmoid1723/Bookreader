@@ -11,11 +11,13 @@ Bookreader is an Android app for reading DRM-free EPUB and PDF books offline. Re
 
 For PDFs, narration starts on the current page and skips pages without extractable text. A scan needs a text layer from OCR before Bookreader can speak it. Page geometry helps order a typical two-column page. Tables, sidebars, and irregular layouts can still read out of sequence.
 
+When a call rings, Bookreader pauses at the current passage. If you were listening, it restarts that passage after the call ends. A book you paused stays paused.
+
 ## Build and test
 
 Bookreader supports Android 8.0 (API 26) and later. Use JDK 17 and Android SDK 36. Run `./gradlew :app:assembleDebug` to build the debug APK at `app/build/outputs/apk/debug/app-debug.apk`.
 
-Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connectedDebugAndroidTest` with an unlocked device or emulator and an installed English voice for the playback test. GitHub Actions runs the full suite on Android 15 (API 35) and the PDF speech tests on Android 8.0 (API 26). Both emulators use eSpeak NG. The Android workflow also publishes the APK as the `bookreader-debug` artifact.
+Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connectedDebugAndroidTest` with an unlocked device or emulator and an installed English voice for the playback test. GitHub Actions runs the full suite on Android 15 (API 35) and the PDF speech and call interruption tests on Android 8.0 (API 26). Both emulators use eSpeak NG. The Android workflow also publishes the APK as the `bookreader-debug` artifact.
 
 ## Feature tracker
 
@@ -26,15 +28,15 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
 - [x] **Android 15 phone checks.** On an OPPO CPH2423, all eight tests passed with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
 - [x] **Lock-screen controls.** With lock-screen media controls enabled on the OPPO, the tester paused and resumed audible EPUB narration from the “Harbour walks” media card while the phone stayed locked. The phone's original setting was restored after the test.
-- [ ] **Incoming calls.** Verify how narration behaves during and after a real incoming call. The automated audio-focus test covers another media client taking focus.
-- [ ] **Cloud-backed import.** The provider-stream test passed. Import from a live cloud provider through the system picker and reopen the book offline.
+- [x] **Incoming calls.** On the OPPO, background EPUB narration held the same passage while a real call rang and while it was connected. After hangup, playback resumed automatically and the listening position advanced again. Automated tests also cover a paused book, a stop during a call, and a request to play during a call.
+- [x] **Cloud-backed import.** A PDF selected through Google Drive in the system picker opened on the OPPO. Its app-private copy matched the import digest. With no active network, Bookreader restarted and opened the same PDF from the shelf. The original network settings were restored.
 - [x] **PDF read-aloud.** Extracts one page at a time on-device, uses the EPUB background playback controls, and saves a listening position separately from the visual page. Tests cover single-column text, two-column reading order, skipped illustrations, an image-only document, and resuming playback from the shelf. OCR and extra formats, including TXT, remain in the backlog.
 
 ## Implementation checkpoint
 
 The PDF read-aloud build passed all 11 instrumentation tests on Android 15 and all three PDF narration tests on Android 8.0. The new tests use the Android speech engine and a PDF whose left and right text blocks alternate in the file. The debug APK builds with JDK 17 and passes signature verification. [Emulator results and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44660040443)
 
-The next phone checks are a live cloud import followed by an offline reopen, and narration during an incoming call. PDF narration is also ready for a physical listening check.
+On the OPPO CPH2423 running Android 15, all three PDF narration tests passed with Google speech services. The tester heard the “River survey” sample. A Google Drive PDF reopened offline, and a real incoming call paused and resumed background EPUB narration at the same passage.
 
 To repeat the phone checks, enable USB debugging and authorize the computer. The instrumentation suite uses sample books and an English TTS voice. For screen-off playback, start a sample EPUB, return to the shelf, turn off the display, then pause and play using system media controls. Reopen the book to check its reading and listening positions separately.
 

@@ -73,8 +73,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             }
         } else if (id == state.value.bookId && playbackJob?.isActive == true) {
             when (command) {
-                SpeechCommand.PAUSE -> navigator?.pause()
-                SpeechCommand.PLAY -> navigator?.play()
+                SpeechCommand.PAUSE -> session?.player?.pause()
+                SpeechCommand.PLAY -> session?.player?.play()
                 SpeechCommand.SPEED -> navigator?.submitPreferences(speechPreferences())
                 SpeechCommand.STOP -> onStopRequested()
                 else -> Unit
@@ -116,18 +116,22 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val target = Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, id)
             val activity = TaskStackBuilder.create(this).addNextIntentWithParentStack(target)
                 .getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            media = MediaSession.Builder(this, player.asMedia3Player())
+            val controls = CallAwarePlayer(player.asMedia3Player())
+            media = MediaSession.Builder(this, controls)
                 .setSessionActivity(requireNotNull(activity)).build()
             session = media
             navigator = player
             addSession(media)
             coroutineScope {
+                val calls = launch(start = CoroutineStart.UNDISPATCHED) {
+                    controls.monitorAudioMode(this@ReadAloudService)
+                }
                 val positions = launch {
                     player.location.map { it.utteranceLocator }.distinctUntilChanged().collect {
                         prefs.edit().putString(id, it.toJSON().toString()).apply()
                     }
                 }
-                player.play()
+                controls.play()
                 val terminal = player.playback.first { playback ->
                     when (playback.state) {
                         is TtsNavigator.State.Failure, TtsNavigator.State.Ended -> true
@@ -138,6 +142,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                         }
                     }
                 }
+                calls.cancelAndJoin()
                 positions.cancelAndJoin()
                 val failure = terminal.state as? TtsNavigator.State.Failure
                 if (failure != null) {

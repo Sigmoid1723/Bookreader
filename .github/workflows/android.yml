@@ -17,7 +17,7 @@ jobs:
           - api: 35
             test-args: ""
           - api: 26
-            test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest"
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
