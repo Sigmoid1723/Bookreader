@@ -56,7 +56,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     private val library = (app as BookreaderApp).library
     private val preferences = app.getSharedPreferences("library", Context.MODE_PRIVATE)
     var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
-        ?: LibrarySort.RECENTLY_ADDED)
+        ?: LibrarySort.LAST_READ)
         private set
     var importing by mutableStateOf(false)
         private set

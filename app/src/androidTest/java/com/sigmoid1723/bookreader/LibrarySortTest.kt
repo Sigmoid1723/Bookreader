@@ -34,6 +34,10 @@ class LibrarySortTest {
             books.insert(Book("hidden", "A", "", "PDF", 6, removed = true, starred = true))
 
             suspend fun ids(sort: LibrarySort) = books.observeBooks(sort).first().map { it.id }
+            books.markRead("e", 200)
+            books.markRead("d", 100)
+            books.markRead("b", 50)
+            assertEquals(listOf("b", "a", "e", "d", "c"), books.observeBooks().first().map { it.id })
             assertEquals(listOf("a", "b", "c", "e", "d"), ids(LibrarySort.RECENTLY_ADDED))
             assertEquals(listOf("b", "a", "e", "c", "d"), ids(LibrarySort.TITLE))
             assertEquals(listOf("b", "a", "d", "e", "c"), ids(LibrarySort.AUTHOR))
@@ -50,7 +54,7 @@ class LibrarySortTest {
         val newer = Book("sort-new-$now", "02 Shelf sample", "", "PDF", now)
         val older = Book("sort-old-$now", "01 Shelf sample", "", "EPUB", now - 1)
         try {
-            prefs.edit().remove("sort").apply()
+            prefs.edit().putString("sort", LibrarySort.RECENTLY_ADDED.name).apply()
             runBlocking {
                 app.library.books.insert(newer)
                 app.library.books.insert(older)
@@ -73,6 +77,43 @@ class LibrarySortTest {
         } finally {
             prefs.edit().putString("sort", previousSort).apply()
             runBlocking { app.library.removeFromShelf(setOf(newer.id, older.id)) }
+        }
+    }
+
+    @Test fun defaultSortPromotesEachBookWhenOpenedAndSurvivesRelaunch() {
+        val prefs = app.getSharedPreferences("library", Context.MODE_PRIVATE)
+        val previousSort = prefs.getString("sort", null)
+        val now = System.currentTimeMillis()
+        val pdf = Book("recent-pdf-$now", "Shelf PDF", "", "PDF", now, starred = true, lastReadAt = now)
+        val epub = Book("recent-epub-$now", "Shelf EPUB", "", "EPUB", now - 1, starred = true, lastReadAt = now - 1)
+        val fixtures = mapOf(pdf to "river-survey.pdf", epub to "field-notes.epub")
+        try {
+            prefs.edit().remove("sort").apply()
+            for ((book, asset) in fixtures) {
+                val file = app.library.file(book)
+                file.parentFile?.mkdirs()
+                instrumentation.context.assets.open(asset).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                runBlocking { app.library.books.insert(book) }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                assertAbove(pdf, epub)
+                for ((next, previous) in listOf(epub to pdf, pdf to epub)) {
+                    control(By.text(next.title)).click()
+                    assertTrue("Reader did not record ${next.title}", device.wait({ _: UiDevice ->
+                        runBlocking { (app.library.books.find(next.id)?.lastReadAt ?: 0) > now }
+                    }, 20_000))
+                    revealReaderControls(device)
+                    control(By.text("Library")).click()
+                    assertAbove(next, previous)
+                }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { assertAbove(pdf, epub) }
+        } finally {
+            prefs.edit().putString("sort", previousSort).apply()
+            runBlocking { app.library.removeFromShelf(fixtures.keys.map { it.id }.toSet()) }
+            fixtures.keys.forEach { app.library.file(it).delete() }
         }
     }
 

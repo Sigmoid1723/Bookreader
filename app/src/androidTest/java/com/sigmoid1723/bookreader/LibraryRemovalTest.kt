@@ -32,6 +32,9 @@ class LibraryRemovalTest {
         PDFBoxResourceLoader.init(app)
         val sources = mutableListOf<File>()
         val imported = mutableListOf<Book>()
+        val prefs = app.getSharedPreferences("library", Context.MODE_PRIVATE)
+        val previousSort = prefs.getString("sort", null)
+        prefs.edit().putString("sort", LibrarySort.RECENTLY_ADDED.name).apply()
         try {
             for (label in listOf("Keep", "Second", "First")) {
                 val source = File.createTempFile("$label-", ".pdf", app.cacheDir)
@@ -99,6 +102,7 @@ class LibraryRemovalTest {
                 control(first.title)
             }
         } finally {
+            prefs.edit().putString("sort", previousSort).apply()
             runBlocking { library.removeFromShelf(imported.map { it.id }.toSet()) }
             imported.forEach { library.file(it).delete() }
             sources.forEach { it.delete() }
@@ -117,7 +121,7 @@ class LibraryRemovalTest {
                 db.version = 1
             }
             val migrated = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3).build()
+                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3, LibraryDatabase.MIGRATION_3_4).build()
             try {
                 runBlocking {
                     val book = migrated.books().observeBooks().first().single()
@@ -126,6 +130,7 @@ class LibraryRemovalTest {
                     assertEquals(0.75, requireNotNull(book.progress), 0.0)
                     assertFalse(book.removed)
                     assertFalse(book.starred)
+                    assertNull(book.lastReadAt)
                 }
             } finally {
                 migrated.close()

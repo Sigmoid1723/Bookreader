@@ -175,7 +175,7 @@ class ReaderActivity : FragmentActivity() {
                     viewer.removeCallbacks(pageTap)
                     links.handleLinkEvent(event)
                 }
-                .onLoad { count -> pages = count; ready = true }
+                .onLoad { count -> pages = count; readerReady(selected) }
                 .onPageChange { index, count ->
                     pages = count
                     page = index + 1
@@ -215,7 +215,7 @@ class ReaderActivity : FragmentActivity() {
             })
             epub = fragment
             supportFragmentManager.commitNow { add(host.id, fragment) }
-            ready = true
+            readerReady(selected)
             positionJob = lifecycleScope.launch {
                 var first = true
                 fragment.currentLocator.collect { locator ->
@@ -230,6 +230,13 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    private fun readerReady(selected: Book) {
+        if (ready) return
+        ready = true
+        val openedAt = System.currentTimeMillis()
+        lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
     }
 
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {

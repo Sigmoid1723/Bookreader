@@ -36,11 +36,13 @@ data class Book(
     val progress: Double? = null,
     @ColumnInfo(defaultValue = "0") val removed: Boolean = false,
     @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
+    val lastReadAt: Long? = null,
 )
 
 data class BookRemoval(val id: String, val removed: Boolean = true)
 
 enum class LibrarySort(val label: String) {
+    LAST_READ("Last read"),
     RECENTLY_ADDED("Recently added"),
     TITLE("Title (A–Z)"),
     AUTHOR("Author (A–Z)"),
@@ -52,13 +54,14 @@ interface BookDao {
     @Query("""
         SELECT * FROM books WHERE removed = 0
         ORDER BY starred DESC,
-            CASE WHEN :sort = 'RECENTLY_ADDED' THEN added END DESC,
+            CASE WHEN :sort = 'LAST_READ' THEN lastReadAt END DESC,
+            CASE WHEN :sort IN ('LAST_READ', 'RECENTLY_ADDED') THEN added END DESC,
             CASE WHEN :sort = 'AUTHOR' THEN author = '' END,
             CASE WHEN :sort = 'AUTHOR' THEN author END COLLATE NOCASE,
             CASE WHEN :sort = 'PROGRESS' THEN COALESCE(progress, 0) END DESC,
             title COLLATE NOCASE, id
     """)
-    fun observeBooks(sort: LibrarySort = LibrarySort.RECENTLY_ADDED): Flow<List<Book>>
+    fun observeBooks(sort: LibrarySort = LibrarySort.LAST_READ): Flow<List<Book>>
 
     @Query("SELECT * FROM books WHERE id = :id AND removed = 0")
     suspend fun find(id: String): Book?
@@ -72,6 +75,9 @@ interface BookDao {
     @Update(entity = Book::class)
     suspend fun removeFromShelf(books: List<BookRemoval>)
 
+    @Query("UPDATE books SET lastReadAt = :time WHERE id = :id AND removed = 0")
+    suspend fun markRead(id: String, time: Long)
+
     @Query("UPDATE books SET starred = :starred WHERE id = :id AND removed = 0")
     suspend fun setStarred(id: String, starred: Boolean)
 
@@ -82,7 +88,7 @@ interface BookDao {
     suspend fun savePosition(id: String, locator: String, progress: Double?)
 }
 
-@Database(entities = [Book::class], version = 3, exportSchema = false)
+@Database(entities = [Book::class], version = 4, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 
@@ -98,13 +104,19 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE books ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
             }
         }
+
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN lastReadAt INTEGER")
+            }
+        }
     }
 }
 
 class BookreaderApp : Application() {
     val library by lazy {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
-            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3, LibraryDatabase.MIGRATION_3_4)
             .build()
         Library(this, db.books())
     }

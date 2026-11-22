@@ -11,7 +11,7 @@ Bookreader is an Android app for reading DRM-free EPUB and PDF books offline. Re
 
 Books open full screen. Tap the page once to show the reader controls over the book and again to hide them. The page keeps the same size and position. Android Back also reveals hidden controls. Links and reader buttons keep their usual actions.
 
-Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Recently added** (the default), **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Bookreader remembers your choice when you reopen the app.
+Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
 To remove books from the shelf, tap **Select** or long-press a book, then check the books you want to remove. Tap **Remove** and confirm. Bookreader keeps the original files, its private copies, and saved progress. Importing the same file again restores it to the shelf with its star setting.
 
@@ -47,7 +47,7 @@ Open items are ordered from quickest to longest by estimated implementation effo
 
 1. [x] **Library removal and multi-select.** Remove one or more books from the shelf and preserve the files and saved positions. All seven library and reader checks passed on an Android 15 emulator and a physical OPPO CPH2423 running Android 15. They cover bulk removal, file preservation, re-import with saved progress, migration, and EPUB/PDF imports and reading.
 2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine background and includes a monochrome layer for themed icons. Verified the icon and library launch on the OPPO CPH2423.
-3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library remembers the chosen sort order for both groups. All nine shelf, import, and reader checks passed on an Android 15 emulator, including the four sort orders, relaunch, and restoring a starred book after removal.
+3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library defaults to **Last read** within each group and remembers any other sort you choose.
 4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
 5. [ ] **Reader space.** Reduce unused space above and below EPUB and PDF pages.
 6. [ ] **App-wide appearance.** Apply the chosen appearance to the library, reader controls, and supporting UI.
@@ -58,7 +58,7 @@ Open items are ordered from quickest to longest by estimated implementation effo
 
 ## Implementation checkpoint
 
-On the physical OPPO CPH2423 running Android 15, all four library tests passed. They covered all four sort orders, starring and unstarring from the shelf, remembering the star and sort choice after relaunch, migration from an older library, and restoring a removed book with its star and reading progress.
+All eight library and reader checks for **Last read** passed on the physical OPPO CPH2423 running Android 15. Opening an EPUB and then a PDF moved each book to the top of its star group, and the order survived relaunch. The checks also covered all five sort options, migration, removal and re-import, and restoring reading positions.
 
 The build with per-book media controls passed all 15 instrumentation tests on Android 15 and all seven selected tests on Android 8.0, including switching between an EPUB and a PDF. [Emulator results and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44920841632)
 
