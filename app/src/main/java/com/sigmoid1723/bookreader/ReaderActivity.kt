@@ -3,7 +3,11 @@ package com.sigmoid1723.bookreader
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
-import android.widget.LinearLayout
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import androidx.core.view.isVisible
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -19,12 +23,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
+import com.github.barteksc.pdfviewer.link.DefaultLinkHandler
 import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -33,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.ExperimentalReadiumApi
@@ -42,7 +51,10 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderActivity : FragmentActivity() {
-    companion object { const val BOOK_ID = "book_id" }
+    companion object {
+        const val BOOK_ID = "book_id"
+        private const val FULL_SCREEN = "full_screen"
+    }
 
     private val library get() = (application as BookreaderApp).library
     private var book: Book? = null
@@ -50,29 +62,41 @@ class ReaderActivity : FragmentActivity() {
     private var positionJob: Job? = null
     private var epub: EpubNavigatorFragment? = null
     private var pdf: PDFView? = null
+    private lateinit var root: FrameLayout
+    private lateinit var header: ComposeView
+    private lateinit var footer: ComposeView
     private lateinit var container: FrameLayout
+    private lateinit var fullScreenBack: OnBackPressedCallback
     private var title by mutableStateOf("Opening book…")
     private var location by mutableStateOf("")
     private var error by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
     private var pages by mutableIntStateOf(0)
     private var ready by mutableStateOf(false)
+    private var fullScreen = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Navigator fragments require an open publication. Rebuild them from the saved book and locator.
         super.onCreate(null)
         enableEdgeToEdge()
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        root = FrameLayout(this)
+        container = FrameLayout(this)
+        root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        header = ComposeView(this).apply { isClickable = true; setContent { Header() } }
+        footer = ComposeView(this).apply { isClickable = true; setContent { Controls() } }
+        root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val safe = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar())
+            container.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            val bars = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            header.setPadding(bars.left, bars.top, bars.right, 0)
+            footer.setPadding(bars.left, 0, bars.right, bars.bottom)
             insets
         }
-        layout.addView(ComposeView(this).apply { setContent { Header() } })
-        container = FrameLayout(this)
-        layout.addView(container, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        layout.addView(ComposeView(this).apply { setContent { Controls() } })
-        setContentView(layout)
+        fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
+        setContentView(root)
+        updateFullScreen(savedInstanceState?.getBoolean(FULL_SCREEN, true) ?: true)
 
         lifecycleScope.launch {
             var opening: Publication? = null
@@ -92,9 +116,34 @@ class ReaderActivity : FragmentActivity() {
                 throw e
             } catch (e: Exception) {
                 error = "Could not open this book. Return to the library and import it again."
+                if (fullScreen) updateFullScreen(false)
             } finally {
                 opening?.close()
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(FULL_SCREEN, fullScreen)
+    }
+
+    private fun onPageTap() {
+        if (ready && error == null) updateFullScreen(!fullScreen)
+    }
+
+    private fun updateFullScreen(enabled: Boolean) {
+        fullScreen = enabled
+        header.isVisible = !enabled
+        footer.isVisible = !enabled
+        fullScreenBack.isEnabled = enabled
+        val controller = WindowCompat.getInsetsController(window, root)
+        if (enabled) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -112,9 +161,20 @@ class ReaderActivity : FragmentActivity() {
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
             pdf = viewer
             container.addView(viewer)
+            val pageTap = Runnable(::onPageTap)
+            val links = DefaultLinkHandler(viewer)
             viewer.fromFile(library.file(selected))
                 .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
                 .spacing(8)
+                .onTap {
+                    // AndroidPdfViewer checks for a link immediately after its confirmed-tap callback.
+                    viewer.post(pageTap)
+                    true
+                }
+                .linkHandler { event ->
+                    viewer.removeCallbacks(pageTap)
+                    links.handleLinkEvent(event)
+                }
                 .onLoad { count -> pages = count; ready = true }
                 .onPageChange { index, count ->
                     pages = count
@@ -122,7 +182,10 @@ class ReaderActivity : FragmentActivity() {
                     viewer.contentDescription = "PDF page $page of $count"
                     if (count > 0) save(selected, page.toString(), page.toDouble() / count)
                 }
-                .onError { error = "The PDF could not be displayed." }
+                .onError {
+                    error = "The PDF could not be displayed."
+                    if (fullScreen) updateFullScreen(false)
+                }
                 .load()
         } else {
             val opened = publication ?: return
@@ -139,8 +202,17 @@ class ReaderActivity : FragmentActivity() {
                     locator.copy(text = Locator.Text(), locations = locator.locations.copy(fragments = emptyList()))
                 } else locator
             }
-            val factory = EpubNavigatorFactory(opened).createFragmentFactory(initial, initialPreferences = appearance.preferences())
+            val factory = EpubNavigatorFactory(opened).createFragmentFactory(
+                initial, initialPreferences = appearance.preferences(),
+                configuration = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
+            )
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
+            fragment.addInputListener(object : InputListener {
+                override fun onTap(event: TapEvent): Boolean {
+                    onPageTap()
+                    return true
+                }
+            })
             epub = fragment
             supportFragmentManager.commitNow { add(host.id, fragment) }
             ready = true
@@ -161,7 +233,7 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
-        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}"
+        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/overlay"
     }
 
     private fun save(selected: Book, locator: String, progress: Double) {

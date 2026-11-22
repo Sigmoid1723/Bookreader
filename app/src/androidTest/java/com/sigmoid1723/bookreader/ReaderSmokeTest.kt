@@ -66,11 +66,13 @@ class ReaderSmokeTest {
                 foundText.get()
             }
             val device = UiDevice.getInstance(instrumentation)
-            requireNotNull(device.wait(Until.findObject(By.text("Next")), 10_000)).click()
+            device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
+            requireNotNull(device.wait(Until.findObject(By.text("Continue to Sun")), 10_000)).click()
             eventually {
                 runBlocking { library.books.find(book.id)?.locator }
                     ?.let { JSONObject(it).getString("href") } == "two.xhtml"
             }
+            assertFalse(device.hasObject(By.text("Next")))
         }
         launch(book).use { scene ->
             eventually {
@@ -114,6 +116,7 @@ class ReaderSmokeTest {
                 loaded
             }
             val device = UiDevice.getInstance(instrumentation)
+            device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
             val page = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 1 of 3")), 10_000))
             page.pinchOpen(.8f, 500)
             eventually {
@@ -128,6 +131,28 @@ class ReaderSmokeTest {
                 scene.onActivity { pageIndex = viewer.currentPage }
                 pageIndex > 0
             }
+            scene.onActivity { viewer.jumpTo(1, false) }
+            fun viewport(): List<Number> {
+                lateinit var bounds: List<Number>
+                scene.onActivity {
+                    val position = IntArray(2)
+                    viewer.getLocationOnScreen(position)
+                    bounds = listOf(position[0], position[1], viewer.width, viewer.height,
+                        viewer.zoom, viewer.currentXOffset, viewer.currentYOffset, viewer.currentPage)
+                }
+                return bounds
+            }
+            val originalViewport = viewport()
+            assertFalse(device.hasObject(By.text("Library")))
+            fun tapPage() = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 2 of 3")), 10_000)).click()
+            tapPage()
+            requireNotNull(device.wait(Until.findObject(By.text("2 / 3")), 10_000)).click()
+            requireNotNull(device.wait(Until.findObject(By.text("Cancel")), 10_000)).click()
+            assertEquals(originalViewport, viewport())
+            tapPage()
+            assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
+            assertEquals(originalViewport, viewport())
+
             scene.onActivity { viewer.jumpTo(2, false) }
             eventually { runBlocking { library.books.find(book.id)?.locator == "3" } }
         }

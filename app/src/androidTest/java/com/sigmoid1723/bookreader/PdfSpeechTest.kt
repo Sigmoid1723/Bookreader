@@ -84,6 +84,7 @@ class PdfSpeechTest {
         fun onThirdPage() = saved()?.let { JSONObject(it).optString("href") == "page-3.html" } == true
         try {
             open(book).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 tap("Read from this page")
                 await("Did not skip the illustration and start the following page") {
@@ -97,6 +98,7 @@ class PdfSpeechTest {
             assertEquals("2", runBlocking { app.library.books.find(book.id)?.locator })
             runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
             open(book).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 tap("Resume listening")
                 val previous = saved()
@@ -114,6 +116,7 @@ class PdfSpeechTest {
     @Test fun imageOnlyPdfExplainsWhySpeechIsUnavailable() {
         val book = fixture("scan.pdf")
         open(book).use {
+            revealReaderControls(device)
             tap("Read aloud")
             tap("Read from this page")
             assertTrue(device.wait(Until.hasObject(By.textContains("Scanned pages need a text layer")), 20_000))
@@ -132,6 +135,7 @@ class PdfSpeechTest {
         var controller: MediaController? = null
         try {
             open(harbour).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 tap("Read from this page")
                 await("Harbour did not start") { playing(harbour) && prefs.contains(harbour.id) }
@@ -143,6 +147,7 @@ class PdfSpeechTest {
             await("Harbour did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
             val harbourBookmark = prefs.getString(harbour.id, null)
             open(river).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 assertFalse(playing(river))
                 assertEquals(riverBookmark, prefs.getString(river.id, null))
@@ -158,6 +163,7 @@ class PdfSpeechTest {
                 assertEquals(harbourBookmark, prefs.getString(harbour.id, null))
             }
             open(harbour).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 tap("Resume listening")
                 await("Resume listening did not switch back to the EPUB") { playing(harbour) }

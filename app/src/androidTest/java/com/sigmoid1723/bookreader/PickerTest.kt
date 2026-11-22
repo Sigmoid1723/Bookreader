@@ -53,6 +53,8 @@ class PickerTest {
                 }
 
                 // Re-importing this fixture on a phone can restore an earlier test's saved page.
+                check(device.findObject(UiSelector().descriptionStartsWith("PDF page ")).waitForExists(15_000))
+                revealReaderControls(device)
                 val pageCounter = device.findObject(UiSelector().textMatches("[1-3] / 3"))
                 check(pageCounter.waitForExists(15_000)) { "The scanned PDF did not open." }
                 pageCounter.click()
@@ -68,6 +70,8 @@ class PickerTest {
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)
                 openShelfBook("Scanned sample")
+                check(device.findObject(UiSelector().descriptionStartsWith("PDF page ")).waitForExists(15_000))
+                revealReaderControls(device)
                 text("3 / 3")
                 text("Library").click()
             }

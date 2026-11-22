@@ -9,6 +9,8 @@ Bookreader is an Android app for reading DRM-free EPUB and PDF books offline. Re
 3. Return to **Library** to see your reading progress. Reopening a book restores its EPUB passage or PDF page.
 4. To listen to an EPUB or PDF, open **Read aloud** and choose **Read from this page**. Playback speed ranges from 0.5× to 2×. Use Android's media controls to pause or play while using another app. **Resume listening** starts at the saved passage, independently of your reading position. An installed Android speech engine and a voice for the book's language are required.
 
+Books open full screen. Tap the page once to show the reader controls over the book and again to hide them. The page keeps the same size and position. Android Back also reveals hidden controls. Links and reader buttons keep their usual actions.
+
 Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Recently added** (the default), **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Bookreader remembers your choice when you reopen the app.
 
 To remove books from the shelf, tap **Select** or long-press a book, then check the books you want to remove. Tap **Remove** and confirm. Bookreader keeps the original files, its private copies, and saved progress. Importing the same file again restores it to the shelf with its star setting.
@@ -37,20 +39,22 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **Lock-screen controls.** With lock-screen media controls enabled on the OPPO, the tester paused and resumed audible EPUB narration from the “Harbour walks” media card while the phone stayed locked. The phone's original setting was restored after the test.
 - [x] **Incoming calls.** On the OPPO, background EPUB narration held the same passage while a real call rang and while it was connected. After hangup, playback resumed automatically and the listening position advanced again. Automated tests also cover a paused book, a stop during a call, and a request to play during a call.
 - [x] **Cloud-backed import.** A PDF selected through Google Drive in the system picker opened on the OPPO. Its app-private copy matched the import digest. With no active network, Bookreader restarted and opened the same PDF from the shelf. The original network settings were restored.
-- [x] **PDF read-aloud.** Extracts one page at a time on-device, uses the EPUB background playback controls, and saves a listening position separately from the visual page. Tests cover single-column text, two-column reading order, skipped illustrations, an image-only document, and resuming playback from the shelf. OCR and extra formats, including TXT, remain in the backlog.
+- [x] **PDF read-aloud.** Extracts one page at a time on-device, uses the EPUB background playback controls, and saves a listening position separately from the visual page. Tests cover single-column text, two-column reading order, skipped illustrations, an image-only document, and resuming playback from the shelf.
 
 ### Next feature pass
 
-Work through these in order. Resume with the first open item.
+Open items are ordered from quickest to longest by estimated implementation effort.
 
 1. [x] **Library removal and multi-select.** Remove one or more books from the shelf and preserve the files and saved positions. All seven library and reader checks passed on an Android 15 emulator and a physical OPPO CPH2423 running Android 15. They cover bulk removal, file preservation, re-import with saved progress, migration, and EPUB/PDF imports and reading.
 2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine background and includes a monochrome layer for themed icons. Verified the icon and library launch on the OPPO CPH2423.
 3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library remembers the chosen sort order for both groups. All nine shelf, import, and reader checks passed on an Android 15 emulator, including the four sort orders, relaunch, and restoring a starred book after removal.
-4. [ ] **Read aloud from a selection or cursor.** Start at the start of the selected text or at a cursor the reader places. Replace the current **Read from this page** action.
-5. [ ] **One-tap full screen.** Make it easy to enter and leave full-screen reading.
-6. [ ] **Reader space.** Reduce unused space above and below EPUB and PDF pages.
-7. [ ] **App-wide appearance.** Apply the chosen appearance to the library, reader controls, and supporting UI.
-8. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
+4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
+5. [ ] **Reader space.** Reduce unused space above and below EPUB and PDF pages.
+6. [ ] **App-wide appearance.** Apply the chosen appearance to the library, reader controls, and supporting UI.
+7. [ ] **Plain-text books (TXT).** Import and read plain-text books in the offline library.
+8. [ ] **Read aloud from a selection or cursor.** Start at the beginning of the selected text or at a cursor the reader places. Replace the current **Read from this page** action.
+9. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
+10. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
 
 ## Implementation checkpoint
 

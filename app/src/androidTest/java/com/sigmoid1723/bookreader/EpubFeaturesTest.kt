@@ -10,6 +10,8 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -24,6 +26,8 @@ import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -78,6 +82,62 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun fullScreenKeepsEpubPassage() {
+        val original = Appearance.load(app)
+        Appearance().save(app)
+        fun berthVisible(id: String) = """Array.from(document.getElementById('$id')?.getClientRects() || [])
+            .some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight)"""
+        try {
+            open(fixture("harbour.epub")).use { scene ->
+                revealReaderControls(device)
+                tap("Chapters")
+                tap("East wharf")
+                visibleContent(scene, berthVisible("berth18"))
+
+                val navigator = AtomicReference<EpubNavigatorFragment>()
+                scene.onActivity {
+                    navigator.set(it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single())
+                }
+                fun viewport() = runBlocking(Dispatchers.Main) {
+                    navigator.get().evaluateJavascript("""(() => {
+                        const passage = document.getElementById('berth18').getBoundingClientRect();
+                        return [innerWidth, innerHeight, scrollX, scrollY, passage.x, passage.y];
+                    })()""")
+                }
+
+                fun expectBars(visible: Boolean) {
+                    await("System bars did not reach the expected visibility ($visible)") {
+                        var reached = false
+                        scene.onActivity {
+                            val insets = ViewCompat.getRootWindowInsets(it.window.decorView)
+                            reached = insets != null &&
+                                insets.isVisible(WindowInsetsCompat.Type.statusBars()) == visible &&
+                                insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == visible
+                        }
+                        reached
+                    }
+                }
+
+                expectBars(true)
+                val originalViewport = requireNotNull(viewport())
+                assertNotEquals("null", originalViewport)
+                control(By.clazz(WebView::class.java)).click()
+                device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
+                expectBars(false)
+                assertFalse(device.hasObject(By.text("Library")))
+                assertFalse(device.hasObject(By.text("Next")))
+                assertEquals(originalViewport, viewport())
+
+                control(By.clazz(WebView::class.java)).click()
+                control(By.text("Next"))
+                expectBars(true)
+                assertEquals(originalViewport, viewport())
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
     @Test fun epub2ContentsAndPassageSurviveReflowAndReopen() {
         val book = fixture("harbour.epub")
         val original = Appearance.load(app)
@@ -87,6 +147,7 @@ class EpubFeaturesTest {
             .some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight)"""
         try {
             open(book).use { scene ->
+                revealReaderControls(device)
                 tap("Chapters")
                 tap("East wharf")
                 visibleContent(scene, berthVisible(18))
@@ -125,7 +186,14 @@ class EpubFeaturesTest {
     @Test fun fixedLayoutEpubRenders() {
         open(fixture("atlas.epub")).use { scene ->
             visibleContent(scene, "document.body.innerText.includes('The north pier')")
+            assertFalse(device.hasObject(By.text("Library")))
+            revealReaderControls(device)
             assertFalse(device.findObject(UiSelector().text("Appearance")).exists())
+            control(By.clazz(WebView::class.java)).click()
+            device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
+            assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
+            device.pressBack()
+            control(By.text("Library"))
         }
     }
 
@@ -148,6 +216,7 @@ class EpubFeaturesTest {
             }
             open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
+                revealReaderControls(device)
                 tap("Read aloud")
                 control(By.desc("Increase speech speed")).click()
                 tap("Read from this page")
@@ -196,6 +265,7 @@ class EpubFeaturesTest {
                 device.executeShellCommand("wm dismiss-keyguard")
             }
             open(book).use {
+                revealReaderControls(device)
                 tap("Read aloud")
                 tap("Resume listening")
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
