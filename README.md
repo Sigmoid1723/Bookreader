@@ -54,6 +54,8 @@ Work through these in order. Resume with the first open item.
 
 ## Implementation checkpoint
 
+On the physical OPPO CPH2423 running Android 15, all four library tests passed. They covered all four sort orders, starring and unstarring from the shelf, remembering the star and sort choice after relaunch, migration from an older library, and restoring a removed book with its star and reading progress.
+
 The build with per-book media controls passed all 15 instrumentation tests on Android 15 and all seven selected tests on Android 8.0, including switching between an EPUB and a PDF. [Emulator results and debug APK](https://github.com/Sigmoid1723/Bookreader/actions/runs/44920841632)
 
 On the OPPO CPH2423 running Android 15, all three PDF narration tests passed with Google speech services. The tester heard the “River survey” sample. A Google Drive PDF reopened offline, and a real incoming call paused and resumed background EPUB narration at the same passage.
