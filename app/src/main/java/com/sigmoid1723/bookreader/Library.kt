@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 import java.io.IOException
 import java.security.DigestInputStream
@@ -32,31 +34,78 @@ data class Book(
     val added: Long,
     val locator: String? = null,
     val progress: Double? = null,
+    @ColumnInfo(defaultValue = "0") val removed: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
 )
+
+data class BookRemoval(val id: String, val removed: Boolean = true)
+
+enum class LibrarySort(val label: String) {
+    RECENTLY_ADDED("Recently added"),
+    TITLE("Title (A–Z)"),
+    AUTHOR("Author (A–Z)"),
+    PROGRESS("Most read"),
+}
 
 @Dao
 interface BookDao {
-    @Query("SELECT * FROM books ORDER BY added DESC, title")
-    fun observeBooks(): Flow<List<Book>>
+    @Query("""
+        SELECT * FROM books WHERE removed = 0
+        ORDER BY starred DESC,
+            CASE WHEN :sort = 'RECENTLY_ADDED' THEN added END DESC,
+            CASE WHEN :sort = 'AUTHOR' THEN author = '' END,
+            CASE WHEN :sort = 'AUTHOR' THEN author END COLLATE NOCASE,
+            CASE WHEN :sort = 'PROGRESS' THEN COALESCE(progress, 0) END DESC,
+            title COLLATE NOCASE, id
+    """)
+    fun observeBooks(sort: LibrarySort = LibrarySort.RECENTLY_ADDED): Flow<List<Book>>
+
+    @Query("SELECT * FROM books WHERE id = :id AND removed = 0")
+    suspend fun find(id: String): Book?
 
     @Query("SELECT * FROM books WHERE id = :id")
-    suspend fun find(id: String): Book?
+    suspend fun findForImport(id: String): Book?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(book: Book)
+
+    @Update(entity = Book::class)
+    suspend fun removeFromShelf(books: List<BookRemoval>)
+
+    @Query("UPDATE books SET starred = :starred WHERE id = :id AND removed = 0")
+    suspend fun setStarred(id: String, starred: Boolean)
+
+    @Query("UPDATE books SET removed = 0, added = :added WHERE id = :id")
+    suspend fun restoreToShelf(id: String, added: Long)
 
     @Query("UPDATE books SET locator = :locator, progress = :progress WHERE id = :id")
     suspend fun savePosition(id: String, locator: String, progress: Double?)
 }
 
-@Database(entities = [Book::class], version = 1, exportSchema = false)
+@Database(entities = [Book::class], version = 3, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
+
+    companion object {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+    }
 }
 
 class BookreaderApp : Application() {
     val library by lazy {
-        val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build()
+        val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
+            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+            .build()
         Library(this, db.books())
     }
 }
@@ -70,9 +119,13 @@ class Library(private val context: Context, val books: BookDao) {
             context, httpClient = http, assetRetriever = assets, pdfFactory = PdfiumDocumentFactory(context)
         )
     )
-    private val importMutex = Mutex()
+    private val shelfMutex = Mutex()
 
     fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    suspend fun removeFromShelf(ids: Set<String>) = shelfMutex.withLock {
+        books.removeFromShelf(ids.map { BookRemoval(it) })
+    }
 
     suspend fun open(file: File): Publication {
         val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
@@ -94,7 +147,7 @@ class Library(private val context: Context, val books: BookDao) {
     }
 
     suspend fun import(uri: Uri): Book = withContext(Dispatchers.IO) {
-        importMutex.withLock {
+        shelfMutex.withLock {
             directory.mkdirs()
             val temp = File.createTempFile("import-", ".tmp", directory)
             try {
@@ -105,8 +158,8 @@ class Library(private val context: Context, val books: BookDao) {
                     temp.outputStream().use { destination -> source.copyTo(destination) }
                 }
                 val id = digest.digest().joinToString("") { "%02x".format(it) }
-                val existing = books.find(id)
-                if (existing != null && file(existing).isFile) return@withLock existing
+                val existing = books.findForImport(id)
+                if (existing != null && file(existing).isFile) return@withLock restoreIfRemoved(existing)
 
                 val publication = open(temp)
                 val book = try {
@@ -117,12 +170,20 @@ class Library(private val context: Context, val books: BookDao) {
                     publication.close()
                 }
                 if (!temp.renameTo(file(book))) throw IOException("The book could not be saved.")
+                if (existing != null) return@withLock restoreIfRemoved(existing)
                 books.insert(book)
-                existing ?: book
+                book
             } finally {
                 temp.delete()
             }
         }
+    }
+
+    private suspend fun restoreIfRemoved(book: Book): Book {
+        if (!book.removed) return book
+        val restored = book.copy(removed = false, added = System.currentTimeMillis())
+        books.restoreToShelf(restored.id, restored.added)
+        return restored
     }
 
     private fun displayName(uri: Uri): String? {

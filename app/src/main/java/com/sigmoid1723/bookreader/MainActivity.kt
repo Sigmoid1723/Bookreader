@@ -1,22 +1,29 @@
 package com.sigmoid1723.bookreader
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,16 +50,43 @@ val Paper = Color(0xFFFBF8F0)
 val Ink = Color(0xFF202F2D)
 val Pine = Color(0xFF205847)
 
+data class LibraryError(val title: String, val message: String)
+
 class LibraryModel(app: Application) : AndroidViewModel(app) {
     private val library = (app as BookreaderApp).library
-    val books = library.books.observeBooks()
+    private val preferences = app.getSharedPreferences("library", Context.MODE_PRIVATE)
+    var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
+        ?: LibrarySort.RECENTLY_ADDED)
+        private set
     var importing by mutableStateOf(false)
         private set
-    var error by mutableStateOf<String?>(null)
+    var removing by mutableStateOf(false)
+        private set
+    var selection by mutableStateOf<Set<String>?>(null)
+    var error by mutableStateOf<LibraryError?>(null)
     var openedBook by mutableStateOf<Book?>(null)
 
+    fun observeBooks() = library.books.observeBooks(sort)
+
+    fun chooseSort(order: LibrarySort) {
+        sort = order
+        preferences.edit().putString("sort", order.name).apply()
+    }
+
+    fun setStarred(id: String, starred: Boolean) {
+        viewModelScope.launch {
+            try {
+                library.books.setStarred(id, starred)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Star update failed", "Could not save this book’s star. Try again.")
+            }
+        }
+    }
+
     fun import(uri: Uri) {
-        if (importing) return
+        if (importing || removing) return
         importing = true
         error = null
         viewModelScope.launch {
@@ -57,10 +95,42 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is IOException) e.message ?: "Could not read this file."
-                        else "Could not import this book. Check that the file is available."
+                val message = if (e is IOException) e.message ?: "Could not read this file."
+                    else "Could not import this book. Check that the file is available."
+                error = LibraryError("Import failed", message)
             } finally {
                 importing = false
+            }
+        }
+    }
+
+    fun toggleSelection(id: String) {
+        if (importing || removing) return
+        val selected = selection.orEmpty()
+        selection = if (id in selected) selected - id else selected + id
+    }
+
+    fun removeSelected() {
+        val ids = selection.orEmpty()
+        if (ids.isEmpty() || removing || importing) return
+        removing = true
+        error = null
+        viewModelScope.launch {
+            try {
+                library.removeFromShelf(ids)
+                val speechBookId = ReadAloudService.state.value.bookId
+                if (speechBookId != null && speechBookId in ids) {
+                    val app = getApplication<BookreaderApp>()
+                    val speechService = Intent(app, ReadAloudService::class.java)
+                    app.stopService(speechService)
+                }
+                selection = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Removal failed", "Could not remove the selected books. Try again.")
+            } finally {
+                removing = false
             }
         }
     }
@@ -73,7 +143,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val books by model.books.collectAsState(initial = emptyList())
+            val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = emptyList())
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
                 it?.let(model::import)
             }
@@ -83,12 +153,12 @@ class MainActivity : ComponentActivity() {
                     model.openedBook = null
                 }
             }
-            LibraryScreen(books, model.importing, onImport = {
+            LibraryScreen(books, model, onImport = {
                 picker.launch(arrayOf("application/epub+zip", "application/pdf"))
             }, onOpen = ::open)
             model.error?.let {
-                AlertDialog(onDismissRequest = { model.error = null }, title = { Text("Import failed") },
-                    text = { Text(it) }, confirmButton = {
+                AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
+                    text = { Text(it.message) }, confirmButton = {
                         TextButton(onClick = { model.error = null }) { Text("Close") }
                     })
             }
@@ -100,12 +170,43 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryScreen(books: List<Book>, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+    val selection = model.selection
+    val selectedCount = selection.orEmpty().size
+    var confirmRemoval by remember { mutableStateOf(false) }
+    BackHandler(enabled = selection != null) {
+        if (!model.removing) model.selection = null
+    }
+    if (confirmRemoval && selectedCount > 0) {
+        val title = if (selectedCount == 1) "Remove 1 book?" else "Remove $selectedCount books?"
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = false },
+            title = { Text(title) },
+            text = { Text("Your original files and saved progress are kept. Import the same files to restore them to your shelf.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemoval = false
+                    model.removeSelected()
+                }) { Text("Remove from library") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("Keep books") } },
+        )
+    }
     Column(Modifier.fillMaxSize().background(Paper).safeDrawingPadding().padding(horizontal = 24.dp)) {
-        Spacer(Modifier.height(28.dp))
-        Text("Bookreader", color = Pine, fontSize = 16.sp)
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Bookreader", Modifier.weight(1f), color = Pine, fontSize = 16.sp)
+            if (selection != null) {
+                Text("$selectedCount selected", color = Pine)
+            } else if (books.isNotEmpty()) {
+                SortMenu(model.sort, model::chooseSort)
+                TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
+                    Text("Select", color = Pine)
+                }
+            }
+        }
         Text("Library", color = Ink, fontFamily = FontFamily.Serif, fontSize = 48.sp)
         HorizontalDivider(Modifier.padding(top = 16.dp), color = Ink.copy(alpha = .18f))
         if (books.isEmpty()) {
@@ -128,29 +229,97 @@ private fun LibraryScreen(books: List<Book>, importing: Boolean, onImport: () ->
                     modifier = Modifier.padding(top = 8.dp))
             }
         } else {
-            LazyColumn(Modifier.weight(1f)) {
-                items(books, key = { it.id }) { book ->
-                    Row(Modifier.fillMaxWidth().clickable { onOpen(book) }.padding(vertical = 16.dp),
+            val listState = key(model.sort) { rememberLazyListState() }
+            LazyColumn(Modifier.weight(1f), state = listState) {
+                // Keep the viewport at the same index when a star moves a book above it.
+                items(books) { book ->
+                    val selected = book.id in selection.orEmpty()
+                    val rowAction = if (selection == null) {
+                        Modifier.combinedClickable(
+                            enabled = !model.importing,
+                            onLongClickLabel = "Select book",
+                            onLongClick = { model.toggleSelection(book.id) },
+                            onClick = { onOpen(book) },
+                        )
+                    } else {
+                        Modifier.toggleable(value = selected, enabled = !model.removing, role = Role.Checkbox) {
+                            model.toggleSelection(book.id)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().then(rowAction).padding(vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
+                        if (selection != null) {
+                            Checkbox(checked = selected, onCheckedChange = null, enabled = !model.removing,
+                                colors = CheckboxDefaults.colors(checkedColor = Pine, uncheckedColor = Pine, checkmarkColor = Paper),
+                                modifier = Modifier.padding(end = 12.dp))
+                        }
                         Box(Modifier.size(54.dp, 72.dp).background(if (book.format == "PDF")
                             Color(0xFF884E3D) else Pine, RoundedCornerShape(4.dp)),
                             contentAlignment = Alignment.Center) {
                             Text(book.format, color = Paper, fontSize = 12.sp)
                         }
-                        Column(Modifier.padding(start = 16.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(book.title, color = Ink, fontFamily = FontFamily.Serif, fontSize = 22.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (book.author.isNotBlank()) Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = Pine, fontSize = 13.sp) }
+                        }
+                        if (selection == null) {
+                            IconToggleButton(checked = book.starred, enabled = !model.importing,
+                                onCheckedChange = { model.setStarred(book.id, it) }) {
+                                if (book.starred) {
+                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}", tint = Pine)
+                                } else {
+                                    Icon(painterResource(R.drawable.star_outline),
+                                        contentDescription = "Star ${book.title}", tint = Pine)
+                                }
+                            }
                         }
                     }
                     HorizontalDivider(color = Ink.copy(alpha = .14f))
                 }
             }
         }
-        Button(onClick = onImport, enabled = !importing, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Pine), shape = RoundedCornerShape(12.dp)) {
-            Text(if (importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
+        if (selection == null) {
+            Button(onClick = onImport, enabled = !model.importing,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Pine), shape = RoundedCornerShape(12.dp)) {
+                Text(if (model.importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { model.selection = null }, enabled = !model.removing,
+                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Text("Cancel", color = Pine)
+                }
+                Button(onClick = { confirmRemoval = true }, enabled = selectedCount > 0 && !model.removing,
+                    modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Pine),
+                    shape = RoundedCornerShape(12.dp)) {
+                    Text(if (model.removing) "Removing…" else "Remove")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) { Text("Sort", color = Pine) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            LibrarySort.entries.forEach { order ->
+                DropdownMenuItem(
+                    text = { Text(order.label) },
+                    leadingIcon = { RadioButton(selected = order == sort, onClick = null,
+                        colors = RadioButtonDefaults.colors(selectedColor = Pine)) },
+                    modifier = Modifier.semantics { selected = order == sort },
+                    onClick = {
+                        expanded = false
+                        onChoose(order)
+                    },
+                )
+            }
         }
     }
 }

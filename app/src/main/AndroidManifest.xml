@@ -4,7 +4,8 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
-    <application android:name=".BookreaderApp" android:label="Bookreader" android:theme="@style/ReaderTheme">
+    <application android:name=".BookreaderApp" android:label="Bookreader"
+        android:icon="@mipmap/ic_launcher" android:theme="@style/ReaderTheme">
         <service android:name=".ReadAloudService" android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
