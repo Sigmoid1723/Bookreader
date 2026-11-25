@@ -84,6 +84,44 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun fullScreenSafeAreaMatchesPageInEveryTheme() {
+        val original = Appearance.load(app)
+        try {
+            for (asset in listOf("harbour.epub", "river-survey.pdf")) {
+                Appearance().save(app)
+                open(fixture(asset)).use { scene ->
+                    for (theme in Theme.entries) {
+                        revealReaderControls(device)
+                        tap("Appearance")
+                        tap(theme.name.lowercase().replaceFirstChar { it.uppercase() })
+                        tap("Apply")
+                        control(By.text("Next"))
+                        device.click(device.displayWidth / 2, device.displayHeight / 2)
+                        assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
+
+                        val expected = if (asset.endsWith(".pdf")) android.graphics.Color.WHITE else theme.backgroundColor
+                        await("Fullscreen edge did not match the $theme page in $asset") {
+                            var top = 0
+                            scene.onActivity {
+                                top = ViewCompat.getRootWindowInsets(it.window.decorView)
+                                    ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())?.top ?: 0
+                            }
+                            val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
+                            try {
+                                val x = screen.width * 3 / 4
+                                screen.getPixel(x, top / 2) == expected && screen.getPixel(x, top + 2) == expected
+                            } finally {
+                                screen.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
     @Test fun fullScreenKeepsEpubPassage() {
         val original = Appearance.load(app)
         Appearance().save(app)

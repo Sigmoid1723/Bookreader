@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.os.Bundle
+import android.graphics.Color
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.view.Gravity
@@ -144,6 +145,7 @@ class ReaderActivity : FragmentActivity() {
 
     private fun updateFullScreen(enabled: Boolean) {
         fullScreen = enabled
+        updateReaderBackground()
         header.isVisible = !enabled
         footer.isVisible = !enabled
         fullScreenBack.isEnabled = enabled
@@ -169,7 +171,6 @@ class ReaderActivity : FragmentActivity() {
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            viewer.setBackgroundColor(appearance.colors.background.toArgb())
             pdf = viewer
             container.addView(viewer)
             val pageTap = Runnable(::onPageTap)
@@ -244,6 +245,7 @@ class ReaderActivity : FragmentActivity() {
 
     private fun readerReady(selected: Book) {
         if (ready) return
+        updateReaderBackground()
         ready = true
         val openedAt = System.currentTimeMillis()
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
@@ -260,11 +262,21 @@ class ReaderActivity : FragmentActivity() {
     private fun applyAppearance(choice: Appearance) {
         appearance = choice
         val background = choice.colors.background.toArgb()
-        root.setBackgroundColor(background)
         header.setBackgroundColor(background)
         footer.setBackgroundColor(background)
-        pdf?.setBackgroundColor(background)
+        updateReaderBackground()
         choice.applySystemBars(window)
+    }
+
+    private fun updateReaderBackground() {
+        // The root shows through the padding reserved for the camera cutout.
+        val color = when {
+            !fullScreen -> appearance.colors.background.toArgb()
+            pdf != null -> Color.WHITE
+            else -> (epub?.settings?.value?.theme ?: appearance.theme).backgroundColor
+        }
+        root.setBackgroundColor(color)
+        pdf?.setBackgroundColor(color)
     }
 
     private fun changeAppearance(choice: Appearance) {
