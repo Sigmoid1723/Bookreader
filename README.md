@@ -5,11 +5,13 @@ Bookreader is an Android app for reading DRM-free EPUB and PDF books offline. Re
 ## Read a book
 
 1. Tap **Import book** and pick an EPUB or PDF. Bookreader keeps a private copy. Opening the same file again returns you to its shelf entry.
-2. For EPUB, use **Chapters** to jump to a section. In a reflowable book, use **Appearance** to change the font size or theme. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
+2. For EPUB, use **Chapters** to jump to a section. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
 3. Return to **Library** to see your reading progress. Reopening a book restores its EPUB passage or PDF page.
 4. To listen to an EPUB or PDF, open **Read aloud** and choose **Read from this page**. Playback speed ranges from 0.5× to 2×. Use Android's media controls to pause or play while using another app. **Resume listening** starts at the saved passage, independently of your reading position. An installed Android speech engine and a voice for the book's language are required.
 
 Books open full screen. Tap the page once to show the reader controls over the book and again to hide them. The page keeps the same size and position. Android Back also reveals hidden controls. Links and reader buttons keep their usual actions.
+
+Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB pages. Reflowable EPUBs also offer a font-size setting. PDFs and fixed-layout EPUBs retain their original page colors.
 
 Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
@@ -49,12 +51,11 @@ Open items are ordered from quickest to longest by estimated implementation effo
 2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine background and includes a monochrome layer for themed icons. Verified the icon and library launch on the OPPO CPH2423.
 3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library defaults to **Last read** within each group and remembers any other sort you choose.
 4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
-5. [ ] **Reader space.** Reduce unused space above and below EPUB and PDF pages.
-6. [ ] **App-wide appearance.** Apply the chosen appearance to the library, reader controls, and supporting UI.
-7. [ ] **Plain-text books (TXT).** Import and read plain-text books in the offline library.
-8. [ ] **Read aloud from a selection or cursor.** Start at the beginning of the selected text or at a cursor the reader places. Replace the current **Read from this page** action.
-9. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
-10. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
+5. [x] **App-wide appearance.** Choose Light, Dark, or Sepia from the library or reader. The app remembers the setting and applies it to the library, reader controls, and dialogs.
+6. [ ] **Plain-text books (TXT).** Import and read plain-text books in the offline library.
+7. [ ] **Read aloud from a selection or cursor.** Start at the beginning of the selected text or at a cursor the reader places. Replace the current **Read from this page** action.
+8. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
+9. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
 
 ## Implementation checkpoint
 

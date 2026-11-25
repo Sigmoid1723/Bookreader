@@ -2,11 +2,13 @@ package com.sigmoid1723.bookreader
 
 import android.content.Intent
 import android.graphics.Paint
+import android.graphics.drawable.ColorDrawable
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.json.JSONObject
 import org.readium.r2.navigator.Navigator
+import org.readium.r2.navigator.preferences.Theme
 
 @RunWith(AndroidJUnit4::class)
 class ReaderSmokeTest {
@@ -149,6 +152,22 @@ class ReaderSmokeTest {
             requireNotNull(device.wait(Until.findObject(By.text("2 / 3")), 10_000)).click()
             requireNotNull(device.wait(Until.findObject(By.text("Cancel")), 10_000)).click()
             assertEquals(originalViewport, viewport())
+            val originalAppearance = Appearance.load(app)
+            try {
+                val theme = if (originalAppearance.theme == Theme.DARK) Theme.SEPIA else Theme.DARK
+                val choice = originalAppearance.copy(theme = theme)
+                requireNotNull(device.wait(Until.findObject(By.text("Appearance")), 10_000)).click()
+                assertFalse(device.hasObject(By.text("Font size")))
+                requireNotNull(device.findObject(By.text(if (theme == Theme.DARK) "Dark" else "Sepia"))).click()
+                requireNotNull(device.findObject(By.text("Apply"))).click()
+                eventually { Appearance.load(app) == choice }
+                scene.onActivity {
+                    assertEquals(choice.colors.background.toArgb(), (viewer.background as ColorDrawable).color)
+                }
+                assertEquals(originalViewport, viewport())
+            } finally {
+                originalAppearance.save(app)
+            }
             tapPage()
             assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
             assertEquals(originalViewport, viewport())

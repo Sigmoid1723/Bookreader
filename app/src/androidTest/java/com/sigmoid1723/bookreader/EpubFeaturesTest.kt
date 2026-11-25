@@ -10,6 +10,7 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
@@ -18,10 +19,11 @@ import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -188,12 +190,83 @@ class EpubFeaturesTest {
             visibleContent(scene, "document.body.innerText.includes('The north pier')")
             assertFalse(device.hasObject(By.text("Library")))
             revealReaderControls(device)
-            assertFalse(device.findObject(UiSelector().text("Appearance")).exists())
+            tap("Appearance")
+            control(By.text("Dark"))
+            assertFalse(device.hasObject(By.text("Font size")))
+            tap("Cancel")
             control(By.clazz(WebView::class.java)).click()
             device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
             assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
             device.pressBack()
             control(By.text("Library"))
+        }
+    }
+
+    @Test fun appearanceFollowsTheReaderAndLibrary() {
+        val original = Appearance.load(app)
+        val light = Appearance(125, Theme.LIGHT)
+        val dark = light.copy(theme = Theme.DARK)
+        val sepia = light.copy(theme = Theme.SEPIA)
+        val book = fixture("harbour.epub")
+        fun expectLibraryColor(appearance: Appearance) {
+            await("Library background did not match ${appearance.theme}") {
+                val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
+                try {
+                    screen.getPixel(screen.width / 50, screen.height / 2) == appearance.colors.background.toArgb()
+                } finally {
+                    screen.recycle()
+                }
+            }
+        }
+        try {
+            light.save(app)
+            ActivityScenario.launch(MainActivity::class.java).use { libraryScene ->
+                expectLibraryColor(light)
+                tap("Appearance")
+                assertFalse(device.hasObject(By.text("Font size")))
+                tap("Dark")
+                tap("Apply")
+                expectLibraryColor(dark)
+                assertEquals(dark, Appearance.load(app))
+
+                libraryScene.onActivity { activity ->
+                    activity.startActivity(Intent(activity, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
+                }
+                control(By.clazz(WebView::class.java))
+                revealReaderControls(device)
+                tap("Chapters")
+                lateinit var navigator: EpubNavigatorFragment
+                instrumentation.runOnMainSync {
+                    val reader = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<ReaderActivity>().single()
+                    navigator = reader.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                    assertEquals(Theme.DARK, navigator.settings.value.theme)
+                    assertEquals(1.25, navigator.settings.value.fontSize, .001)
+                }
+                fun expectPassage() = await("The wharf passage went off screen") {
+                    runBlocking(Dispatchers.Main) {
+                        navigator.evaluateJavascript("""Array.from(document.getElementById('berth18')?.getClientRects() || [])
+                            .some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight)""") == "true"
+                    }
+                }
+                tap("East wharf")
+                expectPassage()
+                tap("Appearance")
+                tap("Sepia")
+                tap("Cancel")
+                assertEquals(dark, Appearance.load(app))
+                tap("Appearance")
+                tap("Sepia")
+                tap("Apply")
+                await("EPUB navigator did not apply Sepia") { navigator.settings.value.theme == Theme.SEPIA }
+                expectPassage()
+                tap("Library")
+                expectLibraryColor(sepia)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(sepia) }
+            assertEquals(sepia, Appearance.load(app))
+        } finally {
+            original.save(app)
         }
     }
 

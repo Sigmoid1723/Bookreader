@@ -9,13 +9,13 @@ import androidx.core.view.isVisible
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,6 +47,8 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.epub.EpubLayout
+import org.readium.r2.shared.publication.presentation.presentation
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalReadiumApi::class)
@@ -74,6 +76,7 @@ class ReaderActivity : FragmentActivity() {
     private var pages by mutableIntStateOf(0)
     private var ready by mutableStateOf(false)
     private var fullScreen = true
+    private var appearance by mutableStateOf(Appearance())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Navigator fragments require an open publication. Rebuild them from the saved book and locator.
@@ -82,8 +85,14 @@ class ReaderActivity : FragmentActivity() {
         root = FrameLayout(this)
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        header = ComposeView(this).apply { isClickable = true; setContent { Header() } }
-        footer = ComposeView(this).apply { isClickable = true; setContent { Controls() } }
+        header = ComposeView(this).apply {
+            isClickable = true
+            setContent { BookreaderTheme(appearance) { Header() } }
+        }
+        footer = ComposeView(this).apply {
+            isClickable = true
+            setContent { BookreaderTheme(appearance) { Controls() } }
+        }
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -96,6 +105,7 @@ class ReaderActivity : FragmentActivity() {
         }
         fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
         setContentView(root)
+        applyAppearance(Appearance.load(this))
         updateFullScreen(savedInstanceState?.getBoolean(FULL_SCREEN, true) ?: true)
 
         lifecycleScope.launch {
@@ -159,6 +169,7 @@ class ReaderActivity : FragmentActivity() {
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            viewer.setBackgroundColor(appearance.colors.background.toArgb())
             pdf = viewer
             container.addView(viewer)
             val pageTap = Runnable(::onPageTap)
@@ -191,7 +202,6 @@ class ReaderActivity : FragmentActivity() {
             val opened = publication ?: return
             val host = FragmentContainerView(this).apply { id = R.id.reader_container }
             container.addView(host)
-            val appearance = Appearance.load(this)
             val layout = layoutKey(appearance)
             val initial = selected.locator?.let { json ->
                 val saved = JSONObject(json)
@@ -247,16 +257,48 @@ class ReaderActivity : FragmentActivity() {
         lifecycleScope.launch { library.books.savePosition(selected.id, locator, progress) }
     }
 
+    private fun applyAppearance(choice: Appearance) {
+        appearance = choice
+        val background = choice.colors.background.toArgb()
+        root.setBackgroundColor(background)
+        header.setBackgroundColor(background)
+        footer.setBackgroundColor(background)
+        pdf?.setBackgroundColor(background)
+        choice.applySystemBars(window)
+    }
+
+    private fun changeAppearance(choice: Appearance) {
+        if (choice == appearance) return
+        val selected = book ?: return
+        val navigator = epub
+        if (navigator != null && choice.percent != appearance.percent) {
+            lifecycleScope.launch {
+                positionJob?.cancelAndJoin()
+                val locator = navigator.visiblePassage()
+                library.books.savePosition(selected.id, locator.toJSON().toString(),
+                    navigator.currentLocator.value.locations.totalProgression)
+                choice.save(this@ReaderActivity)
+                recreate()
+            }
+        } else {
+            choice.save(this)
+            applyAppearance(choice)
+            if (publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
+                navigator?.submitPreferences(choice.preferences())
+            }
+        }
+    }
+
     @Composable
     private fun Header() {
-        Column(Modifier.fillMaxWidth().background(Paper)) {
+        Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = ::finish) { Text("Library", color = Pine) }
-                Text(title, fontFamily = FontFamily.Serif, color = Ink, fontSize = 19.sp,
+                TextButton(onClick = ::finish) { Text("Library") }
+                Text(title, fontFamily = FontFamily.Serif, fontSize = 19.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             HorizontalDivider()
-            error?.let { Text(it, Modifier.padding(16.dp), color = Ink) }
+            error?.let { Text(it, Modifier.padding(16.dp)) }
         }
     }
 
@@ -281,34 +323,26 @@ class ReaderActivity : FragmentActivity() {
         val selected = book
         Column {
             if (ready && selected?.format == "PDF") {
-                Row(Modifier.fillMaxWidth().background(Paper), horizontalArrangement = Arrangement.Center) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    AppearanceButton(appearance, ::changeAppearance)
                     ReadAloudButton(selected.id) { PdfSpeech.locator(page) }
                 }
             }
             if (ready && opened != null && fragment != null && selected != null) {
-                EpubTools(selected, opened, fragment) { appearance ->
-                    lifecycleScope.launch {
-                        positionJob?.cancelAndJoin()
-                        val locator = fragment.visiblePassage()
-                        library.books.savePosition(selected.id, locator.toJSON().toString(),
-                            fragment.currentLocator.value.locations.totalProgression)
-                        appearance.save(this@ReaderActivity)
-                        recreate()
-                    }
-                }
+                EpubTools(selected, opened, fragment, appearance, ::changeAppearance)
             }
-            Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(enabled = ready && (pdf == null || page > 1), onClick = {
                     epub?.goBackward(true)
                     pdf?.jumpTo(page - 2, false)
-                }) { Text("Previous", color = Pine) }
-                if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages", color = Ink) }
-                else Text(location, color = Ink)
+                }) { Text("Previous") }
+                if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages") }
+                else Text(location)
                 TextButton(enabled = ready && (pdf == null || page < pages), onClick = {
                     epub?.goForward(true)
                     pdf?.jumpTo(page, false)
-                }) { Text("Next", color = Pine) }
+                }) { Text("Next") }
             }
         }
     }

@@ -46,10 +46,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-val Paper = Color(0xFFFBF8F0)
-val Ink = Color(0xFF202F2D)
-val Pine = Color(0xFF205847)
-
 data class LibraryError(val title: String, val message: String)
 
 class LibraryModel(app: Application) : AndroidViewModel(app) {
@@ -138,10 +134,12 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
 
 class MainActivity : ComponentActivity() {
     private val model: LibraryModel by viewModels()
+    private var appearance by mutableStateOf(Appearance())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyAppearance(Appearance.load(this))
         setContent {
             val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = emptyList())
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
@@ -153,16 +151,31 @@ class MainActivity : ComponentActivity() {
                     model.openedBook = null
                 }
             }
-            LibraryScreen(books, model, onImport = {
-                picker.launch(arrayOf("application/epub+zip", "application/pdf"))
-            }, onOpen = ::open)
-            model.error?.let {
-                AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
-                    text = { Text(it.message) }, confirmButton = {
-                        TextButton(onClick = { model.error = null }) { Text("Close") }
-                    })
+            BookreaderTheme(appearance) {
+                LibraryScreen(books, model, appearance, onAppearance = {
+                    it.save(this@MainActivity)
+                    applyAppearance(it)
+                }, onImport = {
+                    picker.launch(arrayOf("application/epub+zip", "application/pdf"))
+                }, onOpen = ::open)
+                model.error?.let {
+                    AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
+                        text = { Text(it.message) }, confirmButton = {
+                            TextButton(onClick = { model.error = null }) { Text("Close") }
+                        })
+                }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyAppearance(Appearance.load(this))
+    }
+
+    private fun applyAppearance(choice: Appearance) {
+        appearance = choice
+        choice.applySystemBars(window)
     }
 
     private fun open(book: Book) {
@@ -172,7 +185,15 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+private fun LibraryScreen(
+    books: List<Book>,
+    model: LibraryModel,
+    appearance: Appearance,
+    onAppearance: (Appearance) -> Unit,
+    onImport: () -> Unit,
+    onOpen: (Book) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     val selection = model.selection
     val selectedCount = selection.orEmpty().size
     var confirmRemoval by remember { mutableStateOf(false) }
@@ -194,21 +215,24 @@ private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -
             dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("Keep books") } },
         )
     }
-    Column(Modifier.fillMaxSize().background(Paper).safeDrawingPadding().padding(horizontal = 24.dp)) {
+    Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(horizontal = 24.dp)) {
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Bookreader", Modifier.weight(1f), color = Pine, fontSize = 16.sp)
+            Text("Bookreader", Modifier.weight(1f), color = colors.primary, fontSize = 16.sp)
             if (selection != null) {
-                Text("$selectedCount selected", color = Pine)
+                Text("$selectedCount selected", color = colors.primary)
             } else if (books.isNotEmpty()) {
                 SortMenu(model.sort, model::chooseSort)
                 TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
-                    Text("Select", color = Pine)
+                    Text("Select")
                 }
             }
         }
-        Text("Library", color = Ink, fontFamily = FontFamily.Serif, fontSize = 48.sp)
-        HorizontalDivider(Modifier.padding(top = 16.dp), color = Ink.copy(alpha = .18f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Library", Modifier.weight(1f), fontFamily = FontFamily.Serif, fontSize = 48.sp)
+            if (selection == null) AppearanceButton(appearance, onAppearance)
+        }
+        HorizontalDivider(Modifier.padding(top = 16.dp))
         if (books.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -216,16 +240,16 @@ private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -
                     val unit = size.width / 94
                     fun volume(x: Int, y: Int, w: Int, h: Int, color: Color) {
                         drawRect(color, Offset(x * unit, y * unit), Size(w * unit, h * unit))
-                        drawLine(Paper, Offset((x + 2) * unit, (y + 6) * unit),
+                        drawLine(colors.background, Offset((x + 2) * unit, (y + 6) * unit),
                             Offset((x + w - 2) * unit, (y + 6) * unit), unit)
                     }
-                    volume(11, 13, 16, 57, Pine)
-                    volume(30, 4, 19, 66, Color(0xFF9E583E))
-                    volume(52, 21, 15, 49, Color(0xFF9A854B))
-                    drawLine(Ink, Offset(4 * unit, 73 * unit), Offset(85 * unit, 73 * unit), 2 * unit)
+                    volume(11, 13, 16, 57, colors.primary)
+                    volume(30, 4, 19, 66, colors.tertiary)
+                    volume(52, 21, 15, 49, colors.secondary)
+                    drawLine(colors.onBackground, Offset(4 * unit, 73 * unit), Offset(85 * unit, 73 * unit), 2 * unit)
                 }
-                Text("Your shelf is empty", color = Ink, fontFamily = FontFamily.Serif, fontSize = 26.sp)
-                Text("Import an EPUB or PDF to begin reading.", color = Pine, fontSize = 15.sp,
+                Text("Your shelf is empty", fontFamily = FontFamily.Serif, fontSize = 26.sp)
+                Text("Import an EPUB or PDF to begin reading.", color = colors.primary, fontSize = 15.sp,
                     modifier = Modifier.padding(top = 8.dp))
             }
         } else {
@@ -250,50 +274,50 @@ private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -
                         verticalAlignment = Alignment.CenterVertically) {
                         if (selection != null) {
                             Checkbox(checked = selected, onCheckedChange = null, enabled = !model.removing,
-                                colors = CheckboxDefaults.colors(checkedColor = Pine, uncheckedColor = Pine, checkmarkColor = Paper),
                                 modifier = Modifier.padding(end = 12.dp))
                         }
-                        Box(Modifier.size(54.dp, 72.dp).background(if (book.format == "PDF")
-                            Color(0xFF884E3D) else Pine, RoundedCornerShape(4.dp)),
+                        val isPdf = book.format == "PDF"
+                        Box(Modifier.size(54.dp, 72.dp).background(
+                            if (isPdf) colors.tertiary else colors.primary, RoundedCornerShape(4.dp)),
                             contentAlignment = Alignment.Center) {
-                            Text(book.format, color = Paper, fontSize = 12.sp)
+                            Text(book.format, color = if (isPdf) colors.onTertiary else colors.onPrimary, fontSize = 12.sp)
                         }
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                            Text(book.title, color = Ink, fontFamily = FontFamily.Serif, fontSize = 22.sp,
+                            Text(book.title, fontFamily = FontFamily.Serif, fontSize = 22.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (book.author.isNotBlank()) Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = Pine, fontSize = 13.sp) }
+                            book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
                         }
                         if (selection == null) {
                             IconToggleButton(checked = book.starred, enabled = !model.importing,
                                 onCheckedChange = { model.setStarred(book.id, it) }) {
                                 if (book.starred) {
-                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}", tint = Pine)
+                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}")
                                 } else {
                                     Icon(painterResource(R.drawable.star_outline),
-                                        contentDescription = "Star ${book.title}", tint = Pine)
+                                        contentDescription = "Star ${book.title}")
                                 }
                             }
                         }
                     }
-                    HorizontalDivider(color = Ink.copy(alpha = .14f))
+                    HorizontalDivider()
                 }
             }
         }
         if (selection == null) {
             Button(onClick = onImport, enabled = !model.importing,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Pine), shape = RoundedCornerShape(12.dp)) {
+                shape = RoundedCornerShape(12.dp)) {
                 Text(if (model.importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
             }
         } else {
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { model.selection = null }, enabled = !model.removing,
                     modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                    Text("Cancel", color = Pine)
+                    Text("Cancel")
                 }
                 Button(onClick = { confirmRemoval = true }, enabled = selectedCount > 0 && !model.removing,
-                    modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Pine),
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)) {
                     Text(if (model.removing) "Removing…" else "Remove")
                 }
@@ -306,13 +330,12 @@ private fun LibraryScreen(books: List<Book>, model: LibraryModel, onImport: () -
 private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("Sort", color = Pine) }
+        TextButton(onClick = { expanded = true }) { Text("Sort") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             LibrarySort.entries.forEach { order ->
                 DropdownMenuItem(
                     text = { Text(order.label) },
-                    leadingIcon = { RadioButton(selected = order == sort, onClick = null,
-                        colors = RadioButtonDefaults.colors(selectedColor = Pine)) },
+                    leadingIcon = { RadioButton(selected = order == sort, onClick = null) },
                     modifier = Modifier.semantics { selected = order == sort },
                     onClick = {
                         expanded = false
