@@ -113,7 +113,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
             withContext(Dispatchers.IO) {
                 val file = library.file(book)
-                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(file)
+                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(book)
             }
             val factory = AndroidTtsNavigatorFactory(application, requireNotNull(opened))
                 ?: throw IOException("This book has no readable text.")

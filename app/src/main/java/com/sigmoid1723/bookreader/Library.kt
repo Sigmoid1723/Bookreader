@@ -139,6 +139,22 @@ class Library(private val context: Context, val books: BookDao) {
         books.removeFromShelf(ids.map { BookRemoval(it) })
     }
 
+    suspend fun open(book: Book): Publication =
+        open(if (book.format == "TXT") textPublication(book, file(book)) else file(book))
+
+    private fun textPublication(book: Book, source: File): File {
+        val cache = File(context.cacheDir, "txt-${book.id}.epub")
+        if (cache.isFile) return cache
+        val temp = File.createTempFile("txt-", ".tmp", context.cacheDir)
+        try {
+            PlainText.writePublication(source, temp, book)
+            if (!temp.renameTo(cache)) throw IOException("The plain-text book could not be prepared.")
+            return cache
+        } finally {
+            temp.delete()
+        }
+    }
+
     suspend fun open(file: File): Publication {
         val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
         val publication = opener.open(asset, allowUserInteraction = false).getOrElse {
@@ -173,13 +189,20 @@ class Library(private val context: Context, val books: BookDao) {
                 val existing = books.findForImport(id)
                 if (existing != null && file(existing).isFile) return@withLock restoreIfRemoved(existing)
 
-                val publication = open(temp)
-                val book = try {
-                    Book(id, publication.metadata.title?.takeIf { it.isNotBlank() } ?: displayName(uri) ?: "Untitled",
-                        publication.metadata.authors.joinToString(", ") { it.name },
-                        requireNotNull(format(publication)), System.currentTimeMillis())
-                } finally {
-                    publication.close()
+                val name = displayName(uri)
+                val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Untitled"
+                val book = if (name?.endsWith(".txt", ignoreCase = true) == true ||
+                    resolver.getType(uri)?.substringBefore(';')?.equals("text/plain", ignoreCase = true) == true) {
+                    Book(id, title, "", "TXT", System.currentTimeMillis()).also { textPublication(it, temp) }
+                } else {
+                    val publication = open(temp)
+                    try {
+                        Book(id, publication.metadata.title?.takeIf { it.isNotBlank() } ?: title,
+                            publication.metadata.authors.joinToString(", ") { it.name },
+                            requireNotNull(format(publication)), System.currentTimeMillis())
+                    } finally {
+                        publication.close()
+                    }
                 }
                 if (!temp.renameTo(file(book))) throw IOException("The book could not be saved.")
                 if (existing != null) return@withLock restoreIfRemoved(existing)
@@ -199,10 +222,11 @@ class Library(private val context: Context, val books: BookDao) {
     }
 
     private fun displayName(uri: Uri): String? {
+        if (uri.scheme == "file") return uri.lastPathSegment
         return try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (column < 0 || !it.moveToFirst()) null else it.getString(column)?.substringBeforeLast('.')
+                if (column < 0 || !it.moveToFirst()) null else it.getString(column)
             }
         } catch (_: UnsupportedOperationException) {
             null

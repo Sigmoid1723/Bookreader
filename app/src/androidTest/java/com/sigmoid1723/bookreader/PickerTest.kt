@@ -12,6 +12,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject
 import androidx.test.uiautomator.UiSelector
+import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,18 +43,7 @@ class PickerTest {
             resolver.update(source, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
 
             ActivityScenario.launch(MainActivity::class.java).use {
-                text("Import book").click()
-                val recent = device.findObject(UiSelector().text(name))
-                if (recent.waitForExists(4_000)) {
-                    recent.click()
-                } else {
-                    device.findObject(UiSelector().description("Show roots")).click()
-                    device.waitForIdle()
-                    val downloads = device.findObject(UiSelector().textMatches("Downloads?"))
-                    check(downloads.waitForExists(15_000)) { "The system picker's download folder was unavailable." }
-                    downloads.click()
-                    text(name).click()
-                }
+                pickDownload(name)
 
                 // Re-importing this fixture on a phone can restore an earlier test's saved page.
                 check(device.findObject(UiSelector().descriptionStartsWith("PDF page ")).waitForExists(15_000))
@@ -77,6 +70,71 @@ class PickerTest {
             }
         } finally {
             resolver.delete(source, null, null)
+        }
+    }
+
+    @Test fun pickPlainTextAndResumeAfterSourceDeletion() {
+        val app = instrumentation.targetContext.applicationContext as BookreaderApp
+        val title = "Walking notes ${System.nanoTime()}"
+        val name = "$title.txt"
+        val firstLine = "Café <map> & नदी"
+        val lastLine = "The trail ends here."
+        val contents = buildString {
+            append("\uFEFF$firstLine\r\n$title\r\n\r\n")
+            while (length < 33_000) append("Along the trail, the river bends. ")
+            append("\r\n$lastLine")
+        }.toByteArray()
+        val id = MessageDigest.getInstance("SHA-256").digest(contents).joinToString("") { "%02x".format(it) }
+        val resolver = app.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val source = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        try {
+            requireNotNull(resolver.openOutputStream(source)).use { it.write(contents) }
+            resolver.update(source, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                pickDownload(name)
+                text(firstLine)
+                val book = requireNotNull(runBlocking { app.library.books.find(id) })
+                assertEquals("TXT", book.format)
+                assertEquals(title, book.title)
+                assertArrayEquals(contents, app.library.file(book).readBytes())
+                revealReaderControls(device)
+                text("Chapters").click()
+                text("Section 2").click()
+                text(lastLine)
+                text("Library").click()
+                text("Import book")
+                assertTrue(resolver.delete(source, null, null) > 0)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                openShelfBook(title)
+                text(lastLine)
+                revealReaderControls(device)
+                text("Library").click()
+            }
+        } finally {
+            resolver.delete(source, null, null)
+            runBlocking { app.library.removeFromShelf(setOf(id)) }
+        }
+    }
+
+    private fun pickDownload(name: String) {
+        text("Import book").click()
+        val recent = device.findObject(UiSelector().text(name))
+        if (recent.waitForExists(4_000)) {
+            recent.click()
+        } else {
+            device.findObject(UiSelector().description("Show roots")).click()
+            device.waitForIdle()
+            val downloads = device.findObject(UiSelector().textMatches("Downloads?"))
+            check(downloads.waitForExists(15_000)) { "The system picker's download folder was unavailable." }
+            downloads.click()
+            text(name).click()
         }
     }
 

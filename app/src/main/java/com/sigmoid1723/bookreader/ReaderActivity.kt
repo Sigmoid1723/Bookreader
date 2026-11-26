@@ -117,8 +117,8 @@ class ReaderActivity : FragmentActivity() {
                 book = selected
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ReadAloudService.selectBook(this@ReaderActivity, selected)
                 title = selected.title
-                if (selected.format == "EPUB") {
-                    withContext(Dispatchers.IO) { opening = library.open(library.file(selected)) }
+                if (selected.format != "PDF") {
+                    withContext(Dispatchers.IO) { opening = library.open(selected) }
                     publication = opening
                     opening = null
                 }

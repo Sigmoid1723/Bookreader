@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
                     it.save(this@MainActivity)
                     applyAppearance(it)
                 }, onImport = {
-                    picker.launch(arrayOf("application/epub+zip", "application/pdf"))
+                    picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
                 }, onOpen = ::open)
                 model.error?.let {
                     AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
@@ -249,7 +249,7 @@ private fun LibraryScreen(
                     drawLine(colors.onBackground, Offset(4 * unit, 73 * unit), Offset(85 * unit, 73 * unit), 2 * unit)
                 }
                 Text("Your shelf is empty", fontFamily = FontFamily.Serif, fontSize = 26.sp)
-                Text("Import an EPUB or PDF to begin reading.", color = colors.primary, fontSize = 15.sp,
+                Text("Import an EPUB, PDF, or TXT file to begin reading.", color = colors.primary, fontSize = 15.sp,
                     modifier = Modifier.padding(top = 8.dp))
             }
         } else {
