@@ -1,16 +1,17 @@
 package com.sigmoid1723.bookreader
 
+import android.webkit.WebView
+import android.view.ViewGroup
+import androidx.core.view.descendants
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
@@ -32,7 +33,6 @@ internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = curren
 @OptIn(ExperimentalReadiumApi::class)
 @Composable
 internal fun EpubTools(
-    book: Book,
     publication: Publication,
     navigator: EpubNavigatorFragment,
     appearance: Appearance,
@@ -42,7 +42,6 @@ internal fun EpubTools(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
         AppearanceButton(appearance, onAppearance, showFontSize = publication.metadata.presentation.layout != EpubLayout.FIXED)
-        ReadAloudButton(book.id) { navigator.visiblePassage() }
     }
     if (chaptersOpen) {
         val close = { chaptersOpen = false }
@@ -70,55 +69,50 @@ internal fun EpubTools(
     }
 }
 
-@OptIn(ExperimentalReadiumApi::class)
-@Composable
-internal fun ReadAloudButton(id: String, startLocator: suspend () -> Locator) {
-    var open by remember(id) { mutableStateOf(false) }
-    val speech by ReadAloudService.state.collectAsState()
-    val status = if (speech.bookId == id) speech.status else SpeechStatus.IDLE
-    TextButton(onClick = { open = true }) {
-        Text(if (status == SpeechStatus.PLAYING) "Listening" else "Read aloud")
-    }
-    if (open) SpeechDialog(id, startLocator, status, speech.message) { open = false }
+
+/** Install into the current document on first use, including after a chapter change. */
+private suspend fun speechScript(script: String, call: String, evaluate: suspend (String) -> String?): String? {
+    val value = evaluate("window.bookreaderSpeech ? bookreaderSpeech.$call : 'install'")
+    return if (value == "\"install\"") evaluate("window.bookreaderSpeech = $script; bookreaderSpeech.$call") else value
 }
 
-@Composable
-private fun SpeechDialog(id: String, startLocator: suspend () -> Locator, status: SpeechStatus, message: String?, close: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val prefs = remember { ReadAloudService.settings(context) }
-    var speed by remember { mutableFloatStateOf(prefs.getFloat("speed", 1f)) }
-    val active = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
-    AlertDialog(onDismissRequest = close, title = { Text("Read aloud") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Stepper("Speech speed", "${speed}×", speed > .5f, speed < 2f) {
-                speed += it * .25f
-                prefs.edit().putFloat("speed", speed).apply()
-                if (active) ReadAloudService.send(context, id, SpeechCommand.SPEED)
-            }
-            if (status == SpeechStatus.ERROR) Text(message.orEmpty())
-            if (status == SpeechStatus.LOADING) Text("Opening speech engine…")
-            if (active) {
-                val playing = status == SpeechStatus.PLAYING
-                Button(onClick = { ReadAloudService.send(context, id, if (playing) SpeechCommand.PAUSE else SpeechCommand.PLAY) }) {
-                    Text(if (playing) "Pause" else "Play")
-                }
-            } else if (status != SpeechStatus.LOADING) {
-                if (prefs.contains(id)) {
-                    Button(onClick = {
-                        ReadAloudService.send(context, id, if (status == SpeechStatus.READY) SpeechCommand.PLAY else SpeechCommand.START)
-                    }) { Text("Resume listening") }
-                }
-                TextButton(onClick = {
-                    scope.launch {
-                        val locator = startLocator()
-                        ReadAloudService.send(context, id, SpeechCommand.START, locator)
-                    }
-                }) { Text("Read from this page") }
-            }
-            if (active || status == SpeechStatus.LOADING || status == SpeechStatus.READY) {
-                TextButton(onClick = { ReadAloudService.send(context, id, SpeechCommand.STOP) }) { Text("Stop listening") }
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.followSentence(script: String, passage: Locator, offset: Int) {
+    val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
+        .put(passage.text.before.orEmpty()).put(offset)
+    speechScript(script, "follow.apply(null,$args)", ::evaluateJavascript)
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.sentenceAt(publication: Publication, script: String, x: Float, y: Float): Locator? {
+    var page = currentLocator.value
+    val raw = if (publication.metadata.presentation.layout != EpubLayout.FIXED) {
+        speechScript(script, "hit($x / devicePixelRatio, $y / devicePixelRatio)", ::evaluateJavascript)
+    } else {
+        // The fixed-layout navigator supplies tap coordinates in its unscaled page layout.
+        val host = view as? ViewGroup ?: return null
+        val origin = IntArray(2).also(host::getLocationOnScreen)
+        val loc = IntArray(2)
+        val web = host.descendants.filterIsInstance<WebView>().firstOrNull {
+            it.getLocationOnScreen(loc)
+            it.isShown && x + origin[0] - loc[0] in 0f..it.width.toFloat() &&
+                y + origin[1] - loc[1] in 0f..it.height.toFloat()
+        } ?: return null
+        val path = android.net.Uri.parse(web.url ?: return null).path.orEmpty()
+        val link = publication.readingOrder.firstOrNull {
+            path.endsWith("/" + android.net.Uri.decode(it.url().toString()).trimStart('/'))
+        } ?: return null
+        page = publication.locatorFromLink(link) ?: return null
+        val localX = (x + origin[0] - loc[0]) / web.width
+        val localY = (y + origin[1] - loc[1]) / web.height
+        speechScript(script, "hit($localX * visualViewport.width, $localY * visualViewport.height)") { js ->
+            suspendCancellableCoroutine { continuation ->
+                web.evaluateJavascript(js) { if (continuation.isActive) continuation.resume(it) }
             }
         }
-    }, confirmButton = { TextButton(onClick = close) { Text("Close") } })
+    }?.takeIf { it.startsWith("{") } ?: return null
+    val hit = org.json.JSONObject(raw)
+    val block = page.copy(locations = Locator.Locations(otherLocations = mapOf("cssSelector" to hit.getString("selector"))))
+    val language = hit.optString("language").takeUnless { it.isBlank() || it == "null" } ?: publication.metadata.languages.firstOrNull()
+    return SpeechPassage.sentenceAt(block, hit.getString("text"), hit.getInt("offset"), language)
 }

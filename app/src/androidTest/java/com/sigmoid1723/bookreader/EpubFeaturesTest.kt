@@ -308,6 +308,222 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun tappingTheSecondTxtSentenceStartsThereAndFollowsOntoNextScreen() {
+        val prefs = ReadAloudService.settings(app)
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        val file = File(app.cacheDir, "Lighthouse cursor.txt")
+        file.writeText("The lighthouse keeper watches the water for hours and waits for the last ship to return.\n" +
+            "The captain checks the sails and the hull of the old ship.\n" + "Skip this sentence. Start with this sentence.\n" + "\n".repeat(80) +
+            "Another beacon marks the entrance to the narrow channel and guides boats to the harbour.\n" +
+            "The keeper records the changing tide.\n".repeat(10))
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        try {
+            prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
+            val start = runBlocking {
+                val publication = app.library.open(book)
+                try { requireNotNull(publication.locatorFromLink(publication.readingOrder.first())) }
+                finally { publication.close() }
+            }
+            runBlocking { app.library.books.savePosition(book.id, start.toJSON().toString(), null) }
+            open(book).use { scene ->
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("Read aloud did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                val point = AtomicReference<android.graphics.Point>()
+                await("The printed paragraph was not visible") {
+                    scene.onActivity { activity ->
+                        views(activity.window.decorView).filterIsInstance<WebView>().filter { it.isShown }.forEach { web ->
+                            val origin = IntArray(2).also(web::getLocationOnScreen)
+                            web.evaluateJavascript("""(() => {
+                                const p = Array.from(document.querySelectorAll('p')).find(p => p.textContent.startsWith('Skip this'));
+                                if (!p) return null;
+                                const range = document.createRange(); range.setStart(p.firstChild, p.textContent.indexOf('with')); range.setEnd(p.firstChild, p.textContent.indexOf('with')+4);
+                                const r = range.getClientRects()[0];
+                                return [(r.left+8)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio];
+                            })()""") { raw ->
+                                if (raw.startsWith("[")) {
+                                    val xy = org.json.JSONArray(raw)
+                                    point.set(android.graphics.Point(origin[0]+xy.getDouble(0).toInt(), origin[1]+xy.getDouble(1).toInt()))
+                                }
+                            }
+                        }
+                    }
+                    point.get() != null
+                }
+                point.get().let { device.click(it.x, it.y) }
+                requireNotNull(device.wait(Until.findObject(By.text("Read aloud")), 2_000))
+                val deadline = android.os.SystemClock.elapsedRealtime() + 4_000
+                while (ReadAloudService.state.value.passage?.text?.highlight?.trim() != "Start with this sentence.") {
+                    assertTrue("Tap did not redirect speech: ${ReadAloudService.state.value}", android.os.SystemClock.elapsedRealtime() < deadline)
+                    Thread.sleep(50)
+                }
+                await("Narration did not reach the next TXT screen") {
+                    ReadAloudService.state.value.passage?.text?.highlight?.startsWith("Another beacon") == true
+                }
+                ReadAloudService.send(app, book.id, SpeechCommand.PAUSE)
+                visibleContent(scene, """(() => {
+                    const p = Array.from(document.querySelectorAll('p')).find(p => p.textContent.startsWith('Another beacon'));
+                    const visible = el => Array.from(el.getClientRects()).some(r =>
+                        r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
+                    return p && visible(p) && Array.from(document.querySelectorAll('[data-group="speech"] [data-writing-mode]')).some(visible);
+                })()""")
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", oldSpeed).apply()
+            file.delete()
+        }
+    }
+
+    @Test fun epubTurnsOnlyAtTheRenderedBoundaryAtLargeAndSmallFontSizes() {
+        val original = Appearance.load(app)
+        val prefs = ReadAloudService.settings(app)
+        val originalSpeed = prefs.getFloat("speed", 1f)
+        val file = File(app.cacheDir, "Sentence boundary.epub")
+        val text = File(app.cacheDir, "sentence-fixture.txt")
+        val longBlock = (1..40).joinToString(" ") {
+            "Beacon $it guides the small ships across the quiet water and into the harbour before the tide turns."
+        }
+        text.writeText((1..120).joinToString("\n") { "Entry $it. Read signal $it. Hold steady." } + "\n" + longBlock)
+        PlainText.writePublication(text, file, Book("boundary", "Sentence boundary", "", "EPUB", 0))
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        val edges = mutableListOf<Int>()
+        try {
+            prefs.edit().putFloat("speed", 1f).apply()
+            for (size in listOf(175, 75)) {
+                Appearance(percent = size).save(app)
+                val first = runBlocking {
+                    val pub = app.library.open(book)
+                    try { requireNotNull(pub.locatorFromLink(pub.readingOrder.first())) }
+                    finally { pub.close() }
+                }
+                runBlocking { app.library.books.savePosition(book.id, first.toJSON().toString(), null) }
+                open(book).use { scene ->
+                    visibleContent(scene, "document.body.innerText.includes('Read signal 1.')")
+                    revealReaderControls(device)
+                    tap("Read aloud")
+                    await("Engine did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                    lateinit var reader: EpubNavigatorFragment
+                    scene.onActivity { reader = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single() }
+                    fun js(code: String) = runBlocking(Dispatchers.Main) { reader.evaluateJavascript(code) }
+                    // Ask the actual WebView which lines fit at this size. Watch scroll assignments as well
+                    // as scroll events, since navigating to the existing position can look like a refresh.
+                    val probe = JSONObject(js("""(() => {
+                        const fullyVisible = Array.from(document.querySelectorAll('p')).filter(p => {
+                            const r = document.createRange(); r.selectNodeContents(p);
+                            return r.getClientRects().length && Array.from(r.getClientRects()).every(b =>
+                                b.left >= 0 && b.right <= innerWidth+1 && b.top >= 0 && b.bottom <= innerHeight+1);
+                        });
+                        const p = fullyVisible.at(-1), node = p.firstChild, first = p.textContent.indexOf('signal');
+                        const range = document.createRange(); range.setStart(node, first); range.setEnd(node,first+6);
+                        const r = range.getBoundingClientRect(), el = document.scrollingElement;
+                        window.pageProbe = {origin: el.scrollLeft, redundant: 0};
+                        const prop = Object.getOwnPropertyDescriptor(Element.prototype,'scrollLeft');
+                        Object.defineProperty(el,'scrollLeft',{configurable:true,get(){return prop.get.call(this)},set(x){
+                            if (Math.abs(x-this.scrollLeft)<1) pageProbe.redundant++;
+                            prop.set.call(this,x);
+                        }});
+                        return {n:Number(p.textContent.match(/Entry (\d+)/)[1]), x:(r.left+r.width/2)*devicePixelRatio,
+                            y:(r.top+r.height/2)*devicePixelRatio};
+                    })()""")!!)
+                    val n = probe.getInt("n")
+                    edges.add(n)
+                    val origin = IntArray(2)
+                    scene.onActivity { activity ->
+                        views(activity.window.decorView).filterIsInstance<WebView>().first { it.isShown }.getLocationOnScreen(origin)
+                    }
+                    device.click(origin[0] + probe.getDouble("x").toInt(), origin[1] + probe.getDouble("y").toInt())
+                    await("Tap at ${size}% did not start the middle sentence $n") {
+                        ReadAloudService.state.value.passage?.text?.highlight?.trim() == "Read signal $n."
+                    }
+                    await("Following on-screen sentence was skipped") {
+                        ReadAloudService.state.value.passage?.text?.highlight?.trim() == "Hold steady."
+                    }
+                    assertEquals("Navigated while speech was on screen at ${size}%", "true",
+                        js("scrollX === pageProbe.origin && pageProbe.redundant === 0"))
+                    await("No automatic page turn at ${size}%") {
+                        js("Math.abs(scrollX - pageProbe.origin) >= innerWidth - 1") == "true"
+                    }
+                    assertEquals("Expected exactly one page turn", "true",
+                        js("Math.abs(Math.abs(scrollX - pageProbe.origin) - innerWidth) < 2 && pageProbe.redundant === 0"))
+                    // Find a naturally split sentence, with time to observe several spoken words on
+                    // both sides. The same sentence need not straddle the page after a font change.
+                    val split = JSONObject(js("""(() => {
+                        const node = document.querySelector('body > p:last-of-type').firstChild;
+                        const range = document.createRange();
+                        function pageAt(i) {
+                            range.setStart(node,i); range.setEnd(node,i+1);
+                            const r = range.getBoundingClientRect();
+                            return Math.floor((scrollX+r.left+r.width/2)/innerWidth);
+                        }
+                        for (const sentence of node.data.matchAll(/Beacon [^.]+\./g)) {
+                            const words = Array.from(sentence[0].matchAll(/\S+/g));
+                            const first = pageAt(sentence.index);
+                            const change = words.findIndex(w => pageAt(sentence.index+w.index) !== first);
+                            if (change >= 3 && change < words.length-3) return {start:sentence.index,
+                                quote:sentence[0], first, boundary:words[change].index};
+                        }
+                    })()""")!!)
+                    val splitQuote = split.getString("quote")
+                    val splitStart = SpeechPassage.sentenceAt(first.copyWithLocations(
+                        otherLocations = mapOf("cssSelector" to "body > p:last-of-type")),
+                        longBlock, split.getInt("start"), "en")!!
+                    ReadAloudService.send(app, book.id, SpeechCommand.START, splitStart)
+                    fun spokenPage() = js("Math.round(scrollX/innerWidth)")?.toIntOrNull()
+                    await("First part of the split sentence was off screen at ${size}%") {
+                        ReadAloudService.state.value.passage?.text?.highlight == splitQuote && spokenPage() == split.getInt("first")
+                    }
+                    await("Reader did not turn mid-sentence at ${size}%") {
+                        val state = ReadAloudService.state.value
+                        state.passage?.text?.highlight == splitQuote && state.wordOffset >= split.getInt("boundary") &&
+                            spokenPage() == split.getInt("first") + 1
+                    }
+                    ReadAloudService.send(app, book.id, SpeechCommand.STOP)
+                    await("Could not stop narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                }
+            }
+            assertTrue("Font reflow did not change the measured page end: $edges", edges[0] < edges[1])
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", originalSpeed).apply()
+            original.save(app)
+            text.delete()
+            file.delete()
+        }
+    }
+
+    @Test fun speechCrossesChapterAndHighlightsOnReturn() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val originalSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
+        try {
+            val first = runBlocking {
+                val publication = app.library.open(book)
+                try { requireNotNull(publication.locatorFromLink(publication.readingOrder.first())) }
+                finally { publication.close() }
+            }
+            runBlocking { app.library.books.savePosition(book.id, first.toJSON().toString(), null) }
+            open(book).use { scene ->
+                visibleContent(scene, "document.body.innerText.includes('The ferry left at dawn.')")
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("Speech did not start") { ReadAloudService.state.value.passage?.href.toString() == "start.xhtml" }
+            }
+            await("Narration stopped at the chapter boundary with the reader closed") {
+                ReadAloudService.state.value.passage?.href.toString() == "quay.xhtml"
+            }
+            open(book).use { scene ->
+                visibleContent(scene, """Array.from(document.querySelectorAll('[data-group="speech"] [data-writing-mode]'))
+                    .some(el => { const r = el.getBoundingClientRect();
+                      return r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; })""")
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", originalSpeed).apply()
+        }
+    }
+
     @Test fun speechContinuesWithReaderClosedAndAcceptsMediaControls() {
         val book = fixture("harbour.epub")
         val prefs = ReadAloudService.settings(app)
@@ -328,9 +544,9 @@ class EpubFeaturesTest {
             open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
                 revealReaderControls(device)
+                control(By.desc("Speech speed")).click()
+                tap("1.25×")
                 tap("Read aloud")
-                control(By.desc("Increase speech speed")).click()
-                tap("Read from this page")
                 await("Engine did not play: ${ReadAloudService.state.value}") {
                     check(ReadAloudService.state.value.status != SpeechStatus.ERROR) { ReadAloudService.state.value.toString() }
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING
@@ -377,11 +593,9 @@ class EpubFeaturesTest {
             }
             open(book).use {
                 revealReaderControls(device)
-                tap("Read aloud")
-                tap("Resume listening")
+                tap("Resume")
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
-                control(By.text("Pause"))
-                tap("Stop listening")
+                tap("Read aloud")
                 await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {

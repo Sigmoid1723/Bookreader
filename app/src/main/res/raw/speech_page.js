@@ -1,0 +1,86 @@
+// Installed per EPUB document. Cache text offsets, never page coordinates: typesetting can change at any time.
+(() => {
+    let cached;
+
+    function indexText(block) {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        let raw = "";
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.length || node.parentElement.closest("script,style,[data-group]")) continue;
+            nodes.push({node, start: raw.length});
+            raw += node.data;
+        }
+        // Match Readium's HTML iterator, including its treatment of soft hyphens and nonbreaking spaces.
+        const chars = [], offsets = [];
+        for (let i = 0; i < raw.length; i++) {
+            if (raw[i] === "\u00ad" || raw[i] === "\u200b") continue;
+            const c = /[ \t\r\n\f]/.test(raw[i]) ? " " : raw[i];
+            if (c === " " && (!chars.length || chars[chars.length - 1] === " ")) continue;
+            offsets.push(i);
+            chars.push(c);
+        }
+        return {nodes, offsets, text: chars.join("")};
+    }
+
+    function hit(x, y) {
+        const caret = document.caretRangeFromPoint(x, y);
+        if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return null;
+        const node = caret.startContainer;
+        const ink = document.createRange();
+        ink.selectNodeContents(node);
+        if (!Array.from(ink.getClientRects()).some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return null;
+        let block = node.parentElement;
+        while (block !== document.body && getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
+        const path = [];
+        for (let el = block; el && el !== document.documentElement; el = el.parentElement) {
+            path.unshift(el.localName + ":nth-child(" + (Array.from(el.parentNode.children).indexOf(el) + 1) + ")");
+        }
+        const index = indexText(block);
+        const entry = index.nodes.find(n => n.node === node);
+        if (!entry) return null;
+        // A caret is between characters. Prefer the character actually under the finger.
+        let char = Math.min(caret.startOffset, node.length - 1);
+        if (caret.startOffset > 0) {
+            ink.setStart(node, caret.startOffset - 1);
+            ink.setEnd(node, caret.startOffset);
+            if (Array.from(ink.getClientRects()).some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) char = caret.startOffset - 1;
+        }
+        const raw = entry.start + char;
+        const next = index.offsets.findIndex(offset => offset > raw);
+        const lang = node.parentElement.closest("[lang], [xml\\:lang]");
+        return {selector: path.join(" > "), text: index.text,
+            offset: (next < 0 ? index.offsets.length : next) - 1,
+            language: lang && (lang.lang || lang.getAttribute("xml:lang"))};
+    }
+
+    function follow(selector, quote, before, word) {
+        const block = selector ? document.querySelector(selector) : document.body;
+        if (!block || !quote) return false;
+        if (!cached || cached.block !== block || cached.quote !== quote || cached.before !== before) {
+            const index = cached && cached.block === block && cached.index.nodes[0]?.node.isConnected
+                ? cached.index : indexText(block);
+            let start = before ? index.text.indexOf(before + quote) : -1;
+            start = start < 0 ? index.text.indexOf(quote) : start + before.length;
+            if (start < 0) return false;
+            cached = {block, quote, before, index, start};
+        }
+        const {nodes, offsets} = cached.index;
+        const raw = offsets[cached.start + Math.min(Math.max(word, 0), quote.length - 1)];
+        const entry = nodes.find(n => raw >= n.start && raw < n.start + n.node.length);
+        if (!entry) return false;
+        const range = document.createRange();
+        range.setStart(entry.node, raw - entry.start);
+        range.setEnd(entry.node, raw - entry.start + 1);
+        const rect = range.getBoundingClientRect();
+        if (!rect.width || !rect.height) return false;
+        const width = window.innerWidth;
+        const column = Math.floor((rect.left + rect.width / 2) / width);
+        if (column !== 0) document.scrollingElement.scrollLeft += column * width;
+        else if (rect.bottom <= 0 || rect.top >= window.innerHeight) document.scrollingElement.scrollTop += rect.top;
+        return true;
+    }
+
+    return {hit, follow};
+})()

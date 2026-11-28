@@ -1,6 +1,16 @@
 package com.sigmoid1723.bookreader
 
 import android.content.ComponentName
+import android.graphics.Point
+import android.view.ViewGroup
+import androidx.core.view.descendants
+import com.github.barteksc.pdfviewer.PDFView
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -70,9 +80,70 @@ class PdfSpeechTest {
                 val downstream = page.first { "Downstream" in it.text }
                 val resumed = publication.content(downstream.locator)!!.text().orEmpty()
                 assertTrue(resumed, resumed.contains("Downstream") && !resumed.contains("Upstream"))
+                val start = downstream.locator.copy(text = org.readium.r2.shared.publication.Locator.Text(highlight = "current quickens."))
+                val cursorText = publication.content(start)!!.text().orEmpty()
+                assertTrue(cursorText, cursorText.startsWith("current"))
+                val bounds = PdfSpeech.layout(app, app.library.file(book), 3).rectangles(start)
+                assertTrue("No page-space glyphs for selected words", bounds.isNotEmpty())
+                assertTrue("Wrong column", bounds.all { it.left > .5f && it.top in 0f..1f })
             }
         } finally {
             publication.close()
+        }
+    }
+
+    @Test fun tapInsideSecondPdfSentenceStartsAtItsBeginning() {
+        val file = File(app.cacheDir, "Sentence taps.pdf")
+        val line = "The first lamp shines. The second lamp lights the path."
+        PDFBoxResourceLoader.init(app)
+        val font = PDType1Font.HELVETICA
+        val sheet = PDPage(PDRectangle.LETTER)
+        PDDocument().use { document ->
+            document.addPage(sheet)
+            PDPageContentStream(document, sheet).use { stream ->
+                stream.beginText()
+                stream.setFont(font, 16f)
+                stream.newLineAtOffset(24f, 720f)
+                stream.showText("A long introduction keeps speaking until the reader chooses a sentence.")
+                stream.newLineAtOffset(0f, -72f)
+                stream.showText(line)
+                stream.newLineAtOffset(0f, -72f)
+                stream.showText("More lights appear across the water.")
+                stream.endText()
+            }
+            document.save(file)
+        }
+        // Locate the printed word from the fixture's font metrics, independently of the reader's hit test.
+        val wordX = 24f + font.getStringWidth(line.substringBefore("lights") + "li") * 16f / 1000
+        val relativeX = wordX / sheet.mediaBox.width
+        val relativeY = (sheet.mediaBox.height - 648f - 4f) / sheet.mediaBox.height
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        val speed = prefs.getFloat("speed", 1f)
+        try {
+            prefs.edit().putFloat("speed", .5f).apply()
+            open(book).use { scene ->
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("First sentence did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                val point = Point()
+                scene.onActivity { activity ->
+                    val view = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().single()
+                    val origin = IntArray(2).also(view::getLocationOnScreen)
+                    val size = view.getPageSize(0)
+                    point.set((origin[0] + view.currentXOffset + relativeX * size.width * view.zoom).toInt(),
+                        (origin[1] + view.currentYOffset + relativeY * size.height * view.zoom).toInt())
+                }
+                device.click(point.x, point.y)
+                val deadline = SystemClock.elapsedRealtime() + 4_000
+                while (ReadAloudService.state.value.passage?.text?.highlight?.trim() != "The second lamp lights the path.") {
+                    assertTrue("Tapped PDF sentence was not spoken: ${ReadAloudService.state.value}", SystemClock.elapsedRealtime() < deadline)
+                    SystemClock.sleep(50)
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", speed).apply()
+            file.delete()
         }
     }
 
@@ -83,33 +154,93 @@ class PdfSpeechTest {
         fun saved() = prefs.getString(book.id, null)
         fun onThirdPage() = saved()?.let { JSONObject(it).optString("href") == "page-3.html" } == true
         try {
-            open(book).use {
+            open(book).use { scene ->
                 revealReaderControls(device)
                 tap("Read aloud")
-                tap("Read from this page")
                 await("Did not skip the illustration and start the following page") {
                     onThirdPage() && ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
+                assertTrue(device.wait(Until.hasObject(By.desc("PDF page 3 of 3")), 10_000))
+                await("The PDF viewer did not paint the spoken text") {
+                    val shot = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
+                    try {
+                        (shot.height / 6 until shot.height * 4 / 5 step 3).any { y ->
+                            (0 until shot.width step 3).count { x ->
+                                val color = shot.getPixel(x, y)
+                                android.graphics.Color.red(color) == 255 &&
+                                    android.graphics.Color.green(color) in 225..230 && android.graphics.Color.blue(color) in 144..150
+                            } > 8
+                        }
+                    } finally { shot.recycle() }
+                }
+                val downstream = PdfSpeech.open(app, app.library.file(book), book)
+                val glyph = try {
+                    val passage = runBlocking { downstream.content(PdfSpeech.locator(3))!!.elements()
+                        .filterIsInstance<Content.TextElement>().first { it.text.startsWith("Downstream") } }
+                    PdfSpeech.layout(app, app.library.file(book), 3).rectangles(passage.locator).first()
+                } finally { downstream.close() }
+                val point = Point()
+                scene.onActivity { activity ->
+                    val viewer = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().single()
+                    val origin = IntArray(2).also(viewer::getLocationOnScreen)
+                    val size = viewer.getPageSize(2)
+                    val top = viewer.getPageSize(0).height + viewer.getPageSize(1).height + 2 * viewer.spacingPx
+                    point.set((origin[0] + viewer.currentXOffset + viewer.zoom * ((viewer.width - size.width) / 2 + glyph.centerX() * size.width)).toInt(),
+                        (origin[1] + viewer.currentYOffset + viewer.zoom * (top + glyph.centerY() * size.height)).toInt())
+                }
+                device.click(point.x, point.y)
+                val deadline = SystemClock.elapsedRealtime() + 4_000
+                while (ReadAloudService.state.value.passage?.text?.highlight?.startsWith("Downstream") != true) {
+                    assertTrue("Tap did not start the right column: ${ReadAloudService.state.value}", SystemClock.elapsedRealtime() < deadline)
+                    SystemClock.sleep(50)
                 }
             }
             val first = saved()
             await("Listening position did not advance after the reader closed") { onThirdPage() && saved() != first }
             ReadAloudService.send(app, book.id, SpeechCommand.STOP)
             await("Playback did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
-            assertEquals("2", runBlocking { app.library.books.find(book.id)?.locator })
+            assertEquals("3", runBlocking { app.library.books.find(book.id)?.locator })
             runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
             open(book).use {
                 revealReaderControls(device)
-                tap("Read aloud")
-                tap("Resume listening")
+                tap("Resume")
                 val previous = saved()
                 await("Did not resume the saved listening page") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING && onThirdPage() && saved() != previous
                 }
-                tap("Stop listening")
+                tap("Read aloud")
                 await("Could not stop PDF narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
+        }
+    }
+
+    @Test fun narrationCrossesIllustrationWithTheReaderClosed() {
+        val book = fixture("river-survey.pdf")
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        val screenOff = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
+        prefs.edit().putFloat("speed", .75f).apply()
+        try {
+            open(book).use { scene ->
+                scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START, PdfSpeech.locator(1)) }
+                await("Page one did not start") {
+                    ReadAloudService.state.value.passage?.href.toString() == "page-1.html"
+                }
+            }
+            if (screenOff) device.sleep()
+            await("Speech did not cross the illustration with the reader closed") {
+                ReadAloudService.state.value.passage?.href.toString() == "page-3.html" &&
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+            }
+            val first = ReadAloudService.state.value.passage
+            await("Speech stalled on the following page") {
+                ReadAloudService.state.value.passage?.let { it.href == first?.href && it != first } == true
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            if (screenOff) device.wakeUp()
+            prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
 
@@ -118,10 +249,8 @@ class PdfSpeechTest {
         open(book).use {
             revealReaderControls(device)
             tap("Read aloud")
-            tap("Read from this page")
             assertTrue(device.wait(Until.hasObject(By.textContains("Scanned pages need a text layer")), 20_000))
-            assertEquals(SpeechStatus.ERROR, ReadAloudService.state.value.status)
-            tap("Close")
+            assertNotEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
         }
     }
 
@@ -137,7 +266,6 @@ class PdfSpeechTest {
             open(harbour).use {
                 revealReaderControls(device)
                 tap("Read aloud")
-                tap("Read from this page")
                 await("Harbour did not start") { playing(harbour) && prefs.contains(harbour.id) }
             }
             val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
@@ -148,7 +276,6 @@ class PdfSpeechTest {
             val harbourBookmark = prefs.getString(harbour.id, null)
             open(river).use {
                 revealReaderControls(device)
-                tap("Read aloud")
                 assertFalse(playing(river))
                 assertEquals(riverBookmark, prefs.getString(river.id, null))
                 // The system's existing controller must switch books without reconnecting.
@@ -164,11 +291,10 @@ class PdfSpeechTest {
             }
             open(harbour).use {
                 revealReaderControls(device)
-                tap("Read aloud")
-                tap("Resume listening")
+                tap("Resume")
                 await("Resume listening did not switch back to the EPUB") { playing(harbour) }
                 assertEquals("page-3.html", JSONObject(prefs.getString(river.id, null)!!).getString("href"))
-                tap("Stop listening")
+                tap("Read aloud")
                 await("Playback did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {

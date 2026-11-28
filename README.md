@@ -1,13 +1,13 @@
 # Bookreader
 
-Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text books offline. Read-aloud for EPUB and text-based PDF uses the Android speech engine and continues after you leave the reader.
+Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text books offline. Read-aloud for EPUB, TXT, and text-based PDF uses the Android speech engine and continues after you leave the reader.
 
 ## Read a book
 
 1. Tap **Import book** and pick an EPUB, PDF, or TXT file. Bookreader keeps a private copy. Opening the same file again returns you to its shelf entry.
 2. For EPUB and TXT, use **Chapters** to jump to a section. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
 3. Return to **Library** to see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
-4. To listen to an EPUB or PDF, open **Read aloud** and choose **Read from this page**. Playback speed ranges from 0.5× to 2×. Use Android's media controls to pause or play while using another app. **Resume listening** starts at the saved passage, independently of your reading position. An installed Android speech engine and a voice for the book's language are required.
+4. Reveal the top controls and turn on **Read aloud**. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. In EPUB and TXT, it turns the page when the spoken word crosses the edge of the current screen at your chosen font size. Tap the speed to choose 0.5× to 2×. Turn the switch off to stop, or use **Resume** to continue at the saved passage. Android's media controls also support pausing and resuming in the background. An installed Android speech engine and a voice for the book's language are required.
 
 TXT books use the filename as the shelf title. Save text as UTF-8 or as UTF-16 with a byte-order mark. Long files are divided into sections for navigation.
 
@@ -19,7 +19,7 @@ Tap the star beside a book to keep it at the top of the library. Tap it again to
 
 To remove books from the shelf, tap **Select** or long-press a book, then check the books you want to remove. Tap **Remove** and confirm. Bookreader keeps the original files, its private copies, and saved progress. Importing the same file again restores it to the shelf with its star setting.
 
-For PDFs, narration starts on the current page and skips pages without extractable text. A scan needs a text layer from OCR before Bookreader can speak it. Page geometry helps order a typical two-column page. Tables, sidebars, and irregular layouts can still read out of sequence.
+For PDFs, read-aloud starts on the current page or the next page with readable text. Narration skips pages without extractable text. A scan needs a text layer from OCR before Bookreader can speak it. Page geometry helps order a typical two-column page. Tables, sidebars, and irregular layouts can still read out of sequence.
 
 When a call rings, Bookreader pauses at the current passage. If you were listening, it restarts that passage after the call ends. A book you paused stays paused.
 
@@ -38,7 +38,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **PDF reader.** Supports text-based and scanned PDFs, page jumps, pinch zoom, and swipe scrolling.
 - [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
-- [x] **Switching books during narration.** An on-device test pauses “Harbour walks,” opens “River survey” on page one, and uses the same Android media controller to resume the PDF on its saved listening page three. Back in the EPUB, **Resume listening** uses the EPUB's own bookmark.
+- [x] **Switching books during narration.** An on-device test pauses “Harbour walks,” opens “River survey” on page one, and uses the same Android media controller to resume the PDF on its saved listening page three. Back in the EPUB, **Resume** uses the EPUB's own bookmark.
 - [x] **Android 15 phone checks.** All 15 tests passed on an OPPO CPH2423 with the installed Google speech engine. A separate screen-off check confirmed saved passages advanced before and after system pause/play commands. Speech was audible. The audio-focus test also verified that narration paused when a second media client took focus and resumed on Play.
 - [x] **Lock-screen controls.** With lock-screen media controls enabled on the OPPO, the tester paused and resumed audible EPUB narration from the “Harbour walks” media card while the phone stayed locked. The phone's original setting was restored after the test.
 - [x] **Incoming calls.** On the OPPO, background EPUB narration held the same passage while a real call rang and while it was connected. After hangup, playback resumed automatically and the listening position advanced again. Automated tests also cover a paused book, a stop during a call, and a request to play during a call.
@@ -55,11 +55,13 @@ Open items are ordered from quickest to longest by estimated implementation effo
 4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
 5. [x] **App-wide appearance.** Choose Light, Dark, or Sepia from the library or reader. The app remembers the setting and applies it to the library, reader controls, and dialogs.
 6. [x] **Plain-text books (TXT).** Import UTF-8 and BOM-marked UTF-16 books. On the OPPO CPH2423 running Android 15, a multilingual TXT file opened through the system picker and reopened at the saved section after the source was deleted.
-7. [ ] **Read aloud from a selection or cursor.** Start at the beginning of the selected text or at a cursor the reader places. Replace the current **Read from this page** action.
+7. [x] **Tap a sentence to listen.** With read-aloud enabled, tap printed text to redirect narration to the beginning of its sentence. The reader highlights the current passage and follows it across pages.
 8. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
 9. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
 
 ## Implementation checkpoint
+
+On the physical OPPO CPH2423 running Android 15, tapping inside the second sentence of an EPUB, TXT, or text-based PDF started speech at that sentence. At 75% and 175% EPUB font size, the page stayed still between visible sentences and turned when the spoken word reached the next page, including mid-sentence. With the reader closed and the screen off, PDF narration skipped an illustration-only page and continued reading the next page.
 
 All 26 instrumentation tests passed on the physical OPPO CPH2423 running Android 15 with TXT support installed. The three TXT checks covered picker import and offline reopening at the saved section, decoding UTF-16 in both byte orders, and rejecting blank, binary, or malformed text.
 
@@ -69,7 +71,7 @@ The build with per-book media controls passed all 15 instrumentation tests on An
 
 On the OPPO CPH2423 running Android 15, all three PDF narration tests passed with Google speech services. The tester heard the “River survey” sample. A Google Drive PDF reopened offline, and a real incoming call paused and resumed background EPUB narration at the same passage.
 
-To repeat the phone checks, enable USB debugging and authorize the computer. The instrumentation suite uses sample books and an English TTS voice. For screen-off playback, start a sample EPUB, return to the shelf, turn off the display, then pause and play using system media controls. Reopen the book to check its reading and listening positions separately.
+To repeat the phone checks, enable USB debugging and authorize the computer. The instrumentation suite uses sample books and an English TTS voice. For screen-off playback, start a sample EPUB, return to the shelf, turn off the display, then pause and play using system media controls. Reopen the book during narration to check that it displays and highlights the current passage.
 
 ## References
 

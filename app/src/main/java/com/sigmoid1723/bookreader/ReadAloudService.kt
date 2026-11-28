@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.PowerManager
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -35,12 +36,15 @@ internal data class SpeechState(
     val bookId: String? = null,
     val status: SpeechStatus = SpeechStatus.IDLE,
     val message: String? = null,
+    val passage: Locator? = null,
+    val wordOffset: Int = 0,
 )
 
 @OptIn(ExperimentalReadiumApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     companion object {
+        private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
         private val mutableState = MutableStateFlow(SpeechState())
         internal val state = mutableState.asStateFlow()
         internal fun settings(context: Context) = context.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
@@ -113,9 +117,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
             withContext(Dispatchers.IO) {
                 val file = library.file(book)
-                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(book)
+                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(book, forSpeech = true)
             }
-            val factory = AndroidTtsNavigatorFactory(application, requireNotNull(opened))
+            val factory = AndroidTtsNavigatorFactory(application, requireNotNull(opened), tokenizerFactory = SpeechPassage::tokenizer)
                 ?: throw IOException("This book has no readable text.")
             val saved = start ?: prefs.getString(id, null)
             val initial = when {
@@ -149,10 +153,31 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 val calls = launch(start = CoroutineStart.UNDISPATCHED) {
                     controls.monitorAudioMode(this@ReadAloudService)
                 }
+                val wakeLock = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Bookreader:ReadAloud").apply { setReferenceCounted(false) }
+                val power = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        // Renew at each utterance so a stalled engine cannot keep the CPU awake indefinitely.
+                        combine(player.playback.map { it.playWhenReady }.distinctUntilChanged(),
+                            player.location.map { it.utteranceLocator }.distinctUntilChanged()) { playing, _ -> playing }
+                            .collect { playing ->
+                                if (playing) wakeLock.acquire(UTTERANCE_WAKE_TIMEOUT_MS)
+                                else if (wakeLock.isHeld) wakeLock.release()
+                            }
+                    } finally {
+                        if (wakeLock.isHeld) wakeLock.release()
+                    }
+                }
                 val positions = launch {
                     player.playback.first { it.playWhenReady }
-                    player.location.map { it.utteranceLocator }.distinctUntilChanged().collect {
-                        prefs.edit().putString(id, it.toJSON().toString()).apply()
+                    var savedPassage: Locator? = null
+                    player.location.collect { location ->
+                        val passage = SpeechPassage.withContext(location.utteranceLocator)
+                        if (passage != savedPassage) {
+                            prefs.edit().putString(id, passage.toJSON().toString()).apply()
+                            savedPassage = passage
+                        }
+                        mutableState.update { if (it.bookId == id) it.copy(passage = passage, wordOffset = location.range?.first ?: 0) else it }
                     }
                 }
                 var started = opening.playWhenReady
@@ -167,11 +192,12 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                                 started -> SpeechStatus.PAUSED
                                 else -> SpeechStatus.READY
                             }
-                            mutableState.value = SpeechState(id, status)
+                            mutableState.update { it.copy(status = status) }
                             false
                         }
                     }
                 }
+                power.cancelAndJoin()
                 calls.cancelAndJoin()
                 positions.cancelAndJoin()
                 val failure = terminal.state as? TtsNavigator.State.Failure

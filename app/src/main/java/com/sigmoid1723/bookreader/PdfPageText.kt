@@ -1,5 +1,7 @@
 package com.sigmoid1723.bookreader
 
+import android.graphics.RectF
+import org.readium.r2.shared.publication.Locator
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -8,13 +10,48 @@ import java.text.Bidi
 import kotlin.math.abs
 
 /** Extract one page without walking the document's other content streams. */
-internal class PdfPageText : PDFTextStripper() {
+internal class PdfPageText(private val collectBounds: Boolean = false) : PDFTextStripper() {
+    private val outputText = StringWriter()
+    private val glyphs = mutableListOf<Pair<IntRange, RectF>>()
+    private var paragraphs = emptyList<MatchResult>()
+
+    private var language: String? = null
+
+    fun sentenceAt(page: Int, x: Float, y: Float): Locator? {
+        val hit = glyphs.firstOrNull { (_, rect) ->
+            x in (rect.left - .002f)..(rect.right + .002f) && y in (rect.top - .003f)..(rect.bottom + .003f)
+        } ?: return null
+        val index = paragraphs.indexOfFirst { hit.first.first in it.range }
+        if (index < 0) return null
+        val paragraph = paragraphs[index]
+        val whitespace = Regex("[\\s\\u00a0]+")
+        val text = paragraph.value.replace(whitespace, " ").trimStart()
+        val offset = paragraph.value.take(hit.first.first - paragraph.range.first).replace(whitespace, " ").trimStart().length
+        val block = PdfSpeech.locator(page).copyWithLocations(otherLocations = mapOf("cssSelector" to "#p$index"))
+        return SpeechPassage.sentenceAt(block, text, offset, language)
+    }
+
+    fun rectangles(locator: Locator): List<RectF> {
+        val selector = locator.locations["cssSelector"] as? String ?: return emptyList()
+        val index = selector.substringAfterLast("#p").toIntOrNull() ?: return emptyList()
+        val paragraph = paragraphs.getOrNull(index) ?: return emptyList()
+        val quote = locator.text.highlight?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val pattern = quote.split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }.toRegex()
+        val before = locator.text.before.orEmpty().trimEnd()
+        val matches = pattern.findAll(paragraph.value)
+        val match = matches.firstOrNull { before.isEmpty() || paragraph.value.take(it.range.first).trimEnd().endsWith(before) }
+            ?: pattern.find(paragraph.value) ?: return emptyList()
+        val start = paragraph.range.first + match.range.first
+        val end = paragraph.range.first + match.range.last
+        return glyphs.filter { (range, _) -> range.first <= end && range.last >= start }.map { it.second }
+    }
+
     fun paragraphs(pdf: PDDocument, pageIndex: Int): List<String> {
         val page = pdf.getPage(pageIndex)
         if (!page.hasContents()) return emptyList()
+        language = pdf.documentCatalog.language
         document = pdf
-        val text = StringWriter()
-        output = text
+        output = outputText
         startPage = currentPageNo
         endPage = currentPageNo
         sortByPosition = true
@@ -22,7 +59,41 @@ internal class PdfPageText : PDFTextStripper() {
         paragraphEnd = "\n\n"
         articleEnd = "\n\n"
         processPage(page)
-        return text.toString().split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
+        paragraphs = Regex("[^\\n]+").findAll(outputText.toString()).filter { it.value.isNotBlank() }.toList()
+        return paragraphs.map { it.value.trim() }
+    }
+
+    override fun writeString(text: String, positions: MutableList<TextPosition>) {
+        if (collectBounds) {
+            val start = outputText.buffer.length
+            var offset = 0
+            for (glyph in positions) {
+                val chars = glyph.unicode.orEmpty()
+                if (chars.isEmpty()) continue
+                val index = text.indexOf(chars, offset)
+                val range = if (index >= 0) {
+                    offset = index + chars.length
+                    start + index until start + offset
+                } else start until start + text.length
+                val sideways = glyph.rotation % 180 != 0
+                val width = if (sideways) glyph.pageHeight else glyph.pageWidth
+                val height = if (sideways) glyph.pageWidth else glyph.pageHeight
+                // Rotate the glyph's baseline and ascent into top-left page coordinates.
+                val advance = glyph.widthDirAdj
+                val ascent = glyph.heightDir
+                val (dx, dy) = when ((glyph.rotation - glyph.dir.toInt() + 360) % 360) {
+                    90 -> 0f to advance
+                    180 -> -advance to 0f
+                    270 -> 0f to -advance
+                    else -> advance to 0f
+                }
+                val right = glyph.x + dx + if (dy != 0f) kotlin.math.sign(dy) * ascent else 0f
+                val top = glyph.y + dy - if (dx != 0f) kotlin.math.sign(dx) * ascent else 0f
+                glyphs.add(range to RectF(minOf(glyph.x, right) / width, minOf(glyph.y, top) / height,
+                    maxOf(glyph.x, right) / width, maxOf(glyph.y, top) / height))
+            }
+        }
+        super.writeString(text, positions)
     }
 
     override fun writePage() {

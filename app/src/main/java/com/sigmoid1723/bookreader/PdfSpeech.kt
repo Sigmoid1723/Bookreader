@@ -11,8 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.*
-import org.readium.r2.shared.publication.services.content.DefaultContentService
-import org.readium.r2.shared.publication.services.content.iterators.HtmlResourceContentIterator
 import org.readium.r2.shared.util.RelativeUrl
 import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.Url
@@ -29,10 +27,18 @@ internal object PdfSpeech {
 
     fun locator(page: Int) = Locator(href = url(page), mediaType = MediaType.HTML)
 
-    fun open(context: Context, file: File, book: Book): Publication {
+    fun layout(context: Context, file: File, page: Int): PdfPageText = document(context, file).use { pdf ->
+        PdfPageText(collectBounds = true).apply { paragraphs(pdf, page - 1) }
+    }
+
+    private fun document(context: Context, file: File): PDDocument {
         PDFBoxResourceLoader.init(context.applicationContext)
         val memory = MemoryUsageSetting.setupMixed(8L * 1024 * 1024).setTempDir(context.cacheDir)
-        val pdf = PDDocument.load(file, memory)
+        return PDDocument.load(file, memory)
+    }
+
+    fun open(context: Context, file: File, book: Book): Publication {
+        val pdf = document(context, file)
         try {
             val permissions = pdf.currentAccessPermission
             if (!permissions.canExtractForAccessibility() && !permissions.canExtractContent()) {
@@ -43,7 +49,7 @@ internal object PdfSpeech {
                 languages = listOfNotNull(pdf.documentCatalog.language),
                 authors = listOfNotNull(book.author.takeIf(String::isNotBlank)?.let { Contributor(LocalizedString(it)) }))
             return Publication(Manifest(metadata = metadata, readingOrder = links), Pages(pdf, links),
-                Publication.ServicesBuilder(content = DefaultContentService.createFactory(listOf(HtmlResourceContentIterator.Factory()))))
+                Publication.ServicesBuilder(content = SpeechPassage::content))
         } catch (failure: Throwable) {
             pdf.close()
             throw failure

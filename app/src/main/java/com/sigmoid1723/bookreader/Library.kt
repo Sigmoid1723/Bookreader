@@ -17,6 +17,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
+import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.services.content.contentServiceFactory
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.isRestricted
 import org.readium.r2.shared.util.asset.AssetRetriever
@@ -139,8 +141,8 @@ class Library(private val context: Context, val books: BookDao) {
         books.removeFromShelf(ids.map { BookRemoval(it) })
     }
 
-    suspend fun open(book: Book): Publication =
-        open(if (book.format == "TXT") textPublication(book, file(book)) else file(book))
+    suspend fun open(book: Book, forSpeech: Boolean = false): Publication =
+        open(if (book.format == "TXT") textPublication(book, file(book)) else file(book), forSpeech)
 
     private fun textPublication(book: Book, source: File): File {
         val cache = File(context.cacheDir, "txt-${book.id}.epub")
@@ -155,9 +157,12 @@ class Library(private val context: Context, val books: BookDao) {
         }
     }
 
-    suspend fun open(file: File): Publication {
+    @OptIn(ExperimentalReadiumApi::class)
+    suspend fun open(file: File, forSpeech: Boolean = false): Publication {
         val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
-        val publication = opener.open(asset, allowUserInteraction = false).getOrElse {
+        val publication = opener.open(asset, allowUserInteraction = false, onCreatePublication = {
+            if (forSpeech) servicesBuilder.contentServiceFactory = SpeechPassage::content
+        }).getOrElse {
             asset.close()
             throw IOException("The book could not be opened. It may be damaged or protected.")
         }
