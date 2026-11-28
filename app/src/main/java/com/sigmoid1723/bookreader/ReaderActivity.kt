@@ -116,7 +116,7 @@ class ReaderActivity : FragmentActivity() {
         }
         footer = ComposeView(this).apply {
             isClickable = true
-            setContent { BookreaderTheme(appearance) { Controls() } }
+            setContent { BookreaderTheme(appearance) { ReadingFooter() } }
         }
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -511,7 +511,7 @@ class ReaderActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun Controls() {
+    private fun ReadingFooter() {
         var jumping by remember { mutableStateOf(false) }
         if (jumping) {
             var input by remember { mutableStateOf("") }
@@ -528,26 +528,21 @@ class ReaderActivity : FragmentActivity() {
         }
         val opened = publication
         val fragment = epub
-        val selected = book
+        val fraction = if (pages > 0) page.toDouble() / pages else readingProgress
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-            val fraction = if (pages > 0) page.toFloat() / pages else readingProgress?.toFloat()
-            if (fraction != null) LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) },
+            if (fraction != null) LinearProgressIndicator(progress = { fraction.toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-            if (ready && opened != null && fragment != null && selected != null) {
-                EpubTools(opened, fragment)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                FilledTonalButton(enabled = ready && (pdf == null || page > 1), onClick = {
-                    epub?.goBackward(true)
-                    pdf?.jumpTo(page - 2, false)
-                }) { Text("Previous") }
-                if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages") }
-                else readingProgress?.let { Text("${(it * 100).roundToInt()}%") }
-                FilledTonalButton(enabled = ready && (pdf == null || page < pages), onClick = {
-                    epub?.goForward(true)
-                    pdf?.jumpTo(page, false)
-                }) { Text("Next") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (pages > 0) {
+                    TextButton(onClick = { jumping = true }) { Text("$page / $pages") }
+                } else if (ready && opened != null && fragment != null) {
+                    ChaptersButton(opened, fragment)
+                }
+                Spacer(Modifier.weight(1f))
+                fraction?.let {
+                    Text("${(it * 100).roundToInt()}%", Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }

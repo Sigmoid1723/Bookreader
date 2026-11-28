@@ -16,6 +16,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,10 +56,10 @@ class PickerTest {
                 assertTrue(field.setText("3"))
                 text("Go").click()
                 text("3 / 3")
-                text("Previous").click()
-                text("2 / 3")
-                text("Next").click()
-                text("3 / 3")
+                val percentage = UiSelector().packageName(instrumentation.targetContext.packageName).text("100%")
+                assertTrue(device.findObject(percentage).waitForExists(10_000))
+                assertFalse(device.findObject(UiSelector().text("Previous")).exists())
+                assertFalse(device.findObject(UiSelector().text("Next")).exists())
                 device.pressBack()
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)

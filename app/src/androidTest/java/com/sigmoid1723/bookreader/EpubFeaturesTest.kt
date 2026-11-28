@@ -29,6 +29,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.regex.Pattern
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -43,6 +44,7 @@ class EpubFeaturesTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as BookreaderApp
     private val device = UiDevice.getInstance(instrumentation)
+    private val readingPercentage = By.text(Pattern.compile("[0-9]{1,3}%")).pkg(app.packageName)
 
     private fun fixture(name: String): Book {
         val local = File(app.cacheDir, name)
@@ -95,7 +97,7 @@ class EpubFeaturesTest {
                         tap("Appearance")
                         tap(theme.name.lowercase().replaceFirstChar { it.uppercase() })
                         tap("Apply")
-                        control(By.text("Next"))
+                        control(readingPercentage)
                         device.click(device.displayWidth / 2, device.displayHeight / 2)
                         assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
 
@@ -159,17 +161,20 @@ class EpubFeaturesTest {
                 }
 
                 expectBars(true)
+                control(readingPercentage)
+                assertFalse(device.hasObject(By.text("Previous")))
+                assertFalse(device.hasObject(By.text("Next")))
                 val originalViewport = requireNotNull(viewport())
                 assertNotEquals("null", originalViewport)
                 control(By.clazz(WebView::class.java)).click()
                 device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
                 expectBars(false)
                 assertFalse(device.hasObject(By.text("Read aloud")))
-                assertFalse(device.hasObject(By.text("Next")))
+                assertFalse(device.hasObject(readingPercentage))
                 assertEquals(originalViewport, viewport())
 
                 control(By.clazz(WebView::class.java)).click()
-                control(By.text("Next"))
+                control(readingPercentage)
                 expectBars(true)
                 assertEquals(originalViewport, viewport())
             }
@@ -571,7 +576,7 @@ class EpubFeaturesTest {
                     await("First part of the split sentence was off screen at ${size}%") {
                         ReadAloudService.state.value.passage?.text?.highlight == splitQuote && spokenPage() == split.getInt("first")
                     }
-                    // Exercise the reader's Previous action without relying on fling velocity.
+                    // Turn back one page without relying on fling velocity.
                     val previousPage = split.getInt("first") - 1
                     scene.onActivity { assertTrue(reader.goBackward(animated = false)) }
                     await("The manual page turn did not stick at ${size}%") { spokenPage() == previousPage }

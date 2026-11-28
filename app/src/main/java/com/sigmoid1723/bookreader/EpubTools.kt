@@ -33,14 +33,12 @@ internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = curren
 
 @OptIn(ExperimentalReadiumApi::class)
 @Composable
-internal fun EpubTools(
+internal fun ChaptersButton(
     publication: Publication,
     navigator: EpubNavigatorFragment,
 ) {
     var chaptersOpen by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
-    }
+    TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
     if (chaptersOpen) {
         val close = { chaptersOpen = false }
         val entries = remember(publication) {
