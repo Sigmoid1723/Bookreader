@@ -1,5 +1,10 @@
 package com.sigmoid1723.bookreader
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.view.Window
 import androidx.compose.foundation.layout.*
@@ -54,6 +59,8 @@ internal data class Appearance(val percent: Int = 100, val theme: Theme = Theme.
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF205847), onPrimary = Color(0xFFFBF8F0),
+    primaryContainer = Color(0xFFDCE9DC), onPrimaryContainer = Color(0xFF16382E),
+    secondaryContainer = Color(0xFFE0EADB), onSecondaryContainer = Color(0xFF203C30),
     secondary = Color(0xFF806831), tertiary = Color(0xFF884E3D), onTertiary = Color(0xFFFFF8F3),
     background = Color(0xFFFBF8F0), onBackground = Color(0xFF202F2D),
     surface = Color(0xFFFBF8F0), onSurface = Color(0xFF202F2D), onSurfaceVariant = Color(0xFF4B5751),
@@ -63,6 +70,8 @@ private val LightColors = lightColorScheme(
 
 private val DarkColors = darkColorScheme(
     primary = Color(0xFFA0D9BF), onPrimary = Color(0xFF16382E),
+    primaryContainer = Color(0xFF294738), onPrimaryContainer = Color(0xFFC7EBD8),
+    secondaryContainer = Color(0xFF34483D), onSecondaryContainer = Color(0xFFDBE9DB),
     secondary = Color(0xFFD8BC81), tertiary = Color(0xFFF1B6A1), onTertiary = Color(0xFF4F2B20),
     background = Color(0xFF151C1A), onBackground = Color(0xFFE1EAE4),
     surface = Color(0xFF151C1A), onSurface = Color(0xFFE1EAE4), onSurfaceVariant = Color(0xFFBCCBC2),
@@ -72,6 +81,8 @@ private val DarkColors = darkColorScheme(
 
 private val SepiaColors = lightColorScheme(
     primary = Color(0xFF605027), onPrimary = Color(0xFFFFF4DA),
+    primaryContainer = Color(0xFFE8DCB8), onPrimaryContainer = Color(0xFF47371A),
+    secondaryContainer = Color(0xFFEADDBE), onSecondaryContainer = Color(0xFF4B3919),
     secondary = Color(0xFF806831), tertiary = Color(0xFF894B36), onTertiary = Color(0xFFFFF4DA),
     background = Color(0xFFF4ECD8), onBackground = Color(0xFF3F3423),
     surface = Color(0xFFF4ECD8), onSurface = Color(0xFF3F3423), onSurfaceVariant = Color(0xFF5C4F3B),
@@ -79,10 +90,16 @@ private val SepiaColors = lightColorScheme(
     outline = Color(0xFF7D6E55), outlineVariant = Color(0xFFD2C3A5),
 )
 
+private val bookTypography = Typography(
+    displaySmall = TextStyle(fontFamily = FontFamily.Serif, fontSize = 42.sp, lineHeight = 48.sp),
+    headlineSmall = TextStyle(fontFamily = FontFamily.Serif, fontSize = 25.sp, lineHeight = 31.sp),
+    titleLarge = TextStyle(fontFamily = FontFamily.Serif, fontSize = 22.sp, lineHeight = 28.sp),
+)
+
 @Composable
 internal fun BookreaderTheme(appearance: Appearance, content: @Composable () -> Unit) {
     val colors = appearance.colors
-    MaterialTheme(colorScheme = colors) {
+    MaterialTheme(colorScheme = colors, typography = bookTypography) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content)
     }
 }
@@ -99,6 +116,12 @@ internal fun AppearanceButton(
         var choice by remember(appearance) { mutableStateOf(appearance) }
         AlertDialog(onDismissRequest = { open = false }, title = { Text("Appearance") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                val preview = choice.colors
+                Column(Modifier.fillMaxWidth().background(preview.background, RoundedCornerShape(14.dp)).padding(18.dp)) {
+                    Text("A page from your book", fontFamily = FontFamily.Serif, color = preview.onBackground,
+                        fontSize = (18 * choice.percent / 100f).sp, lineHeight = (24 * choice.percent / 100f).sp)
+                }
+                Spacer(Modifier.height(12.dp))
                 if (showFontSize) {
                     Stepper("Font size", "${choice.percent}%", choice.percent > 75, choice.percent < 200) {
                         choice = choice.copy(percent = choice.percent + 25 * it)

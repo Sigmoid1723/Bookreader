@@ -117,6 +117,36 @@ class LibrarySortTest {
         }
     }
 
+    @Test fun searchAndStarredFilterWorkTogether() {
+        val now = System.currentTimeMillis()
+        val star = Book("search-a-$now", "Pine Almanac", "Writer $now", "TXT", now, starred = true)
+        val other = Book("search-b-$now", "Tidal Atlas", "Writer $now", "PDF", now)
+        try {
+            runBlocking {
+                app.library.books.insert(star)
+                app.library.books.insert(other)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                control(By.desc("Search library")).click()
+                control(By.clazz("android.widget.EditText")).text = "writer $now"
+                device.pressBack() // Dismiss the keyboard, keeping the query.
+                control(By.text(star.title))
+                control(By.text(other.title))
+                control(By.text("Starred")).click()
+                control(By.text(star.title))
+                assertTrue(device.wait(Until.gone(By.text(other.title)), 5_000))
+                control(By.desc("Unstar ${star.title}")).click()
+                control(By.text("No matching books"))
+                control(By.text("All")).click()
+                control(By.text(other.title))
+                control(By.desc("Close search")).click()
+                control(By.desc("Search library"))
+            }
+        } finally {
+            runBlocking { app.library.removeFromShelf(setOf(star.id, other.id)) }
+        }
+    }
+
     private fun control(selector: BySelector) =
         requireNotNull(device.wait(Until.findObject(selector), 10_000)) { "Missing $selector" }
 

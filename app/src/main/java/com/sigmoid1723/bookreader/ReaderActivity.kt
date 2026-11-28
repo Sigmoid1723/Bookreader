@@ -21,6 +21,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -91,7 +95,7 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var container: FrameLayout
     private lateinit var fullScreenBack: OnBackPressedCallback
     private var title by mutableStateOf("Opening book…")
-    private var location by mutableStateOf("")
+    private var readingProgress by mutableStateOf<Double?>(null)
     private var error by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
     private var pages by mutableIntStateOf(0)
@@ -168,6 +172,12 @@ class ReaderActivity : FragmentActivity() {
     private fun updateFullScreen(enabled: Boolean) {
         fullScreen = enabled
         updateReaderBackground()
+        if (!enabled && !header.isVisible && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            for (bar in listOf(header, footer)) {
+                bar.alpha = 0f
+                bar.animate().alpha(1f).setDuration(160).start()
+            }
+        }
         header.isVisible = !enabled
         footer.isVisible = !enabled && !listening
         fullScreenBack.isEnabled = enabled
@@ -303,7 +313,7 @@ class ReaderActivity : FragmentActivity() {
                     val restoring = first && initial != null && locator == initial
                     first = false
                     val progress = locator.locations.totalProgression
-                    location = progress?.let { "${(it * 100).roundToInt()}%" } ?: ""
+                    readingProgress = progress
                     if (!restoring) {
                         val visible = fragment.visiblePassage(locator)
                         val saved = visible.toJSON()
@@ -428,11 +438,15 @@ class ReaderActivity : FragmentActivity() {
     @Composable
     private fun Header() {
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { finish() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to library")
+                }
                 Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
                     fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (ready && listening && epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
-                    AppearanceButton(appearance, ::changeAppearance, showFontSize = true)
+                if (ready) {
+                    AppearanceButton(appearance, ::changeAppearance,
+                        showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED)
                 }
             }
             if (ready) book?.let { SpeechControls(it) }
@@ -451,7 +465,9 @@ class ReaderActivity : FragmentActivity() {
         val prefs = remember { ReadAloudService.settings(this) }
         var speed by remember { mutableFloatStateOf(prefs.getFloat("speed", 1f)) }
         var speedsOpen by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.toggleable(value = enabled, role = Role.Switch) { on ->
                 tapJob?.cancel()
                 if (on) {
@@ -512,24 +528,22 @@ class ReaderActivity : FragmentActivity() {
         val opened = publication
         val fragment = epub
         val selected = book
-        Column {
-            if (ready && selected?.format == "PDF") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    AppearanceButton(appearance, ::changeAppearance)
-                }
-            }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            val fraction = if (pages > 0) page.toFloat() / pages else readingProgress?.toFloat()
+            if (fraction != null) LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             if (ready && opened != null && fragment != null && selected != null) {
-                EpubTools(opened, fragment, appearance, ::changeAppearance)
+                EpubTools(opened, fragment)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(enabled = ready && (pdf == null || page > 1), onClick = {
+                FilledTonalButton(enabled = ready && (pdf == null || page > 1), onClick = {
                     epub?.goBackward(true)
                     pdf?.jumpTo(page - 2, false)
                 }) { Text("Previous") }
                 if (pages > 0) TextButton(onClick = { jumping = true }) { Text("$page / $pages") }
-                else Text(location)
-                TextButton(enabled = ready && (pdf == null || page < pages), onClick = {
+                else readingProgress?.let { Text("${(it * 100).roundToInt()}%") }
+                FilledTonalButton(enabled = ready && (pdf == null || page < pages), onClick = {
                     epub?.goForward(true)
                     pdf?.jumpTo(page, false)
                 }) { Text("Next") }

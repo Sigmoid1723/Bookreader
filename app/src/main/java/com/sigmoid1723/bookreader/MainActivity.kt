@@ -12,7 +12,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -29,8 +41,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -141,7 +151,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         applyAppearance(Appearance.load(this))
         setContent {
-            val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = emptyList())
+            val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = null)
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
                 it?.let(model::import)
             }
@@ -152,7 +162,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             BookreaderTheme(appearance) {
-                LibraryScreen(books, model, appearance, onAppearance = {
+                LibraryScreen(books.orEmpty(), books != null, model, appearance, onAppearance = {
                     it.save(this@MainActivity)
                     applyAppearance(it)
                 }, onImport = {
@@ -183,10 +193,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryScreen(
     books: List<Book>,
+    loaded: Boolean,
     model: LibraryModel,
     appearance: Appearance,
     onAppearance: (Appearance) -> Unit,
@@ -215,48 +226,82 @@ private fun LibraryScreen(
             dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("Keep books") } },
         )
     }
-    Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(horizontal = 24.dp)) {
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Bookreader", Modifier.weight(1f), color = colors.primary, fontSize = 16.sp)
-            if (selection != null) {
-                Text("$selectedCount selected", color = colors.primary)
-            } else if (books.isNotEmpty()) {
-                SortMenu(model.sort, model::chooseSort)
-                TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
-                    Text("Select")
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var starredOnly by rememberSaveable { mutableStateOf(false) }
+    val closeSearch = {
+        searching = false
+        query = ""
+    }
+    BackHandler(enabled = searching && selection == null) { closeSearch() }
+    val visibleBooks = remember(books, query, starredOnly) {
+        books.filter { (!starredOnly || it.starred) &&
+            (it.title.contains(query.trim(), ignoreCase = true) || it.author.contains(query.trim(), ignoreCase = true)) }
+    }
+    val recent = remember(books) { books.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null } }
+    Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
+        contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).background(Color(0xFF205847), RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Image(painterResource(R.drawable.bookreader_logo), null,
+                        Modifier.requiredSize(47.dp))
                 }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Library", Modifier.weight(1f), fontFamily = FontFamily.Serif, fontSize = 48.sp)
-            if (selection == null) AppearanceButton(appearance, onAppearance)
-        }
-        HorizontalDivider(Modifier.padding(top = 16.dp))
-        if (books.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Canvas(Modifier.size(94.dp, 82.dp)) {
-                    val unit = size.width / 94
-                    fun volume(x: Int, y: Int, w: Int, h: Int, color: Color) {
-                        drawRect(color, Offset(x * unit, y * unit), Size(w * unit, h * unit))
-                        drawLine(colors.background, Offset((x + 2) * unit, (y + 6) * unit),
-                            Offset((x + w - 2) * unit, (y + 6) * unit), unit)
+                Text("Bookreader", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                if (selection == null) {
+                    if (books.isNotEmpty() || searching) IconButton(onClick = { if (searching) closeSearch() else searching = true }) {
+                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search,
+                            if (searching) "Close search" else "Search library")
                     }
-                    volume(11, 13, 16, 57, colors.primary)
-                    volume(30, 4, 19, 66, colors.tertiary)
-                    volume(52, 21, 15, 49, colors.secondary)
-                    drawLine(colors.onBackground, Offset(4 * unit, 73 * unit), Offset(85 * unit, 73 * unit), 2 * unit)
-                }
-                Text("Your shelf is empty", fontFamily = FontFamily.Serif, fontSize = 26.sp)
-                Text("Import an EPUB, PDF, or TXT file to begin reading.", color = colors.primary, fontSize = 15.sp,
-                    modifier = Modifier.padding(top = 8.dp))
+                    AppearanceButton(appearance, onAppearance)
+                } else Text("$selectedCount selected", color = colors.primary)
             }
-        } else {
-            val listState = key(model.sort) { rememberLazyListState() }
-            LazyColumn(Modifier.weight(1f), state = listState) {
+            if (searching && selection == null) {
+                val focus = remember { FocusRequester() }
+                val manager = LocalFocusManager.current
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                    singleLine = true, label = { Text("Search by title or author") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+            val listState = key(model.sort, query, starredOnly) { rememberLazyListState() }
+            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+                item {
+                    Text("Library", Modifier.padding(top = 12.dp, bottom = 14.dp),
+                        style = MaterialTheme.typography.displaySmall)
+                    if (!loaded) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (selection == null && (books.isEmpty() || (!searching && !starredOnly && recent != null))) {
+                        ReadingPanel(recent, model.importing, onImport, onOpen)
+                    }
+                    if (books.isNotEmpty()) {
+                        if (selection == null) {
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") })
+                                    FilterChip(starredOnly, { starredOnly = true }, label = { Text("Starred") })
+                                }
+                                Row {
+                                    SortMenu(model.sort, model::chooseSort)
+                                    TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
+                                        Text("Select")
+                                    }
+                                }
+                            }
+                        } else Text("Select books", Modifier.padding(vertical = 12.dp))
+                        HorizontalDivider(color = colors.outlineVariant)
+                        if (visibleBooks.isEmpty()) {
+                            Text(if (query.isNotBlank()) "No matching books" else "No starred books",
+                                Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
+                            Text(if (query.isNotBlank()) "Try another title or author." else "Tap the star beside a book to find it here.",
+                                Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
                 // Keep the viewport at the same index when a star moves a book above it.
-                items(books) { book ->
+                items(visibleBooks) { book ->
                     val selected = book.id in selection.orEmpty()
                     val rowAction = if (selection == null) {
                         Modifier.combinedClickable(
@@ -270,22 +315,17 @@ private fun LibraryScreen(
                             model.toggleSelection(book.id)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().then(rowAction).padding(vertical = 16.dp),
+                    Row(Modifier.fillMaxWidth().then(rowAction).padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (selection != null) {
                             Checkbox(checked = selected, onCheckedChange = null, enabled = !model.removing,
                                 modifier = Modifier.padding(end = 12.dp))
                         }
-                        val isPdf = book.format == "PDF"
-                        Box(Modifier.size(54.dp, 72.dp).background(
-                            if (isPdf) colors.tertiary else colors.primary, RoundedCornerShape(4.dp)),
-                            contentAlignment = Alignment.Center) {
-                            Text(book.format, color = if (isPdf) colors.onTertiary else colors.onPrimary, fontSize = 12.sp)
-                        }
+                        ClothCover(book)
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(book.title, fontFamily = FontFamily.Serif, fontSize = 22.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (book.author.isNotBlank()) Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (book.author.isNotBlank()) Text(book.author, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
                         }
                         if (selection == null) {
@@ -300,27 +340,76 @@ private fun LibraryScreen(
                             }
                         }
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = .55f))
+                }
+            }
+            if (selection == null && books.isNotEmpty()) {
+                Button(onClick = onImport, enabled = !model.importing,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.Add, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (model.importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
+                }
+            } else if (selection != null) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { model.selection = null }, enabled = !model.removing,
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("Cancel")
+                    }
+                    Button(onClick = { confirmRemoval = true }, enabled = selectedCount > 0 && !model.removing,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)) {
+                        Text(if (model.removing) "Removing…" else "Remove")
+                    }
                 }
             }
         }
-        if (selection == null) {
-            Button(onClick = onImport, enabled = !model.importing,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                shape = RoundedCornerShape(12.dp)) {
-                Text(if (model.importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
+    }
+}
+
+@Composable
+private fun ReadingPanel(book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+    val pine = Color(0xFF244B40)
+    val paper = Color(0xFFF8F3E5)
+    val foil = Color(0xFFEDC984)
+    val leaves = Color(0xFFB7C9A5)
+    Surface(shape = RoundedCornerShape(18.dp), color = pine, contentColor = paper,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        if (book == null) {
+            Column(Modifier.fillMaxWidth().padding(24.dp)) {
+                Landscape(Modifier.fillMaxWidth().height(150.dp), leaves, pine, foil)
+                Spacer(Modifier.height(22.dp))
+                Text("Your shelf is empty", style = MaterialTheme.typography.headlineSmall)
+                Text("Read EPUB, PDF and TXT books offline.", Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = onImport, enabled = !importing, modifier = Modifier.padding(top = 14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = foil, contentColor = pine)) {
+                    Icon(Icons.Filled.Add, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (importing) "Importing…" else "Import book")
+                }
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { model.selection = null }, enabled = !model.removing,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                    Text("Cancel")
+            Row(Modifier.clickable(enabled = !importing, onClickLabel = "Continue reading") { onOpen(book) }
+                .padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Continue reading", style = MaterialTheme.typography.labelLarge, color = foil)
+                    Text(book.title, Modifier.padding(vertical = 5.dp)
+                        .clearAndSetSemantics { contentDescription = book.title },
+                        style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (book.author.isNotBlank()) Text(book.author, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    book.progress?.let {
+                        Text("${(it * 100).roundToInt()}% read", style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(top = 8.dp))
+                        LinearProgressIndicator(progress = { it.toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.width(100.dp).padding(top = 4.dp),
+                            color = foil, trackColor = leaves.copy(alpha = .3f))
+                    }
                 }
-                Button(onClick = { confirmRemoval = true }, enabled = selectedCount > 0 && !model.removing,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)) {
-                    Text(if (model.removing) "Removing…" else "Remove")
-                }
+                Spacer(Modifier.width(12.dp))
+                Landscape(Modifier.size(80.dp), leaves, pine, foil)
             }
         }
     }

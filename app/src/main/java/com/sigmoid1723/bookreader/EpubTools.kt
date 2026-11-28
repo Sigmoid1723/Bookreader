@@ -36,13 +36,10 @@ internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = curren
 internal fun EpubTools(
     publication: Publication,
     navigator: EpubNavigatorFragment,
-    appearance: Appearance,
-    onAppearance: (Appearance) -> Unit,
 ) {
     var chaptersOpen by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
-        AppearanceButton(appearance, onAppearance, showFontSize = publication.metadata.presentation.layout != EpubLayout.FIXED)
     }
     if (chaptersOpen) {
         val close = { chaptersOpen = false }
@@ -61,9 +58,10 @@ internal fun EpubTools(
             LazyColumn {
                 items(entries.size) { index ->
                     val (link, depth) = entries[index]
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(link.title ?: "Section ${index + 1}", Modifier.fillMaxWidth()
                         .clickable { navigator.go(link); close() }
-                        .padding(start = (depth.coerceAtMost(5) * 12).dp, top = 12.dp, bottom = 12.dp))
+                        .heightIn(min = 48.dp).padding(start = (8 + depth.coerceAtMost(5) * 12).dp, top = 12.dp, bottom = 12.dp))
                 }
             }
         }, confirmButton = { TextButton(onClick = close) { Text("Close") } })

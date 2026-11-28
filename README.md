@@ -15,7 +15,7 @@ Books open full screen. While reading silently, tap the page once to show the co
 
 Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. PDFs and fixed-layout EPUBs retain their original page colors.
 
-Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
+Use **Continue reading** to reopen the last book you opened. Search the shelf by title or author, or tap **Starred** to see only starred books. Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
 To remove books from the shelf, tap **Select** or long-press a book, then check the books you want to remove. Tap **Remove** and confirm. Bookreader keeps the original files, its private copies, and saved progress. Importing the same file again restores it to the shelf with its star setting.
 
@@ -56,7 +56,7 @@ Open items are ordered from quickest to longest by estimated implementation effo
 5. [x] **App-wide appearance.** Choose Light, Dark, or Sepia from the library or reader. The app remembers the setting and applies it to the library, reader controls, and dialogs.
 6. [x] **Plain-text books (TXT).** Import UTF-8 and BOM-marked UTF-16 books. On the OPPO CPH2423 running Android 15, a multilingual TXT file opened through the system picker and reopened at the saved section after the source was deleted.
 7. [x] **Tap a sentence to listen.** With read-aloud enabled, tap printed text to redirect narration to the beginning of its sentence. The reader highlights the current passage and follows it across pages.
-8. [ ] **UI polish.** Modernize the interface, simplify navigation, and add smooth transitions.
+8. [x] **UI polish.** Illustrated library, one-tap reading resume, shelf search and filters, theme previews, and updated reader controls.
 9. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
 
 ## Implementation checkpoint
