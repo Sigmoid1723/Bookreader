@@ -49,6 +49,15 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 
 Open items are ordered from quickest to longest by estimated implementation effort.
 
+1. [ ] **PDF dark mode.** Add an **Invert page colors** switch to **Appearance** in the PDF reader. Keep it independent of the app theme so users can restore original colors for photos and diagrams.
+2. [ ] **Open PDF and EPUB files from Android file managers.** Register both file types for Android’s **Open with** menu and use the existing import flow to open the file or resume the matching shelf entry. Verify with an installed debug build before publishing. Android uses the app’s manifest to determine which file types it handles. [Android intent filters](https://developer.android.com/training/basics/intents/filters)
+3. [ ] **Import multiple books.** Let users select several EPUB, PDF, or TXT files in the system picker. Open single imports as usual. For a batch, stay on the shelf, add the valid books, and report any files that failed.
+4. [ ] **Offer up to five recommended read-aloud voices.** Add **Voice** beside **Speed** in **Playback controls**, with a short preview. Recommend installed offline voices by language match and speech engine quality. Available voices can vary by device.
+5. [ ] **Show book covers on the shelf.** Use the embedded cover when available. Fall back to the opening EPUB page, the first PDF page, or a thumbnail of the opening TXT lines. Cache thumbnails for new imports and books already on the shelf.
+6. [ ] **Add paged and continuous reading modes for EPUB, PDF, and TXT.** Put **Paged** and **Continuous scroll** under **Appearance** in the reader. Preserve the current reading position when switching and verify page jumps, word taps, and read-aloud highlights in both modes.
+
+### Completed feature pass
+
 1. [x] **Library removal and multi-select.** Remove one or more books from the shelf and preserve the files and saved positions. All seven library and reader checks passed on an Android 15 emulator and a physical OPPO CPH2423 running Android 15. They cover bulk removal, file preservation, re-import with saved progress, migration, and EPUB/PDF imports and reading.
 2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine background and includes a monochrome layer for themed icons. Verified the icon and library launch on the OPPO CPH2423.
 3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library defaults to **Last read** within each group and remembers any other sort you choose.
