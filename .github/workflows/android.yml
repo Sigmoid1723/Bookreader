@@ -44,7 +44,10 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
+            adb shell svc power stayon true
+            adb shell settings put secure immersive_mode_confirmations confirmed
             adb install "$RUNNER_TEMP/espeak.apk"
             adb shell 'if pm path com.google.android.tts | grep -q package:; then pm disable-user --user 0 com.google.android.tts; fi'
             adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak

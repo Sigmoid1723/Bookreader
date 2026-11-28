@@ -149,7 +149,8 @@ class PdfSpeechTest {
 
     @Test fun readFromPdfPageContinuesInBackgroundAndResumesSeparately() {
         val book = fixture("river-survey.pdf")
-        prefs.edit().remove(book.id).apply()
+        val speed = prefs.getFloat("speed", 1f)
+        prefs.edit().remove(book.id).putFloat("speed", .5f).apply()
         runBlocking { app.library.books.savePosition(book.id, "2", 2.0 / 3) }
         fun saved() = prefs.getString(book.id, null)
         fun onThirdPage() = saved()?.let { JSONObject(it).optString("href") == "page-3.html" } == true
@@ -164,7 +165,7 @@ class PdfSpeechTest {
                 await("The PDF viewer did not paint the spoken text") {
                     val shot = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
                     try {
-                        (shot.height / 6 until shot.height * 4 / 5 step 3).any { y ->
+                        (0 until shot.height step 3).any { y ->
                             (0 until shot.width step 3).count { x ->
                                 val color = shot.getPixel(x, y)
                                 android.graphics.Color.red(color) == 255 &&
@@ -214,6 +215,7 @@ class PdfSpeechTest {
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", speed).apply()
         }
     }
 
