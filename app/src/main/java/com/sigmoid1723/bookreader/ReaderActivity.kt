@@ -269,6 +269,7 @@ class ReaderActivity : FragmentActivity() {
             viewer.fromFile(library.file(selected))
                 .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
                 .spacing(8)
+                .nightMode(appearance.invertPdfColors)
                 .onDrawAll { canvas, width, height, index ->
                     if (index + 1 == highlightedPage) {
                         // AndroidPdfViewer centers narrow pages inside the widest page.
@@ -420,6 +421,12 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun applyAppearance(choice: Appearance) {
+        if (choice.invertPdfColors != appearance.invertPdfColors) {
+            pdf?.apply {
+                setNightMode(choice.invertPdfColors)
+                invalidate()
+            }
+        }
         appearance = choice
         val background = choice.colors.background.toArgb()
         header.setBackgroundColor(background)
@@ -432,7 +439,7 @@ class ReaderActivity : FragmentActivity() {
         // The root shows through the padding reserved for the camera cutout.
         val color = when {
             !fullScreen -> appearance.colors.background.toArgb()
-            pdf != null -> Color.WHITE
+            pdf != null -> if (appearance.invertPdfColors) Color.BLACK else Color.WHITE
             else -> (epub?.settings?.value?.theme ?: appearance.theme).backgroundColor
         }
         root.setBackgroundColor(color)
@@ -472,7 +479,8 @@ class ReaderActivity : FragmentActivity() {
                     fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (ready) {
                     AppearanceButton(appearance, ::changeAppearance,
-                        showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED)
+                        showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
+                        showPdfInversion = pdf != null)
                     IconButton(onClick = { updateFullScreen(true) }) {
                         Icon(painterResource(R.drawable.fullscreen), "Full screen")
                     }

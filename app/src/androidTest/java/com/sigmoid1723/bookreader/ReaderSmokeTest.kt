@@ -1,6 +1,9 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.graphics.pdf.PdfDocument
@@ -184,6 +187,80 @@ class ReaderSmokeTest {
                 }
                 resumed
             }
+        }
+    }
+
+    @Test fun pdfPageInversionPreservesViewportAndRestoresOriginalColors() {
+        val file = File(app.cacheDir, "color-swatch.pdf")
+        val document = PdfDocument()
+        try {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(360, 480, 1).create())
+            page.canvas.drawColor(Color.BLUE)
+            document.finishPage(page)
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val book = runBlocking { library.import(Uri.fromFile(file)) }
+        val device = UiDevice.getInstance(instrumentation)
+
+        fun toggleInversion(action: String) {
+            revealReaderControls(device)
+            requireNotNull(device.wait(Until.findObject(By.text("Appearance")), 10_000)).click()
+            requireNotNull(device.wait(Until.findObject(By.text("Invert page colors")), 10_000)).click()
+            requireNotNull(device.findObject(By.text(action))).click()
+        }
+
+        fun awaitPageColor(scene: ActivityScenario<ReaderActivity>, expected: Int) = eventually {
+            var color: Int? = null
+            scene.onActivity { activity ->
+                val viewer = activity.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                if (viewer != null && viewer.pageCount == 1 && viewer.width > 0) {
+                    val sample = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                    try {
+                        val canvas = Canvas(sample)
+                        canvas.translate(-(viewer.width / 2f), -(viewer.height / 2f))
+                        viewer.draw(canvas)
+                        color = sample.getPixel(0, 0)
+                    } finally {
+                        sample.recycle()
+                    }
+                }
+            }
+            color == expected
+        }
+
+        val originalAppearance = Appearance.load(app)
+        val darkTheme = originalAppearance.copy(theme = Theme.DARK, invertPdfColors = false)
+        darkTheme.save(app)
+        try {
+            launch(book).use { scene ->
+                awaitPageColor(scene, Color.BLUE)
+                revealReaderControls(device)
+                lateinit var viewer: PDFView
+                scene.onActivity { activity ->
+                    viewer = activity.window.decorView.descendants().filterIsInstance<PDFView>().single()
+                    viewer.zoomTo(1.5f)
+                }
+                fun viewport() = listOf(viewer.currentPage, viewer.zoom, viewer.currentXOffset, viewer.currentYOffset)
+                lateinit var before: List<Number>
+                scene.onActivity { before = viewport() }
+                toggleInversion("Cancel")
+                awaitPageColor(scene, Color.BLUE)
+                assertEquals(darkTheme, Appearance.load(app))
+                toggleInversion("Apply")
+                awaitPageColor(scene, Color.YELLOW)
+                scene.onActivity { assertEquals(before, viewport()) }
+                assertEquals(darkTheme.copy(invertPdfColors = true), Appearance.load(app))
+            }
+            launch(book).use { scene ->
+                awaitPageColor(scene, Color.YELLOW)
+                toggleInversion("Apply")
+                awaitPageColor(scene, Color.BLUE)
+                assertEquals(darkTheme, Appearance.load(app))
+            }
+        } finally {
+            originalAppearance.save(app)
         }
     }
 

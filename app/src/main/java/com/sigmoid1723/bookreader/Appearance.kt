@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +28,11 @@ import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 
 @OptIn(ExperimentalReadiumApi::class)
-internal data class Appearance(val percent: Int = 100, val theme: Theme = Theme.LIGHT) {
+internal data class Appearance(
+    val percent: Int = 100,
+    val theme: Theme = Theme.LIGHT,
+    val invertPdfColors: Boolean = false,
+) {
     fun preferences() = EpubPreferences(fontSize = percent / 100.0, theme = theme)
 
     val colors: ColorScheme get() = when (theme) {
@@ -45,14 +50,18 @@ internal data class Appearance(val percent: Int = 100, val theme: Theme = Theme.
 
     fun save(context: Context) {
         context.getSharedPreferences("epub", Context.MODE_PRIVATE).edit()
-            .putInt("size", percent).putString("theme", theme.name).apply()
+            .putInt("size", percent).putString("theme", theme.name)
+            .putBoolean("invert_pdf_colors", invertPdfColors).apply()
     }
 
     companion object {
         fun load(context: Context): Appearance {
             val prefs = context.getSharedPreferences("epub", Context.MODE_PRIVATE)
-            return Appearance(prefs.getInt("size", 100).coerceIn(75, 200),
-                Theme.entries.find { it.name == prefs.getString("theme", null) } ?: Theme.LIGHT)
+            return Appearance(
+                percent = prefs.getInt("size", 100).coerceIn(75, 200),
+                theme = Theme.entries.find { it.name == prefs.getString("theme", null) } ?: Theme.LIGHT,
+                invertPdfColors = prefs.getBoolean("invert_pdf_colors", false),
+            )
         }
     }
 }
@@ -109,6 +118,7 @@ internal fun AppearanceButton(
     appearance: Appearance,
     onApply: (Appearance) -> Unit,
     showFontSize: Boolean = false,
+    showPdfInversion: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text("Appearance") }
@@ -118,7 +128,8 @@ internal fun AppearanceButton(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val preview = choice.colors
                 Column(Modifier.fillMaxWidth().background(preview.background, RoundedCornerShape(14.dp)).padding(18.dp)) {
-                    Text("A page from your book", fontFamily = FontFamily.Serif, color = preview.onBackground,
+                    Text(if (showPdfInversion) "Theme preview" else "A page from your book",
+                        fontFamily = FontFamily.Serif, color = preview.onBackground,
                         fontSize = (18 * choice.percent / 100f).sp, lineHeight = (24 * choice.percent / 100f).sp)
                 }
                 Spacer(Modifier.height(12.dp))
@@ -136,6 +147,18 @@ internal fun AppearanceButton(
                             RadioButton(selected, onClick = null)
                             Text(theme.name.lowercase().replaceFirstChar { it.uppercase() }, Modifier.padding(start = 12.dp))
                         }
+                    }
+                }
+                if (showPdfInversion) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(choice.invertPdfColors, role = Role.Switch) {
+                                choice = choice.copy(invertPdfColors = it)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Invert page colors", Modifier.weight(1f).padding(end = 12.dp))
+                        Switch(checked = choice.invertPdfColors, onCheckedChange = null)
                     }
                 }
             }

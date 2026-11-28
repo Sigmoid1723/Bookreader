@@ -13,7 +13,7 @@ TXT books use the filename as the shelf title. Save text as UTF-8 or as UTF-16 w
 
 Books open full screen. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
-Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. PDFs and fixed-layout EPUBs retain their original page colors.
+Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
 
 Use **Continue reading** to reopen the last book you opened. Search the shelf by title or author, or tap **Starred** to see only starred books. Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
@@ -47,9 +47,9 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 
 ### Next feature pass
 
-Open items are ordered from quickest to longest by estimated implementation effort.
+Items are ordered from quickest to longest by estimated implementation effort.
 
-1. [ ] **PDF dark mode.** Add an **Invert page colors** switch to **Appearance** in the PDF reader. Keep it independent of the app theme so users can restore original colors for photos and diagrams.
+1. [x] **PDF dark mode.** Use **Invert page colors** in the PDF reader's **Appearance** dialog to invert pages independently of the app theme or restore their original colors.
 2. [ ] **Open PDF and EPUB files from Android file managers.** Register both file types for Android’s **Open with** menu and use the existing import flow to open the file or resume the matching shelf entry. Verify with an installed debug build before publishing. Android uses the app’s manifest to determine which file types it handles. [Android intent filters](https://developer.android.com/training/basics/intents/filters)
 3. [ ] **Import multiple books.** Let users select several EPUB, PDF, or TXT files in the system picker. Open single imports as usual. For a batch, stay on the shelf, add the valid books, and report any files that failed.
 4. [ ] **Offer up to five recommended read-aloud voices.** Add **Voice** beside **Speed** in **Playback controls**, with a short preview. Recommend installed offline voices by language match and speech engine quality. Available voices can vary by device.
