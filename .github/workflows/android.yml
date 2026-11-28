@@ -15,10 +15,8 @@ jobs:
       matrix:
         include:
           - api: 35
-            target: google_apis
             test-args: ""
           - api: 26
-            target: default
             test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -60,7 +58,7 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: ${{ matrix.target }}
+          target: google_apis
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true
