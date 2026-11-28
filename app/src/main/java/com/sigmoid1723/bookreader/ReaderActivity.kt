@@ -363,7 +363,8 @@ class ReaderActivity : FragmentActivity() {
                 }
                 if (decorated != passage) {
                     reader.applyDecorations(listOfNotNull(passage?.let {
-                        Decoration("current", it, Decoration.Style.Highlight(Color.rgb(255, 193, 7)))
+                        // A new resource needs a new ID so Readium removes the previous chapter's highlight.
+                        Decoration("speech-$speechPageSession", it, Decoration.Style.Highlight(Color.rgb(255, 193, 7)))
                     }), "speech")
                 }
             }

@@ -602,6 +602,49 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun speechClearsTheFinishedChapterHighlight() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val originalSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().putFloat("speed", .5f).apply()
+        try {
+            val first = runBlocking {
+                val publication = app.library.open(book)
+                try { requireNotNull(publication.locatorFromLink(publication.readingOrder.first())) }
+                finally { publication.close() }
+            }
+            runBlocking { app.library.books.savePosition(book.id, first.toJSON().toString(), null) }
+            open(book).use { scene ->
+                visibleContent(scene, "document.body.innerText.includes('The ferry left at dawn.')")
+                lateinit var reader: EpubNavigatorFragment
+                scene.onActivity {
+                    reader = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                    ReadAloudService.send(it, book.id, SpeechCommand.START, first)
+                }
+                fun hasHighlight() = runBlocking(Dispatchers.Main) {
+                    reader.evaluateJavascript("""Boolean(document.querySelector('[data-group="speech"] [data-writing-mode]'))""")
+                }
+                await("The last sentence of chapter one was never highlighted") {
+                    ReadAloudService.state.value.passage?.href == first.href && hasHighlight() == "true"
+                }
+                await("Speech did not reach chapter two") {
+                    ReadAloudService.state.value.passage?.href.toString() == "quay.xhtml" &&
+                        reader.currentLocator.value.href.toString() == "quay.xhtml"
+                }
+                ReadAloudService.send(app, book.id, SpeechCommand.PAUSE)
+                await("Chapter two did not show the current sentence") { hasHighlight() == "true" }
+
+                scene.onActivity { assertTrue(reader.go(first, animated = false)) }
+                await("The finished sentence remained highlighted on returning to chapter one") {
+                    reader.currentLocator.value.href == first.href && hasHighlight() == "false"
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", originalSpeed).apply()
+        }
+    }
+
     @Test fun speechCrossesChapterAndHighlightsOnReturn() {
         val book = fixture("harbour.epub")
         val prefs = ReadAloudService.settings(app)
