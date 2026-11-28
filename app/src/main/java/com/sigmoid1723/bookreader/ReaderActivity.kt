@@ -60,6 +60,7 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.epub.EpubLayout
 import org.readium.r2.shared.publication.presentation.presentation
+import org.readium.r2.shared.util.Url
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalReadiumApi::class)
@@ -80,6 +81,7 @@ class ReaderActivity : FragmentActivity() {
     private var pdfLayout: Pair<Int, PdfPageText>? = null
     private var listening by mutableStateOf(false)
     private var decorated: Locator? = null
+    private var speechPageSession = 0L
     private var highlightedPage = 0
     private var highlight = emptyList<RectF>()
     private val highlightPaint = Paint().apply { color = 0x70ffc107 }
@@ -112,14 +114,16 @@ class ReaderActivity : FragmentActivity() {
             isClickable = true
             setContent { BookreaderTheme(appearance) { Controls() } }
         }
-        header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitReadingArea() }
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val safe = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar()
+            )
+            container.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             val bars = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             header.setPadding(bars.left, bars.top, bars.right, 0)
             footer.setPadding(bars.left, 0, bars.right, bars.bottom)
-            fitReadingArea(insets)
             insets
         }
         fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
@@ -166,7 +170,6 @@ class ReaderActivity : FragmentActivity() {
         updateReaderBackground()
         header.isVisible = !enabled
         footer.isVisible = !enabled && !listening
-        fitReadingArea()
         fullScreenBack.isEnabled = enabled
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
@@ -175,22 +178,6 @@ class ReaderActivity : FragmentActivity() {
         } else {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             controller.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-
-    private fun fitReadingArea(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(root)) {
-        val showingSpeechControls = listening && !fullScreen
-        insets?.let {
-            val bars = if (showingSpeechControls) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.captionBar()
-            val safe = it.getInsetsIgnoringVisibility(bars or WindowInsetsCompat.Type.displayCutout())
-            // The header already includes the top safe area. Keep the last line above system navigation.
-            container.setPadding(safe.left, if (showingSpeechControls) 0 else safe.top, safe.right, safe.bottom)
-        }
-        val params = container.layoutParams as FrameLayout.LayoutParams
-        val inset = if (showingSpeechControls) header.height else 0
-        if (params.topMargin != inset) {
-            params.topMargin = inset
-            container.layoutParams = params
         }
     }
 
@@ -320,8 +307,7 @@ class ReaderActivity : FragmentActivity() {
                     if (!restoring) {
                         val visible = fragment.visiblePassage(locator)
                         val saved = visible.toJSON()
-                        // The speech toolbar reserves space above the page, which changes pagination.
-                        if (!listening || fullScreen) saved.put("displayLayout", layout)
+                        saved.put("displayLayout", layout)
                         library.books.savePosition(selected.id, saved.toString(), progress)
                     }
                 }
@@ -341,27 +327,28 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private suspend fun followSpeech(selected: Book) {
-        var requestedChapter: org.readium.r2.shared.util.Url? = null
+        var spokenHref: Url? = null
         ReadAloudService.state.map { state ->
             val active = state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
             if (listening != active) {
                 listening = active
                 footer.isVisible = !fullScreen && !active
-                fitReadingArea()
             }
+            if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
                 state.passage to state.wordOffset else null to 0
         }.distinctUntilChanged().collect { (passage, offset) ->
+            val changedResource = passage?.href != spokenHref
+            if (changedResource) {
+                spokenHref = passage?.href
+                speechPageSession++
+            }
             epub?.let { reader ->
-                if (passage != null && passage.href != reader.currentLocator.value.href) {
-                    if (requestedChapter != passage.href) {
-                        requestedChapter = passage.href
+                if (passage != null) {
+                    if (changedResource && passage.href != reader.currentLocator.value.href) {
                         reader.go(passage, animated = false)
-                    }
-                } else {
-                    requestedChapter = null
-                    if (passage != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
-                        reader.followSentence(speechScript, passage, offset)
+                    } else if (publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
+                        reader.followSentence(speechScript, passage, offset, speechPageSession, align = changedResource)
                     }
                 }
                 if (decorated != passage) {
@@ -373,7 +360,7 @@ class ReaderActivity : FragmentActivity() {
             pdf?.let { viewer ->
                 val spokenPage = passage?.href?.toString()?.removePrefix("page-")?.removeSuffix(".html")?.toIntOrNull()
                 if (spokenPage != null && spokenPage in 1..pages) {
-                    if (page != spokenPage) viewer.jumpTo(spokenPage - 1, false)
+                    if (changedResource && page != spokenPage) viewer.jumpTo(spokenPage - 1, false)
                     if (decorated != passage) {
                         highlightedPage = spokenPage
                         highlight = pdfText(selected, spokenPage)?.rectangles(requireNotNull(passage)).orEmpty()
@@ -441,10 +428,12 @@ class ReaderActivity : FragmentActivity() {
     @Composable
     private fun Header() {
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = ::finish) { Text("Library") }
-                Text(title, Modifier.weight(1f), fontFamily = FontFamily.Serif, fontSize = 19.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
+                    fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (ready && listening && epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
+                    AppearanceButton(appearance, ::changeAppearance, showFontSize = true)
+                }
             }
             if (ready) book?.let { SpeechControls(it) }
             HorizontalDivider()
@@ -465,9 +454,12 @@ class ReaderActivity : FragmentActivity() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.toggleable(value = enabled, role = Role.Switch) { on ->
                 tapJob?.cancel()
-                if (on) tapJob = lifecycleScope.launch {
-                    val start = epub?.visiblePassage() ?: PdfSpeech.locator(page)
-                    ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
+                if (on) {
+                    updateFullScreen(true)
+                    tapJob = lifecycleScope.launch {
+                        val start = epub?.visiblePassage() ?: PdfSpeech.locator(page)
+                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
+                    }
                 } else ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.STOP)
             }, verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = enabled, onCheckedChange = null)
@@ -476,6 +468,7 @@ class ReaderActivity : FragmentActivity() {
             Spacer(Modifier.weight(1f))
             if (status == SpeechStatus.PAUSED || (!enabled && prefs.contains(selected.id))) {
                 TextButton(onClick = {
+                    updateFullScreen(true)
                     val command = if (status == SpeechStatus.READY || status == SpeechStatus.PAUSED) SpeechCommand.PLAY else SpeechCommand.START
                     ReadAloudService.send(this@ReaderActivity, selected.id, command)
                 }) { Text("Resume") }

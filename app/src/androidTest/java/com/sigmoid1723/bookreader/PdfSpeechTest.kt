@@ -208,6 +208,7 @@ class PdfSpeechTest {
                 await("Did not resume the saved listening page") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING && onThirdPage() && saved() != previous
                 }
+                revealReaderControls(device)
                 tap("Read aloud")
                 await("Could not stop PDF narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
@@ -240,6 +241,40 @@ class PdfSpeechTest {
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
             if (screenOff) device.wakeUp()
+            prefs.edit().putFloat("speed", oldSpeed).apply()
+        }
+    }
+
+    @Test fun manualPdfPageTurnStaysUntilNarrationReachesTheNextTextPage() {
+        val book = fixture("river-survey.pdf")
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().putFloat("speed", .5f).apply()
+        runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("PDF narration did not start on page one") {
+                    ReadAloudService.state.value.passage?.href.toString() == "page-1.html"
+                }
+                lateinit var viewer: PDFView
+                scene.onActivity { activity ->
+                    viewer = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().single()
+                    viewer.jumpTo(1, false)
+                }
+                val before = ReadAloudService.state.value
+                await("Speech did not advance within page one") {
+                    val state = ReadAloudService.state.value
+                    state.passage?.href.toString() == "page-1.html" && state != before
+                }
+                scene.onActivity { assertEquals("Narration pulled the reader back to page one", 1, viewer.currentPage) }
+                await("The reader did not follow speech to page three") {
+                    ReadAloudService.state.value.passage?.href.toString() == "page-3.html" &&
+                        device.hasObject(By.desc("PDF page 3 of 3"))
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
@@ -294,6 +329,7 @@ class PdfSpeechTest {
                 tap("Resume")
                 await("Resume listening did not switch back to the EPUB") { playing(harbour) }
                 assertEquals("page-3.html", JSONObject(prefs.getString(river.id, null)!!).getString("href"))
+                revealReaderControls(device)
                 tap("Read aloud")
                 await("Playback did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }

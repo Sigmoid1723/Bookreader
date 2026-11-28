@@ -6,12 +6,12 @@ Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text book
 
 1. Tap **Import book** and pick an EPUB, PDF, or TXT file. Bookreader keeps a private copy. Opening the same file again returns you to its shelf entry.
 2. For EPUB and TXT, use **Chapters** to jump to a section. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
-3. Return to **Library** to see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
-4. Reveal the top controls and turn on **Read aloud**. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. In EPUB and TXT, it turns the page when the spoken word crosses the edge of the current screen at your chosen font size. Tap the speed to choose 0.5× to 2×. Turn the switch off to stop, or use **Resume** to continue at the saved passage. Android's media controls also support pausing and resuming in the background. An installed Android speech engine and a voice for the book's language are required.
+3. Use Android Back while the reader controls are visible to return to the library and see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
+4. Reveal the top controls and turn on **Read aloud** to enter full screen. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. You can browse ahead or back while listening. The reader follows again when narration reaches its next page. Use Android Back to show the controls, choose a speed from 0.5× to 2×, stop, or use **Resume** to continue at the saved passage. Android's media controls also support pausing and resuming in the background. An installed Android speech engine and a voice for the book's language are required.
 
 TXT books use the filename as the shelf title. Save text as UTF-8 or as UTF-16 with a byte-order mark. Long files are divided into sections for navigation.
 
-Books open full screen. Tap the page once to show the reader controls over the book and again to hide them. The page keeps the same size and position. Android Back also reveals hidden controls. Links and reader buttons keep their usual actions.
+Books open full screen. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The controls overlay the book, so the page keeps its size and position during reading and narration. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
 Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. PDFs and fixed-layout EPUBs retain their original page colors.
 

@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Link
@@ -77,11 +78,37 @@ private suspend fun speechScript(script: String, call: String, evaluate: suspend
 }
 
 @OptIn(ExperimentalReadiumApi::class)
-internal suspend fun EpubNavigatorFragment.followSentence(script: String, passage: Locator, offset: Int) {
+internal suspend fun EpubNavigatorFragment.followSentence(
+    script: String,
+    passage: Locator,
+    offset: Int,
+    session: Long,
+    align: Boolean,
+) {
+    val visible = passage.href == currentLocator.value.href
     val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
-        .put(passage.text.before.orEmpty()).put(offset)
-    speechScript(script, "follow.apply(null,$args)", ::evaluateJavascript)
+        .put(passage.text.before.orEmpty()).put(offset).put(session).put(visible).put(align)
+        .put(settings.value.scroll).put(overflow.value.readingProgression == ReadingProgression.RTL)
+    val call = "follow.apply(null,$args)"
+    val result = if (visible) {
+        speechScript(script, call, ::evaluateJavascript)
+    } else {
+        // Readium retains nearby chapters while the user browses. Track the spoken page there too.
+        val path = "/" + android.net.Uri.decode(passage.href.toString()).trimStart('/')
+        val host = view as? ViewGroup ?: return
+        val web = host.descendants.filterIsInstance<WebView>().firstOrNull {
+            android.net.Uri.parse(it.url.orEmpty()).path?.endsWith(path) == true
+        } ?: return
+        speechScript(script, call, web::evaluateSpeechJavascript)
+    }
+    val progression = result?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: return
+    go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
 }
+
+private suspend fun WebView.evaluateSpeechJavascript(script: String): String? =
+    suspendCancellableCoroutine { continuation ->
+        evaluateJavascript(script) { if (continuation.isActive) continuation.resume(it) }
+    }
 
 @OptIn(ExperimentalReadiumApi::class)
 internal suspend fun EpubNavigatorFragment.sentenceAt(publication: Publication, script: String, x: Float, y: Float): Locator? {
@@ -105,11 +132,7 @@ internal suspend fun EpubNavigatorFragment.sentenceAt(publication: Publication, 
         page = publication.locatorFromLink(link) ?: return null
         val localX = (x + origin[0] - loc[0]) / web.width
         val localY = (y + origin[1] - loc[1]) / web.height
-        speechScript(script, "hit($localX * visualViewport.width, $localY * visualViewport.height)") { js ->
-            suspendCancellableCoroutine { continuation ->
-                web.evaluateJavascript(js) { if (continuation.isActive) continuation.resume(it) }
-            }
-        }
+        speechScript(script, "hit($localX * visualViewport.width, $localY * visualViewport.height)", web::evaluateSpeechJavascript)
     }?.takeIf { it.startsWith("{") } ?: return null
     val hit = org.json.JSONObject(raw)
     val block = page.copy(locations = Locator.Locations(otherLocations = mapOf("cssSelector" to hit.getString("selector"))))

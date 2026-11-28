@@ -1,6 +1,7 @@
 // Installed per EPUB document. Cache text offsets, never page coordinates: typesetting can change at any time.
 (() => {
     let cached;
+    let spoken;
 
     function indexText(block) {
         const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -55,7 +56,7 @@
             language: lang && (lang.lang || lang.getAttribute("xml:lang"))};
     }
 
-    function follow(selector, quote, before, word) {
+    function follow(selector, quote, before, word, session, visible, align, scrolling, rtl) {
         const block = selector ? document.querySelector(selector) : document.body;
         if (!block || !quote) return false;
         if (!cached || cached.block !== block || cached.quote !== quote || cached.before !== before) {
@@ -75,11 +76,25 @@
         range.setEnd(entry.node, raw - entry.start + 1);
         const rect = range.getBoundingClientRect();
         if (!rect.width || !rect.height) return false;
-        const width = window.innerWidth;
-        const column = Math.floor((rect.left + rect.width / 2) / width);
-        if (column !== 0) document.scrollingElement.scrollLeft += column * width;
-        else if (rect.bottom <= 0 || rect.top >= window.innerHeight) document.scrollingElement.scrollTop += rect.top;
-        return true;
+        const {innerWidth: width, innerHeight: height, scrollX, scrollY} = window;
+        const scroller = document.scrollingElement;
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const page = scrolling ? Math.floor((scrollY + y) / height) : Math.floor((scrollX + x) / width);
+        // The viewport can move independently of speech. Compare two spoken pages in the same layout.
+        const sameLayout = spoken && spoken.width === width && spoken.height === height;
+        const newSession = !spoken || spoken.session !== session;
+        const crossed = !newSession && sameLayout && spoken.page !== page;
+        spoken = {session, width, height, page};
+        if (!(align || crossed)) return null;
+        if (visible && x >= 0 && x < width && y >= 0 && y < height) return null;
+
+        // Use the navigator's resource progression so its native pager and the WebView stay in sync.
+        if (scrolling) return Math.max(0, (scrollY + rect.top) / scroller.scrollHeight);
+        const count = Math.max(1, Math.round(scroller.scrollWidth / width));
+        const rightOrigin = scrollX < 0 || getComputedStyle(scroller).direction === "rtl";
+        const index = rightOrigin ? count - 1 + page : page;
+        return (rtl ? count - 1 - index : index) / count;
     }
 
     return {hit, follow};

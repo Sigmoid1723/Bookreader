@@ -97,7 +97,7 @@ class EpubFeaturesTest {
                         tap("Apply")
                         control(By.text("Next"))
                         device.click(device.displayWidth / 2, device.displayHeight / 2)
-                        assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
+                        assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
 
                         val expected = if (asset.endsWith(".pdf")) android.graphics.Color.WHITE else theme.backgroundColor
                         await("Fullscreen edge did not match the $theme page in $asset") {
@@ -164,7 +164,7 @@ class EpubFeaturesTest {
                 control(By.clazz(WebView::class.java)).click()
                 device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
                 expectBars(false)
-                assertFalse(device.hasObject(By.text("Library")))
+                assertFalse(device.hasObject(By.text("Read aloud")))
                 assertFalse(device.hasObject(By.text("Next")))
                 assertEquals(originalViewport, viewport())
 
@@ -226,7 +226,7 @@ class EpubFeaturesTest {
     @Test fun fixedLayoutEpubRenders() {
         open(fixture("atlas.epub")).use { scene ->
             visibleContent(scene, "document.body.innerText.includes('The north pier')")
-            assertFalse(device.hasObject(By.text("Library")))
+            assertFalse(device.hasObject(By.text("Read aloud")))
             revealReaderControls(device)
             tap("Appearance")
             control(By.text("Dark"))
@@ -234,9 +234,9 @@ class EpubFeaturesTest {
             tap("Cancel")
             control(By.clazz(WebView::class.java)).click()
             device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
-            assertTrue(device.wait(Until.gone(By.text("Library")), 5_000))
+            assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
             device.pressBack()
-            control(By.text("Library"))
+            control(By.text("Read aloud"))
         }
     }
 
@@ -298,7 +298,7 @@ class EpubFeaturesTest {
                 tap("Apply")
                 await("EPUB navigator did not apply Sepia") { navigator.settings.value.theme == Theme.SEPIA }
                 expectPassage()
-                tap("Library")
+                device.pressBack()
                 expectLibraryColor(sepia)
             }
             ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(sepia) }
@@ -327,7 +327,11 @@ class EpubFeaturesTest {
             runBlocking { app.library.books.savePosition(book.id, start.toJSON().toString(), null) }
             open(book).use { scene ->
                 revealReaderControls(device)
+                assertTrue(device.hasObject(By.text(book.title)))
+                assertFalse(device.hasObject(By.text("Library")))
                 tap("Read aloud")
+                assertTrue("Read aloud should immediately enter full screen",
+                    device.wait(Until.gone(By.text("Read aloud")), 2_000))
                 await("Read aloud did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 val point = AtomicReference<android.graphics.Point>()
                 await("The printed paragraph was not visible") {
@@ -351,7 +355,6 @@ class EpubFeaturesTest {
                     point.get() != null
                 }
                 point.get().let { device.click(it.x, it.y) }
-                requireNotNull(device.wait(Until.findObject(By.text("Read aloud")), 2_000))
                 val deadline = android.os.SystemClock.elapsedRealtime() + 4_000
                 while (ReadAloudService.state.value.passage?.text?.highlight?.trim() != "Start with this sentence.") {
                     assertTrue("Tap did not redirect speech: ${ReadAloudService.state.value}", android.os.SystemClock.elapsedRealtime() < deadline)
@@ -371,6 +374,91 @@ class EpubFeaturesTest {
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
+            file.delete()
+        }
+    }
+
+    @Test fun speechControlsOverlayThePageAndFontChangesMoveTheSpokenPageBoundary() {
+        val original = Appearance.load(app)
+        val prefs = ReadAloudService.settings(app)
+        val originalSpeed = prefs.getFloat("speed", 1f)
+        val file = File(app.cacheDir, "Narration reflow.epub")
+        val text = File(app.cacheDir, "narration-reflow.txt")
+        val sentence = "At dawn the lantern on the harbour wall is visible from the deck" +
+            " and the crew watch the light above the water".repeat(28) + "."
+        text.writeText(sentence)
+        PlainText.writePublication(text, file, Book("reflow", "Narration reflow", "", "EPUB", 0))
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        try {
+            Appearance(percent = 75).save(app)
+            prefs.edit().putFloat("speed", .75f).apply()
+            runBlocking {
+                val publication = app.library.open(book)
+                try {
+                    val start = requireNotNull(publication.locatorFromLink(publication.readingOrder.first()))
+                    app.library.books.savePosition(book.id, start.toJSON().toString(), null)
+                } finally { publication.close() }
+            }
+            open(book).use { scene ->
+                fun navigator(): EpubNavigatorFragment? {
+                    var fragment: EpubNavigatorFragment? = null
+                    scene.onActivity { fragment = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().firstOrNull() }
+                    return fragment
+                }
+                visibleContent(scene, "document.body.innerText.includes('At dawn the lantern')")
+                val beforeReflow = requireNotNull(navigator())
+                fun layout(reader: EpubNavigatorFragment): JSONObject = JSONObject(runBlocking(Dispatchers.Main) {
+                    reader.evaluateJavascript("""(() => {
+                        const node = document.querySelector('p').firstChild, range = document.createRange();
+                        const nextPage = Array.from(node.data.matchAll(/\S+/g)).find(word => {
+                            range.setStart(node, word.index); range.setEnd(node, word.index + 1);
+                            return scrollX + range.getBoundingClientRect().left >= innerWidth;
+                        });
+                        return {viewport: [innerWidth, innerHeight, scrollX, scrollY],
+                            boundary: nextPage?.index ?? -1};
+                    })()""")
+                }!!)
+                val originalLayout = layout(beforeReflow)
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("Narration did not start the fixture sentence") {
+                    ReadAloudService.state.value.passage?.text?.highlight == sentence
+                }
+                scene.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                control(By.text("Read aloud"))
+                assertEquals("Showing the speech controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
+                tap("Appearance")
+                repeat(5) { control(By.desc("Increase font size")).click() }
+                val beforeOffset = ReadAloudService.state.value.wordOffset
+                tap("Apply")
+                await("The reader did not apply the new font during narration") {
+                    navigator()?.settings?.value?.fontSize == 2.0
+                }
+                val reflowed = requireNotNull(navigator())
+                val newLayout = layout(reflowed)
+                val boundary = newLayout.getInt("boundary")
+                val oldBoundary = originalLayout.getInt("boundary")
+                assertTrue("The larger font should introduce an earlier page break", boundary > 0 &&
+                    (oldBoundary < 0 || boundary < oldBoundary))
+                assertEquals(0, newLayout.getJSONArray("viewport").getInt(2))
+                await("Speech did not advance on page one after changing font size") {
+                    val state = ReadAloudService.state.value
+                    state.status == SpeechStatus.PLAYING && state.passage?.text?.highlight == sentence &&
+                        state.wordOffset in (beforeOffset + 1) until boundary
+                }
+                fun currentPage() = runBlocking(Dispatchers.Main) { reflowed.evaluateJavascript("Math.round(scrollX / innerWidth)") }
+                assertEquals("The reader turned before the new page boundary", "0", currentPage())
+                await("The reader did not turn at the new boundary during the same utterance") {
+                    val state = ReadAloudService.state.value
+                    state.passage?.text?.highlight == sentence && state.wordOffset >= boundary &&
+                        currentPage() == "1"
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", originalSpeed).apply()
+            original.save(app)
+            text.delete()
             file.delete()
         }
     }
@@ -460,7 +548,7 @@ class EpubFeaturesTest {
                             const words = Array.from(sentence[0].matchAll(/\S+/g));
                             const first = pageAt(sentence.index);
                             const change = words.findIndex(w => pageAt(sentence.index+w.index) !== first);
-                            if (change >= 3 && change < words.length-3) return {start:sentence.index,
+                            if (first > 0 && change >= 6 && change < words.length-3) return {start:sentence.index,
                                 quote:sentence[0], first, boundary:words[change].index};
                         }
                     })()""")!!)
@@ -468,11 +556,23 @@ class EpubFeaturesTest {
                     val splitStart = SpeechPassage.sentenceAt(first.copyWithLocations(
                         otherLocations = mapOf("cssSelector" to "body > p:last-of-type")),
                         longBlock, split.getInt("start"), "en")!!
+                    prefs.edit().putFloat("speed", .5f).apply()
                     ReadAloudService.send(app, book.id, SpeechCommand.START, splitStart)
                     fun spokenPage() = js("Math.round(scrollX/innerWidth)")?.toIntOrNull()
                     await("First part of the split sentence was off screen at ${size}%") {
                         ReadAloudService.state.value.passage?.text?.highlight == splitQuote && spokenPage() == split.getInt("first")
                     }
+                    // Exercise the reader's Previous action without relying on fling velocity.
+                    val previousPage = split.getInt("first") - 1
+                    scene.onActivity { assertTrue(reader.goBackward(animated = false)) }
+                    await("The manual page turn did not stick at ${size}%") { spokenPage() == previousPage }
+                    val offsetAfterSwipe = ReadAloudService.state.value.wordOffset
+                    await("Narration did not advance on the original page at ${size}%") {
+                        val state = ReadAloudService.state.value
+                        state.passage?.text?.highlight == splitQuote &&
+                            state.wordOffset > offsetAfterSwipe && state.wordOffset < split.getInt("boundary")
+                    }
+                    assertEquals("Speech pulled the reader back before the page boundary", previousPage, spokenPage())
                     await("Reader did not turn mid-sentence at ${size}%") {
                         val state = ReadAloudService.state.value
                         state.passage?.text?.highlight == splitQuote && state.wordOffset >= split.getInt("boundary") &&
@@ -480,6 +580,7 @@ class EpubFeaturesTest {
                     }
                     ReadAloudService.send(app, book.id, SpeechCommand.STOP)
                     await("Could not stop narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                    prefs.edit().putFloat("speed", 1f).apply()
                 }
             }
             assertTrue("Font reflow did not change the measured page end: $edges", edges[0] < edges[1])
@@ -595,6 +696,7 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 tap("Resume")
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                revealReaderControls(device)
                 tap("Read aloud")
                 await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }

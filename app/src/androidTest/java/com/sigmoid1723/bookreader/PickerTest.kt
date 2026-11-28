@@ -59,14 +59,14 @@ class PickerTest {
                 text("2 / 3")
                 text("Next").click()
                 text("3 / 3")
-                text("Library").click()
+                device.pressBack()
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)
                 openShelfBook("Scanned sample")
                 check(device.findObject(UiSelector().descriptionStartsWith("PDF page ")).waitForExists(15_000))
                 revealReaderControls(device)
                 text("3 / 3")
-                text("Library").click()
+                device.pressBack()
             }
         } finally {
             resolver.delete(source, null, null)
@@ -107,7 +107,7 @@ class PickerTest {
                 text("Chapters").click()
                 text("Section 2").click()
                 text(lastLine)
-                text("Library").click()
+                device.pressBack()
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)
             }
@@ -115,7 +115,7 @@ class PickerTest {
                 openShelfBook(title)
                 text(lastLine)
                 revealReaderControls(device)
-                text("Library").click()
+                device.pressBack()
             }
         } finally {
             resolver.delete(source, null, null)

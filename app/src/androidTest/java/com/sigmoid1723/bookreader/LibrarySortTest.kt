@@ -105,7 +105,7 @@ class LibrarySortTest {
                         runBlocking { (app.library.books.find(next.id)?.lastReadAt ?: 0) > now }
                     }, 20_000))
                     revealReaderControls(device)
-                    control(By.text("Library")).click()
+                    device.pressBack()
                     assertAbove(next, previous)
                 }
             }
