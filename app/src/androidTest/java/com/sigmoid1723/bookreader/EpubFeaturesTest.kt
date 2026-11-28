@@ -469,8 +469,14 @@ class EpubFeaturesTest {
         val originalSpeed = prefs.getFloat("speed", 1f)
         val file = File(app.cacheDir, "Sentence boundary.epub")
         val text = File(app.cacheDir, "sentence-fixture.txt")
-        val longBlock = (1..40).joinToString(" ") {
-            "Beacon $it guides the small ships across the quiet water and into the harbour before the tide turns."
+        val clauses = listOf(
+            "while the watch keeps the lantern in sight",
+            "and the crew listens for the harbour bell",
+            "until the tide turns along the eastern wall",
+        )
+        val longBlock = (1..64).joinToString(" ") { index ->
+            val ending = clauses.take(1 + index % clauses.size).joinToString(" ")
+            "Beacon $index guides the small ships across the quiet water and into the harbour $ending."
         }
         text.writeText((1..120).joinToString("\n") { "Entry $it. Read signal $it. Hold steady." } + "\n" + longBlock)
         PlainText.writePublication(text, file, Book("boundary", "Sentence boundary", "", "EPUB", 0))
@@ -536,7 +542,7 @@ class EpubFeaturesTest {
                         js("Math.abs(Math.abs(scrollX - pageProbe.origin) - innerWidth) < 2 && pageProbe.redundant === 0"))
                     // Find a naturally split sentence, with time to observe several spoken words on
                     // both sides. The same sentence need not straddle the page after a font change.
-                    val split = JSONObject(js("""(() => {
+                    val splitResult = js("""(() => {
                         const node = document.querySelector('body > p:last-of-type').firstChild;
                         const range = document.createRange();
                         function pageAt(i) {
@@ -548,10 +554,13 @@ class EpubFeaturesTest {
                             const words = Array.from(sentence[0].matchAll(/\S+/g));
                             const first = pageAt(sentence.index);
                             const change = words.findIndex(w => pageAt(sentence.index+w.index) !== first);
-                            if (first > 0 && change >= 6 && change < words.length-3) return {start:sentence.index,
+                            if (first > 0 && change >= 6 && change <= 20 && change < words.length - 3) return {start:sentence.index,
                                 quote:sentence[0], first, boundary:words[change].index};
                         }
-                    })()""")!!)
+                    })()""")
+                    val split = JSONObject(requireNotNull(splitResult?.takeUnless { it == "null" }) {
+                        "No fixture sentence crossed a rendered page at ${size}%."
+                    })
                     val splitQuote = split.getString("quote")
                     val splitStart = SpeechPassage.sentenceAt(first.copyWithLocations(
                         otherLocations = mapOf("cssSelector" to "body > p:last-of-type")),
