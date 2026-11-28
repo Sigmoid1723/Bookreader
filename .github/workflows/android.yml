@@ -15,8 +15,10 @@ jobs:
       matrix:
         include:
           - api: 35
+            target: google_apis
             test-args: ""
           - api: 26
+            target: default
             test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -34,16 +36,31 @@ jobs:
           name: bookreader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Fetch offline speech engine for emulator tests
+        if: matrix.api == 26
         run: |
           curl -fsSL --retry 3 https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-1.52.0-signed.apk -o "$RUNNER_TEMP/espeak.apk"
           echo "741b46abf84d843f9b0cce80136f60ffee9b9fe591601b9701aa2a9ff99c9ddf  $RUNNER_TEMP/espeak.apk" | sha256sum --check
+      # The released APK does not report word boundaries for the EPUB page-turn tests.
+      - uses: actions/checkout@v4
+        if: matrix.api == 35
+        with:
+          repository: espeak-ng/espeak-ng
+          ref: ee9fa7cc4704d683020526f47a9655f14c8d5f4c
+          path: espeak-ng
+          persist-credentials: false
+      - name: Build offline speech engine with word-boundary callbacks
+        if: matrix.api == 35
+        working-directory: espeak-ng/android
+        run: |
+          ./gradlew assembleDebug --no-daemon
+          cp build/outputs/apk/debug/espeak-debug.apk "$RUNNER_TEMP/espeak.apk"
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.target }}
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true
