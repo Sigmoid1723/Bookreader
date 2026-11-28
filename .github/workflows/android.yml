@@ -59,6 +59,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          disk-size: 4096M
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true

@@ -19,10 +19,15 @@ import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -47,8 +52,36 @@ class PdfSpeechTest {
         return runBlocking { app.library.import(Uri.fromFile(file)) }
     }
 
-    private fun open(book: Book) = ActivityScenario.launch<ReaderActivity>(
-        Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
+    private fun readerIntent(book: Book) =
+        Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id)
+
+    private fun open(book: Book) = ActivityScenario.launch<ReaderActivity>(readerIntent(book))
+
+    private fun withReader(book: Book, action: () -> Unit) {
+        // Android 8 can leave instrumentation waiting for an idle callback after WebView has opened.
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        val resumed = CompletableFuture<ReaderActivity>()
+        val destroyed = CountDownLatch(1)
+        val callback = ActivityLifecycleCallback { activity, stage ->
+            if (activity is ReaderActivity && activity.intent.getStringExtra(ReaderActivity.BOOK_ID) == book.id) {
+                if (stage == Stage.RESUMED) resumed.complete(activity)
+                if (stage == Stage.DESTROYED && activity === resumed.getNow(null)) destroyed.countDown()
+            }
+        }
+        monitor.addLifecycleCallback(callback)
+        try {
+            app.startActivity(readerIntent(book).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val activity = resumed.get(15, TimeUnit.SECONDS)
+            try {
+                action()
+            } finally {
+                activity.runOnUiThread { activity.finish() }
+                assertTrue("Reader did not close for ${book.title}", destroyed.await(15, TimeUnit.SECONDS))
+            }
+        } finally {
+            monitor.removeLifecycleCallback(callback)
+        }
+    }
 
     private fun tap(label: String) =
         requireNotNull(device.wait(Until.findObject(By.text(label)), 15_000)) { "Missing $label" }.click()
@@ -300,7 +333,7 @@ class PdfSpeechTest {
         fun playing(book: Book) = ReadAloudService.state.value.let { it.bookId == book.id && it.status == SpeechStatus.PLAYING }
         var controller: MediaController? = null
         try {
-            open(harbour).use {
+            withReader(harbour) {
                 revealReaderControls(device)
                 tap("Read aloud")
                 await("Harbour did not start") { playing(harbour) && prefs.contains(harbour.id) }
@@ -311,7 +344,7 @@ class PdfSpeechTest {
             instrumentation.runOnMainSync { media.pause() }
             await("Harbour did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
             val harbourBookmark = prefs.getString(harbour.id, null)
-            open(river).use {
+            withReader(river) {
                 revealReaderControls(device)
                 assertFalse(playing(river))
                 assertEquals(riverBookmark, prefs.getString(river.id, null))
@@ -326,7 +359,7 @@ class PdfSpeechTest {
                 }
                 assertEquals(harbourBookmark, prefs.getString(harbour.id, null))
             }
-            open(harbour).use {
+            withReader(harbour) {
                 revealReaderControls(device)
                 tap("Resume")
                 await("Resume listening did not switch back to the EPUB") { playing(harbour) }
