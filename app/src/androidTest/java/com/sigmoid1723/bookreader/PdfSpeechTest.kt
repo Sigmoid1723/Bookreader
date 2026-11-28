@@ -314,13 +314,50 @@ class PdfSpeechTest {
         }
     }
 
-    @Test fun imageOnlyPdfExplainsWhySpeechIsUnavailable() {
+    @Test fun scanTextHasSpeechLocatorsAndWordBounds() {
         val book = fixture("scan.pdf")
-        open(book).use {
-            revealReaderControls(device)
-            tap("Read aloud")
-            assertTrue(device.wait(Until.hasObject(By.textContains("Scanned pages need a text layer")), 20_000))
-            assertNotEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
+        val file = app.library.file(book)
+        val publication = PdfSpeech.open(app, file, book)
+        try {
+            val element = runBlocking {
+                publication.content(PdfSpeech.locator(2))!!.elements()
+                    .filterIsInstance<Content.TextElement>().first()
+            }
+            assertEquals("page-2.html", element.locator.href.toString())
+            assertTrue(element.text, element.text.contains("Scanned sample, page 2", ignoreCase = true))
+            val layout = PdfSpeech.layout(app, file, 2)
+            val words = layout.rectangles(element.locator)
+            assertTrue("OCR did not locate the printed words", words.size >= 3)
+            assertTrue("OCR did not map to the top of the page", words.all { it.top in 0.06f..0.12f })
+            val word = words.last()
+            val sentence = requireNotNull(layout.sentenceAt(2, word.centerX(), word.centerY()))
+            assertEquals(element.text.trim(), sentence.text.highlight?.trim())
+            val resumed = runBlocking { publication.content(sentence)!!.text().orEmpty() }
+            assertTrue(resumed, resumed.startsWith(element.text.trim()))
+        } finally {
+            publication.close()
+        }
+    }
+
+    @Test fun scannedPdfReadAloudStartsAtTheVisiblePageAndContinuesInBackground() {
+        val book = fixture("scan.pdf")
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().remove(book.id).putFloat("speed", .5f).apply()
+        runBlocking { app.library.books.savePosition(book.id, "2", 2.0 / 3) }
+        fun isReading(page: Int) = ReadAloudService.state.value.let { state ->
+            state.bookId == book.id && state.passage?.href.toString() == "page-$page.html" &&
+                !state.passage?.text?.highlight.isNullOrBlank()
+        }
+        try {
+            open(book).use {
+                revealReaderControls(device)
+                tap("Read aloud")
+                await("Narration did not recognize text on the visible scan") { isReading(2) }
+            }
+            await("Narration did not continue to the next scan in the background") { isReading(3) }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
 

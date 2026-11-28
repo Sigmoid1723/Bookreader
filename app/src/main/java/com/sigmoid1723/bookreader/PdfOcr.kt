@@ -1,0 +1,68 @@
+package com.sigmoid1723.bookreader
+
+import android.graphics.RectF
+import android.util.LruCache
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.rendering.ImageType
+import com.tom_roush.pdfbox.rendering.PDFRenderer
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ExecutionException
+
+internal object PdfOcr {
+    // Imported file paths are content-addressed. Share recent results between narration and the reader.
+    private val pages = LruCache<Pair<File, Int>, PdfPageText>(8)
+
+    // Runs on the IO dispatcher. Serialize recognition to keep only one OCR bitmap in memory.
+    @Synchronized
+    fun layout(file: File, pdf: PDDocument, index: Int): PdfPageText {
+        val key = file to index
+        pages.get(key)?.let { return it }
+        val box = pdf.getPage(index).cropBox
+        val scale = minOf(2.5f, 2048f / maxOf(box.width, box.height))
+        val renderer = PDFRenderer(pdf).apply { isSubsamplingAllowed = true }
+        val bitmap = renderer.renderImage(index, scale, ImageType.RGB)
+        try {
+            val result = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
+                Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
+            }
+            return pageText(result, bitmap.width, bitmap.height, pdf.documentCatalog.language)
+                .also { pages.put(key, it) }
+        } catch (e: ExecutionException) {
+            throw IOException("Could not recognize text on PDF page ${index + 1}.", e.cause)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun pageText(result: Text, width: Int, height: Int, language: String?): PdfPageText {
+        val text = StringBuilder()
+        val bounds = mutableListOf<Pair<IntRange, RectF>>()
+        for (block in result.textBlocks) {
+            for ((index, line) in block.lines.withIndex()) {
+                if (index > 0) text.append(' ')
+                val start = text.length
+                text.append(line.text)
+                var offset = 0
+                for (word in line.elements) {
+                    val found = line.text.indexOf(word.text, offset)
+                    if (found < 0) continue
+                    offset = found + word.text.length
+                    word.boundingBox?.let { box ->
+                        bounds.add((start + found until start + offset) to RectF(
+                            box.left.toFloat() / width, box.top.toFloat() / height,
+                            box.right.toFloat() / width, box.bottom.toFloat() / height
+                        ))
+                    }
+                }
+            }
+            text.append('\n')
+        }
+        return PdfPageText(text.toString(), bounds, language)
+    }
+}

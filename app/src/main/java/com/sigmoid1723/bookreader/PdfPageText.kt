@@ -9,21 +9,21 @@ import java.io.StringWriter
 import java.text.Bidi
 import kotlin.math.abs
 
-/** Extract one page without walking the document's other content streams. */
-internal class PdfPageText(private val collectBounds: Boolean = false) : PDFTextStripper() {
-    private val outputText = StringWriter()
-    private val glyphs = mutableListOf<Pair<IntRange, RectF>>()
-    private var paragraphs = emptyList<MatchResult>()
-
-    private var language: String? = null
+internal class PdfPageText(
+    text: String,
+    private val bounds: List<Pair<IntRange, RectF>>,
+    private val language: String?
+) {
+    private val blocks = Regex("[^\n]+").findAll(text).filter { it.value.isNotBlank() }.toList()
+    val paragraphs = blocks.map { it.value.trim() }
 
     fun sentenceAt(page: Int, x: Float, y: Float): Locator? {
-        val hit = glyphs.firstOrNull { (_, rect) ->
+        val hit = bounds.firstOrNull { (_, rect) ->
             x in (rect.left - .002f)..(rect.right + .002f) && y in (rect.top - .003f)..(rect.bottom + .003f)
         } ?: return null
-        val index = paragraphs.indexOfFirst { hit.first.first in it.range }
+        val index = blocks.indexOfFirst { hit.first.first in it.range }
         if (index < 0) return null
-        val paragraph = paragraphs[index]
+        val paragraph = blocks[index]
         val whitespace = Regex("[\\s\\u00a0]+")
         val text = paragraph.value.replace(whitespace, " ").trimStart()
         val offset = paragraph.value.take(hit.first.first - paragraph.range.first).replace(whitespace, " ").trimStart().length
@@ -34,7 +34,7 @@ internal class PdfPageText(private val collectBounds: Boolean = false) : PDFText
     fun rectangles(locator: Locator): List<RectF> {
         val selector = locator.locations["cssSelector"] as? String ?: return emptyList()
         val index = selector.substringAfterLast("#p").toIntOrNull() ?: return emptyList()
-        val paragraph = paragraphs.getOrNull(index) ?: return emptyList()
+        val paragraph = blocks.getOrNull(index) ?: return emptyList()
         val quote = locator.text.highlight?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
         val pattern = quote.split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }.toRegex()
         val before = locator.text.before.orEmpty().trimEnd()
@@ -43,13 +43,17 @@ internal class PdfPageText(private val collectBounds: Boolean = false) : PDFText
             ?: pattern.find(paragraph.value) ?: return emptyList()
         val start = paragraph.range.first + match.range.first
         val end = paragraph.range.first + match.range.last
-        return glyphs.filter { (range, _) -> range.first <= end && range.last >= start }.map { it.second }
+        return bounds.filter { (range, _) -> range.first <= end && range.last >= start }.map { it.second }
     }
+}
 
-    fun paragraphs(pdf: PDDocument, pageIndex: Int): List<String> {
+/** Extract one page without walking the document's other content streams. */
+internal class PdfPageTextStripper(private val collectBounds: Boolean) : PDFTextStripper() {
+    private val outputText = StringWriter()
+    private val glyphs = mutableListOf<Pair<IntRange, RectF>>()
+
+    fun extract(pdf: PDDocument, pageIndex: Int): PdfPageText {
         val page = pdf.getPage(pageIndex)
-        if (!page.hasContents()) return emptyList()
-        language = pdf.documentCatalog.language
         document = pdf
         output = outputText
         startPage = currentPageNo
@@ -58,9 +62,8 @@ internal class PdfPageText(private val collectBounds: Boolean = false) : PDFText
         lineSeparator = " "
         paragraphEnd = "\n\n"
         articleEnd = "\n\n"
-        processPage(page)
-        paragraphs = Regex("[^\\n]+").findAll(outputText.toString()).filter { it.value.isNotBlank() }.toList()
-        return paragraphs.map { it.value.trim() }
+        if (page.hasContents()) processPage(page)
+        return PdfPageText(outputText.toString(), glyphs, pdf.documentCatalog.language)
     }
 
     override fun writeString(text: String, positions: MutableList<TextPosition>) {

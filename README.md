@@ -1,6 +1,6 @@
 # Bookreader
 
-Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text books offline. Read-aloud for EPUB, TXT, and text-based PDF uses the Android speech engine and continues after you leave the reader.
+Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text books offline. Read-aloud uses the Android speech engine and continues after you leave the reader.
 
 ## Read a book
 
@@ -19,7 +19,7 @@ Use **Continue reading** to reopen the last book you opened. Search the shelf by
 
 To remove books from the shelf, tap **Select** or long-press a book, then check the books you want to remove. Tap **Remove** and confirm. Bookreader keeps the original files, its private copies, and saved progress. Importing the same file again restores it to the shelf with its star setting.
 
-For PDFs, read-aloud starts on the current page or the next page with readable text. Narration skips pages without extractable text. A scan needs a text layer from OCR before Bookreader can speak it. Page geometry helps order a typical two-column page. Tables, sidebars, and irregular layouts can still read out of sequence.
+For PDFs, read-aloud starts on the current page or the next page with readable text. When a page has no embedded text, Bookreader recognizes Latin-script text on the device. Recognized words support sentence taps and highlighting. Pages where no text is found are skipped. Page geometry helps order a typical two-column page with embedded text. Scan quality, tables, sidebars, and irregular layouts can affect recognition or reading order.
 
 When a call rings, Bookreader pauses at the current passage. If you were listening, it restarts that passage after the call ends. A book you paused stays paused.
 
@@ -57,9 +57,11 @@ Open items are ordered from quickest to longest by estimated implementation effo
 6. [x] **Plain-text books (TXT).** Import UTF-8 and BOM-marked UTF-16 books. On the OPPO CPH2423 running Android 15, a multilingual TXT file opened through the system picker and reopened at the saved section after the source was deleted.
 7. [x] **Tap a sentence to listen.** With read-aloud enabled, tap printed text to redirect narration to the beginning of its sentence. The reader highlights the current passage and follows it across pages.
 8. [x] **UI polish.** Illustrated library, one-tap reading resume, shelf search and filters, theme previews, and updated reader controls.
-9. [ ] **OCR for scanned PDFs.** Recognize text on scanned pages for read-aloud.
+9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+All eight PDF speech tests passed on the OPPO CPH2423 running Android 15 with Google's speech engine. The OCR tests verified recognized text and word positions, starting narration on the visible scan, and continuing to the next scanned page after closing the reader. Both OCR tests also passed on an Android 15 emulator with networking disabled.
 
 On the physical OPPO CPH2423 running Android 15, tapping inside the second sentence of an EPUB, TXT, or text-based PDF started speech at that sentence. At 75% and 175% EPUB font size, the page stayed still between visible sentences and turned when the spoken word reached the next page, including mid-sentence. With the reader closed and the screen off, PDF narration skipped an illustration-only page and continued reading the next page.
 

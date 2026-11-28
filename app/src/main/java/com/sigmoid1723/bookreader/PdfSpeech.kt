@@ -28,7 +28,15 @@ internal object PdfSpeech {
     fun locator(page: Int) = Locator(href = url(page), mediaType = MediaType.HTML)
 
     fun layout(context: Context, file: File, page: Int): PdfPageText = document(context, file).use { pdf ->
-        PdfPageText(collectBounds = true).apply { paragraphs(pdf, page - 1) }
+        checkPermissions(pdf)
+        pageText(file, pdf, page - 1, collectBounds = true)
+    }
+
+    private fun pageText(file: File, pdf: PDDocument, index: Int, collectBounds: Boolean): PdfPageText {
+        val embedded = PdfPageTextStripper(collectBounds).extract(pdf, index)
+        return if (embedded.paragraphs.isEmpty() && pdf.getPage(index).hasContents()) {
+            PdfOcr.layout(file, pdf, index)
+        } else embedded
     }
 
     private fun document(context: Context, file: File): PDDocument {
@@ -37,18 +45,22 @@ internal object PdfSpeech {
         return PDDocument.load(file, memory)
     }
 
+    private fun checkPermissions(pdf: PDDocument) {
+        val permissions = pdf.currentAccessPermission
+        if (!permissions.canExtractForAccessibility() && !permissions.canExtractContent()) {
+            throw IOException("This PDF restricts text extraction for read-aloud.")
+        }
+    }
+
     fun open(context: Context, file: File, book: Book): Publication {
         val pdf = document(context, file)
         try {
-            val permissions = pdf.currentAccessPermission
-            if (!permissions.canExtractForAccessibility() && !permissions.canExtractContent()) {
-                throw IOException("This PDF restricts text extraction for read-aloud.")
-            }
+            checkPermissions(pdf)
             val links = (1..pdf.numberOfPages).map { Link(url(it), MediaType.HTML, "Page $it") }
             val metadata = Metadata(identifier = book.id, localizedTitle = LocalizedString(book.title),
                 languages = listOfNotNull(pdf.documentCatalog.language),
                 authors = listOfNotNull(book.author.takeIf(String::isNotBlank)?.let { Contributor(LocalizedString(it)) }))
-            return Publication(Manifest(metadata = metadata, readingOrder = links), Pages(pdf, links),
+            return Publication(Manifest(metadata = metadata, readingOrder = links), Pages(file, pdf, links),
                 Publication.ServicesBuilder(content = SpeechPassage::content))
         } catch (failure: Throwable) {
             pdf.close()
@@ -56,7 +68,7 @@ internal object PdfSpeech {
         }
     }
 
-    private class Pages(private val pdf: PDDocument, links: List<Link>) : Container<Resource> {
+    private class Pages(private val file: File, private val pdf: PDDocument, links: List<Link>) : Container<Resource> {
         private val indices = links.mapIndexed { index, link -> link.url() to index }.toMap()
         override val entries get() = indices.keys
         private var closed = false
@@ -68,7 +80,7 @@ internal object PdfSpeech {
                     try {
                         val paragraphs = synchronized(this@Pages) {
                             if (closed) throw IOException("PDF is closed.")
-                            PdfPageText().paragraphs(pdf, index)
+                            pageText(file, pdf, index, collectBounds = false).paragraphs
                         }
                         Try.success(buildString {
                             append("<html><body>")

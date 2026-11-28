@@ -133,7 +133,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                         error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication ->
                             "Check that an Android speech engine and voice are installed."
                         book.format == "PDF" ->
-                            "No readable text from this page onward. Scanned pages need a text layer for read-aloud."
+                            "No readable text from this page onward. Scan recognition supports Latin-script text."
                         else -> "No readable text at this position."
                     }
                     throw IOException(message)
