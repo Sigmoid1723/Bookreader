@@ -70,7 +70,6 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var playbackJob: Job? = null
     private var currentRequest = 0
     private var session: MediaSession? = null
-    private var navigator: AndroidTtsNavigator? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val command = SpeechCommand.entries.find { it.name == intent?.action }
@@ -98,7 +97,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             when (command) {
                 SpeechCommand.PAUSE -> session?.player?.pause()
                 SpeechCommand.PLAY -> session?.player?.play()
-                SpeechCommand.SPEED -> navigator?.submitPreferences(speechPreferences())
+                SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
                 SpeechCommand.STOP -> onStopRequested()
                 else -> Unit
             }
@@ -140,7 +139,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 }
             speech = player
             currentCoroutineContext().ensureActive()
-            val controls = CallAwarePlayer(player.asMedia3Player())
+            val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
             val media = session
             if (media == null) {
                 session = MediaSession.Builder(this, controls).setSessionActivity(readerIntent(id)).build()
@@ -148,7 +147,6 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             } else {
                 media.player = controls
             }
-            navigator = player
             coroutineScope {
                 val calls = launch(start = CoroutineStart.UNDISPATCHED) {
                     controls.monitorAudioMode(this@ReadAloudService)
@@ -214,7 +212,6 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             mutableState.value = SpeechState(id, SpeechStatus.ERROR, (e as? IOException)?.message ?: "Could not start read-aloud.")
         } finally {
             if (currentRequest == startId) releaseMediaSession()
-            if (navigator === speech) navigator = null
             speech?.close()
             withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
             // A newer start may already own the foreground notification.
@@ -237,7 +234,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         session = null
     }
 
-    private fun speechPreferences() = AndroidTtsPreferences(speed = settings(this).getFloat("speed", 1f).toDouble())
+    private fun speechSpeed() = settings(this).getFloat("speed", 1f)
+
+    private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
 
     private fun showLoadingNotification() {
         val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID

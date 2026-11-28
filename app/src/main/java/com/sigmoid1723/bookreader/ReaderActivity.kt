@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import android.graphics.Paint
 import androidx.lifecycle.repeatOnLifecycle
 import org.readium.r2.navigator.Decoration
@@ -25,6 +26,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +98,7 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
+    private lateinit var playbackControls: ComposeView
     private lateinit var container: FrameLayout
     private lateinit var fullScreenBack: OnBackPressedCallback
     private var title by mutableStateOf("Opening book…")
@@ -101,6 +108,7 @@ class ReaderActivity : FragmentActivity() {
     private var pages by mutableIntStateOf(0)
     private var ready by mutableStateOf(false)
     private var fullScreen = true
+    private var speechSpeed by mutableFloatStateOf(1f)
     private var appearance by mutableStateOf(Appearance())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,6 +118,7 @@ class ReaderActivity : FragmentActivity() {
         root = FrameLayout(this)
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        speechSpeed = ReadAloudService.settings(this).getFloat("speed", 1f)
         header = ComposeView(this).apply {
             isClickable = true
             setContent { BookreaderTheme(appearance) { Header() } }
@@ -118,7 +127,16 @@ class ReaderActivity : FragmentActivity() {
             isClickable = true
             setContent { BookreaderTheme(appearance) { ReadingFooter() } }
         }
+        playbackControls = ComposeView(this).apply {
+            isVisible = false
+            setContent {
+                BookreaderTheme(appearance) {
+                    if (listening) book?.let { PlaybackControls(it) }
+                }
+            }
+        }
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        root.addView(playbackControls, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
@@ -127,6 +145,7 @@ class ReaderActivity : FragmentActivity() {
             container.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             val bars = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             header.setPadding(bars.left, bars.top, bars.right, 0)
+            playbackControls.setPadding(bars.left, bars.top, bars.right, 0)
             footer.setPadding(bars.left, 0, bars.right, bars.bottom)
             insets
         }
@@ -179,7 +198,8 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         header.isVisible = !enabled
-        footer.isVisible = !enabled && !listening
+        footer.isVisible = !enabled
+        playbackControls.isVisible = enabled && listening
         fullScreenBack.isEnabled = enabled
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
@@ -236,6 +256,7 @@ class ReaderActivity : FragmentActivity() {
     private fun attachReader() {
         val selected = book ?: return
         if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed || pdf != null || epub != null) return
+        updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -339,11 +360,7 @@ class ReaderActivity : FragmentActivity() {
     private suspend fun followSpeech(selected: Book) {
         var spokenHref: Url? = null
         ReadAloudService.state.map { state ->
-            val active = state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
-            if (listening != active) {
-                listening = active
-                footer.isVisible = !fullScreen && !active
-            }
+            updateListening(state.isListeningTo(selected))
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
                 state.passage to state.wordOffset else null to 0
@@ -384,6 +401,14 @@ class ReaderActivity : FragmentActivity() {
             }
             decorated = passage
         }
+    }
+
+    private fun SpeechState.isListeningTo(selected: Book): Boolean =
+        bookId == selected.id && status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
+
+    private fun updateListening(active: Boolean) {
+        listening = active
+        playbackControls.isVisible = fullScreen && active
     }
 
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
@@ -448,6 +473,9 @@ class ReaderActivity : FragmentActivity() {
                 if (ready) {
                     AppearanceButton(appearance, ::changeAppearance,
                         showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED)
+                    IconButton(onClick = { updateFullScreen(true) }) {
+                        Icon(painterResource(R.drawable.fullscreen), "Full screen")
+                    }
                 }
             }
             if (ready) book?.let { SpeechControls(it) }
@@ -464,8 +492,6 @@ class ReaderActivity : FragmentActivity() {
         val status = state.first
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
         val prefs = remember { ReadAloudService.settings(this) }
-        var speed by remember { mutableFloatStateOf(prefs.getFloat("speed", 1f)) }
-        var speedsOpen by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
             .padding(horizontal = 10.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -483,32 +509,163 @@ class ReaderActivity : FragmentActivity() {
                 Text("Read aloud", Modifier.padding(start = 8.dp))
             }
             Spacer(Modifier.weight(1f))
-            if (status == SpeechStatus.PAUSED || (!enabled && prefs.contains(selected.id))) {
+            if (status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED) {
+                IconButton(onClick = { togglePlayback(selected, status) }) {
+                    PlaybackIcon(status)
+                }
+            } else if (!enabled && prefs.contains(selected.id)) {
                 TextButton(onClick = {
                     updateFullScreen(true)
-                    val command = if (status == SpeechStatus.READY || status == SpeechStatus.PAUSED) SpeechCommand.PLAY else SpeechCommand.START
+                    val command = if (status == SpeechStatus.READY) SpeechCommand.PLAY else SpeechCommand.START
                     ReadAloudService.send(this@ReaderActivity, selected.id, command)
                 }) { Text("Resume") }
             }
+            var speedOpen by remember { mutableStateOf(false) }
             Box {
-                TextButton(onClick = { speedsOpen = true }, modifier = Modifier.semantics { contentDescription = "Speech speed" }) {
-                    Text("${speed}×")
-                }
-                DropdownMenu(expanded = speedsOpen, onDismissRequest = { speedsOpen = false }) {
-                    for (step in 2..8) {
-                        val value = step * .25f
-                        DropdownMenuItem(text = { Text("${value}×") }, onClick = {
-                            speed = value
-                            prefs.edit().putFloat("speed", value).apply()
-                            if (enabled || status == SpeechStatus.READY) ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.SPEED)
-                            speedsOpen = false
-                        })
-                    }
+                TextButton(
+                    onClick = { speedOpen = true },
+                    modifier = Modifier.semantics { contentDescription = "Speech speed" },
+                ) { Text(speedLabel(speechSpeed)) }
+                DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                    SpeedOptions(selected, status) { speedOpen = false }
                 }
             }
         }
         if (status == SpeechStatus.ERROR) state.second?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
     }
+
+    @Composable
+    private fun PlaybackControls(selected: Book) {
+        val status by remember(selected.id) { ReadAloudService.state.map {
+            if (it.bookId == selected.id) it.status else SpeechStatus.IDLE
+        }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
+        var menuOpen by remember { mutableStateOf(false) }
+        var choosingSpeed by remember { mutableStateOf(false) }
+        Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
+            FilledTonalIconButton(onClick = {
+                choosingSpeed = false
+                menuOpen = true
+            }) {
+                Icon(Icons.Filled.MoreVert, "Playback controls")
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.width(224.dp),
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    FilledIconButton(
+                        enabled = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED,
+                        onClick = {
+                            togglePlayback(selected, status)
+                            menuOpen = false
+                        },
+                    ) {
+                        PlaybackIcon(status)
+                    }
+                    OutlinedButton(
+                        onClick = { choosingSpeed = !choosingSpeed },
+                        modifier = Modifier.semantics { contentDescription = "Speech speed" },
+                        contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
+                    ) {
+                        Text(speedLabel(speechSpeed))
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(onClick = {
+                        menuOpen = false
+                        updateFullScreen(false)
+                    }) {
+                        Icon(Icons.Filled.Menu, "Show reader controls")
+                    }
+                }
+                if (choosingSpeed) {
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                    SpeechSpeedGrid(selected, status) { menuOpen = false }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SpeechSpeedGrid(selected: Book, status: SpeechStatus, onSelected: () -> Unit) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+            for (row in (2..8).chunked(3)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (step in row) {
+                        val value = step * .25f
+                        val active = value == speechSpeed
+                        TextButton(
+                            onClick = {
+                                setSpeechSpeed(selected, status, value)
+                                onSelected()
+                            },
+                            modifier = Modifier.weight(1f).semantics { this.selected = active },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            colors = if (active) {
+                                ButtonDefaults.textButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            } else ButtonDefaults.textButtonColors(),
+                        ) { Text(speedLabel(value)) }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SpeedOptions(selected: Book, status: SpeechStatus, onSelected: () -> Unit) {
+        for (step in 2..8) {
+            val value = step * .25f
+            DropdownMenuItem(text = { Text(speedLabel(value)) }, onClick = {
+                setSpeechSpeed(selected, status, value)
+                onSelected()
+            })
+        }
+    }
+
+    private fun setSpeechSpeed(selected: Book, status: SpeechStatus, value: Float) {
+        speechSpeed = value
+        ReadAloudService.settings(this).edit().putFloat("speed", value).apply()
+        if (status != SpeechStatus.IDLE && status != SpeechStatus.ERROR) {
+            ReadAloudService.send(this, selected.id, SpeechCommand.SPEED)
+        }
+    }
+
+    private fun togglePlayback(selected: Book, status: SpeechStatus) {
+        tapJob?.cancel()
+        val command = if (status == SpeechStatus.PLAYING) SpeechCommand.PAUSE else SpeechCommand.PLAY
+        ReadAloudService.send(this, selected.id, command)
+    }
+
+    @Composable
+    private fun PlaybackIcon(status: SpeechStatus) {
+        if (status == SpeechStatus.PLAYING) {
+            Icon(painterResource(R.drawable.pause), playbackLabel(status))
+        } else {
+            Icon(Icons.Filled.PlayArrow, playbackLabel(status))
+        }
+    }
+
+    private fun playbackLabel(status: SpeechStatus): String = when (status) {
+        SpeechStatus.LOADING -> "Starting…"
+        SpeechStatus.PLAYING -> "Pause"
+        else -> "Resume"
+    }
+
+    private fun speedLabel(speed: Float): String = speed.toString().removeSuffix(".0") + "×"
 
     @Composable
     private fun ReadingFooter() {

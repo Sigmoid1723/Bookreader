@@ -383,7 +383,7 @@ class EpubFeaturesTest {
         }
     }
 
-    @Test fun speechControlsOverlayThePageAndFontChangesMoveTheSpokenPageBoundary() {
+    @Test fun playbackControlsOverlayThePageAndFontChangesMoveTheSpokenPageBoundary() {
         val original = Appearance.load(app)
         val prefs = ReadAloudService.settings(app)
         val originalSpeed = prefs.getFloat("speed", 1f)
@@ -423,15 +423,18 @@ class EpubFeaturesTest {
                             boundary: nextPage?.index ?? -1};
                     })()""")
                 }!!)
-                val originalLayout = layout(beforeReflow)
+                val silentLayout = layout(beforeReflow)
                 revealReaderControls(device)
                 tap("Read aloud")
                 await("Narration did not start the fixture sentence") {
                     ReadAloudService.state.value.passage?.text?.highlight == sentence
                 }
-                scene.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                control(By.desc("Playback controls")).click()
+                val originalLayout = layout(beforeReflow)
+                assertEquals("Playback controls repaginated the book", silentLayout.toString(), originalLayout.toString())
+                control(By.desc("Show reader controls")).click()
                 control(By.text("Read aloud"))
-                assertEquals("Showing the speech controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
+                assertEquals("Showing the reader controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
                 tap("Appearance")
                 repeat(5) { control(By.desc("Increase font size")).click() }
                 val beforeOffset = ReadAloudService.state.value.wordOffset
@@ -745,6 +748,8 @@ class EpubFeaturesTest {
             instrumentation.runOnMainSync { media.stop() }
             await("System stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             assertNotNull(prefs.getString(book.id, null))
+            instrumentation.runOnMainSync { media.release() }
+            controller = null
             if (emulator) {
                 device.wakeUp()
                 device.executeShellCommand("wm dismiss-keyguard")
@@ -753,9 +758,36 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 tap("Resume")
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
-                revealReaderControls(device)
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Pause")).click()
+                await("Playback menu did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Speech speed")).click()
+                tap("0.75×")
+                await("Playback menu did not save speech speed") { prefs.getFloat("speed", 1f) == 0.75f }
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Resume")).click()
+                await("Playback menu did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                val resumedMedia = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
+                controller = resumedMedia
+                instrumentation.runOnMainSync {
+                    assertEquals("Resumed media did not use the selected speed", 0.75f, resumedMedia.playbackParameters.speed, .001f)
+                }
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Show reader controls")).click()
+                control(By.text("Chapters"))
+                assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
+                control(By.desc("Pause")).click()
+                await("Reader toolbar did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
+                control(By.desc("Resume")).click()
+                await("Reader toolbar did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                control(By.desc("Full screen")).click()
+                assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Show reader controls")).click()
                 tap("Read aloud")
                 await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
             }
         } finally {
             if (emulator && !device.isScreenOn) device.wakeUp()
