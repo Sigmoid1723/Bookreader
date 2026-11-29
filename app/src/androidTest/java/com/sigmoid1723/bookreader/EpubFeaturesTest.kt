@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.preferences.Theme
+import org.readium.r2.shared.publication.Locator
 
 @RunWith(AndroidJUnit4::class)
 class EpubFeaturesTest {
@@ -99,7 +100,7 @@ class EpubFeaturesTest {
                         tap("Apply")
                         control(readingPercentage)
                         device.click(device.displayWidth / 2, device.displayHeight / 2)
-                        assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
+                        assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
 
                         val expected = if (asset.endsWith(".pdf")) android.graphics.Color.WHITE else theme.backgroundColor
                         await("Fullscreen edge did not match the $theme page in $asset") {
@@ -169,7 +170,7 @@ class EpubFeaturesTest {
                 control(By.clazz(WebView::class.java)).click()
                 device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
                 expectBars(false)
-                assertFalse(device.hasObject(By.text("Read aloud")))
+                assertFalse(device.hasObject(By.desc("Read aloud")))
                 assertFalse(device.hasObject(readingPercentage))
                 assertEquals(originalViewport, viewport())
 
@@ -231,7 +232,7 @@ class EpubFeaturesTest {
     @Test fun fixedLayoutEpubRenders() {
         open(fixture("atlas.epub")).use { scene ->
             visibleContent(scene, "document.body.innerText.includes('The north pier')")
-            assertFalse(device.hasObject(By.text("Read aloud")))
+            assertFalse(device.hasObject(By.desc("Read aloud")))
             revealReaderControls(device)
             tap("Appearance")
             control(By.text("Dark"))
@@ -239,9 +240,9 @@ class EpubFeaturesTest {
             tap("Cancel")
             control(By.clazz(WebView::class.java)).click()
             device.wait(Until.findObject(By.text("Got it")), 3_000)?.click()
-            assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
+            assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
             device.pressBack()
-            control(By.text("Read aloud"))
+            control(By.desc("Read aloud"))
         }
     }
 
@@ -334,9 +335,9 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 assertTrue(device.hasObject(By.text(book.title)))
                 assertFalse(device.hasObject(By.text("Library")))
-                tap("Read aloud")
+                control(By.desc("Read aloud")).click()
                 assertTrue("Read aloud should immediately enter full screen",
-                    device.wait(Until.gone(By.text("Read aloud")), 2_000))
+                    device.wait(Until.gone(By.desc("Read aloud")), 2_000))
                 await("Read aloud did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 val point = AtomicReference<android.graphics.Point>()
                 await("The printed paragraph was not visible") {
@@ -396,7 +397,7 @@ class EpubFeaturesTest {
         val book = runBlocking { app.library.import(Uri.fromFile(file)) }
         try {
             Appearance(percent = 75).save(app)
-            prefs.edit().putFloat("speed", .75f).apply()
+            prefs.edit().putFloat("speed", .75f).remove(book.id).apply()
             runBlocking {
                 val publication = app.library.open(book)
                 try {
@@ -425,7 +426,7 @@ class EpubFeaturesTest {
                 }!!)
                 val silentLayout = layout(beforeReflow)
                 revealReaderControls(device)
-                tap("Read aloud")
+                control(By.desc("Read aloud")).click()
                 await("Narration did not start the fixture sentence") {
                     ReadAloudService.state.value.passage?.text?.highlight == sentence
                 }
@@ -433,7 +434,7 @@ class EpubFeaturesTest {
                 val originalLayout = layout(beforeReflow)
                 assertEquals("Playback controls repaginated the book", silentLayout.toString(), originalLayout.toString())
                 control(By.desc("Show reader controls")).click()
-                control(By.text("Read aloud"))
+                control(By.desc("Read aloud"))
                 assertEquals("Showing the reader controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
                 tap("Appearance")
                 repeat(5) { control(By.desc("Increase font size")).click() }
@@ -493,6 +494,7 @@ class EpubFeaturesTest {
         try {
             prefs.edit().putFloat("speed", 1f).apply()
             for (size in listOf(175, 75)) {
+                prefs.edit().remove(book.id).apply()
                 Appearance(percent = size).save(app)
                 val first = runBlocking {
                     val pub = app.library.open(book)
@@ -503,7 +505,7 @@ class EpubFeaturesTest {
                 open(book).use { scene ->
                     visibleContent(scene, "document.body.innerText.includes('Read signal 1.')")
                     revealReaderControls(device)
-                    tap("Read aloud")
+                    control(By.desc("Read aloud")).click()
                     await("Engine did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                     lateinit var reader: EpubNavigatorFragment
                     scene.onActivity { reader = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single() }
@@ -668,7 +670,7 @@ class EpubFeaturesTest {
             open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('The ferry left at dawn.')")
                 revealReaderControls(device)
-                tap("Read aloud")
+                control(By.desc("Read aloud")).click()
                 await("Speech did not start") { ReadAloudService.state.value.passage?.href.toString() == "start.xhtml" }
             }
             await("Narration stopped at the chapter boundary with the reader closed") {
@@ -689,7 +691,7 @@ class EpubFeaturesTest {
         val book = fixture("harbour.epub")
         val prefs = ReadAloudService.settings(app)
         val oldSpeed = prefs.getFloat("speed", 1f)
-        prefs.edit().putFloat("speed", 1f).apply()
+        prefs.edit().putFloat("speed", 1f).remove(book.id).apply()
         var controller: MediaController? = null
         val emulator = Build.PRODUCT.contains("sdk")
         try {
@@ -707,7 +709,7 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 control(By.desc("Speech speed")).click()
                 tap("1.25×")
-                tap("Read aloud")
+                control(By.desc("Read aloud")).click()
                 await("Engine did not play: ${ReadAloudService.state.value}") {
                     check(ReadAloudService.state.value.status != SpeechStatus.ERROR) { ReadAloudService.state.value.toString() }
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING
@@ -756,7 +758,7 @@ class EpubFeaturesTest {
             }
             open(book).use {
                 revealReaderControls(device)
-                tap("Resume")
+                control(By.desc("Read aloud").checked(false)).click()
                 await("Saved speech did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 control(By.desc("Playback controls")).click()
                 control(By.desc("Pause")).click()
@@ -782,10 +784,12 @@ class EpubFeaturesTest {
                 control(By.desc("Resume")).click()
                 await("Reader toolbar did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 control(By.desc("Full screen")).click()
-                assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
+                assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
                 control(By.desc("Playback controls")).click()
                 control(By.desc("Show reader controls")).click()
-                tap("Read aloud")
+                val narration = control(By.desc("Read aloud"))
+                assertTrue(narration.isChecked)
+                narration.click()
                 await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
             }
@@ -794,6 +798,173 @@ class EpubFeaturesTest {
             instrumentation.runOnMainSync { controller?.release() }
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
+        }
+    }
+
+    @Test fun voicePreviewPausesNarrationAndChoicePersistsForTheBook() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val key = speechVoiceKey(book.id)
+        val oldVoice = prefs.getString(key, null)
+        prefs.edit().remove(key).remove(book.id).apply()
+        try {
+            runBlocking {
+                val publication = app.library.open(book)
+                try {
+                    val start = requireNotNull(publication.locatorFromLink(publication.readingOrder[1]))
+                    app.library.books.savePosition(book.id, start.toJSON().toString(), null)
+                } finally {
+                    publication.close()
+                }
+            }
+            open(book).use { scene ->
+                visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
+                revealReaderControls(device)
+                tap("Voice")
+                control(By.textContains("Recommended"))
+                assertEquals(SpeechStatus.IDLE, ReadAloudService.state.value.status)
+                tap("Done")
+                val narration = control(By.desc("Read aloud"))
+                assertTrue(narration.isCheckable)
+                assertFalse(narration.isChecked)
+                narration.click()
+                await("Narration did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                control(By.desc("Playback controls")).click()
+                tap("Voice")
+                control(By.text("Read-aloud voice"))
+                assertNotNull(device.wait(Until.findObject(By.textContains("Recommended")), 10_000))
+                val firstPreview = control(By.descStartsWith("Preview "))
+                val previews = device.findObjects(By.descStartsWith("Preview "))
+                assertTrue(previews.size <= 5)
+                val alternative = previews.getOrNull(1)
+                val preview = alternative ?: firstPreview
+                val description = requireNotNull(preview.contentDescription)
+                val name = description.removePrefix("Preview ")
+                preview.click()
+                await("Narration did not pause for the preview") {
+                    ReadAloudService.state.value.status == SpeechStatus.PAUSED
+                }
+                assertNotNull(device.wait(Until.findObject(By.desc(description).enabled(true)), 25_000))
+                assertFalse(device.hasObject(By.text("Could not play this voice preview.")))
+                control(By.textContains(name)).click()
+                val expectedVoice = name.takeIf { alternative != null }
+                await("Voice choice was incorrect") { prefs.getString(key, null) == expectedVoice }
+                assertEquals(SpeechStatus.PAUSED, ReadAloudService.state.value.status)
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Resume")).click()
+                await("Narration did not resume with the selected voice") {
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
+            }
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+            open(book).use { scene ->
+                visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
+                revealReaderControls(device)
+                control(By.desc("Read aloud").checked(false)).click()
+                await("Narration did not restart with the saved voice") {
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
+                control(By.desc("Playback controls")).click()
+                tap("Voice")
+                control(By.textContains("Recommended")).click()
+                await("Recommended did not clear the override") { !prefs.contains(key) }
+                assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putString(key, oldVoice).apply()
+        }
+    }
+
+    @Test fun tappingDifferentSentencesInTheFirstParagraphOfAChapterStartsThere() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        val oldBookmark = prefs.getString(book.id, null)
+        val appearance = Appearance.load(app)
+        try {
+            prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
+            appearance.copy(percent = 100).save(app)
+            runBlocking {
+                val publication = app.library.open(book)
+                try {
+                    val start = requireNotNull(publication.locatorFromLink(publication.readingOrder[1]))
+                    app.library.books.savePosition(book.id, start.toJSON().toString(), null)
+                } finally {
+                    publication.close()
+                }
+            }
+            open(book).use { scene ->
+                visibleContent(scene, "document.getElementById('berth1')?.getBoundingClientRect().left >= 0")
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Read aloud")).click()
+                await("Narration did not start at berth 1") {
+                    ReadAloudService.state.value.passage?.text?.highlight?.startsWith("At berth 1,") == true
+                }
+                for ((word, sentence) in listOf("lantern" to "She set a lantern", "stood" to "A gull stood")) {
+                    val point = AtomicReference<android.graphics.Point>()
+                    await("The word $word was not visible") {
+                        scene.onActivity { activity ->
+                            val webViews = views(activity.window.decorView).filterIsInstance<WebView>().filter { it.isShown }
+                            for (web in webViews) {
+                                val origin = IntArray(2).also(web::getLocationOnScreen)
+                                web.evaluateJavascript("""(() => {
+                                    const text = document.getElementById('berth1')?.firstChild;
+                                    if (!text) return null;
+                                    const start = text.data.indexOf('$word');
+                                    const range = document.createRange();
+                                    range.setStart(text, start);
+                                    range.setEnd(text, start + 2);
+                                    const r = range.getBoundingClientRect();
+                                    if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) return null;
+                                    return [(r.left + r.width / 2) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio];
+                                })()""") { raw ->
+                                    if (raw.startsWith("[")) {
+                                        val xy = org.json.JSONArray(raw)
+                                        point.set(android.graphics.Point(origin[0] + xy.getDouble(0).toInt(), origin[1] + xy.getDouble(1).toInt()))
+                                    }
+                                }
+                            }
+                        }
+                        point.get() != null
+                    }
+                    val before = requireNotNull(ReadAloudService.state.value.passage)
+                    point.get().let { assertTrue(device.click(it.x, it.y)) }
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+                    while (true) {
+                        val state = ReadAloudService.state.value
+                        val actual = state.passage
+                        if (actual != before && actual?.text?.highlight?.startsWith(sentence) == true) break
+                        assertTrue("Tapping $word did not start $sentence: $state", android.os.SystemClock.elapsedRealtime() < deadline)
+                        Thread.sleep(50)
+                    }
+                }
+                revealReaderControls(device)
+                control(By.desc("Read aloud")).click()
+                await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                assertFalse(device.hasObject(By.text("Resume")))
+                val bookmark = requireNotNull(Locator.fromJSON(JSONObject(requireNotNull(prefs.getString(book.id, null)))))
+                tap("Chapters")
+                tap("Departure")
+                await("The reader did not move away from the listening bookmark") {
+                    var departure = false
+                    scene.onActivity { activity ->
+                        val reader = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                        departure = reader.currentLocator.value.href.toString() == "start.xhtml"
+                    }
+                    departure
+                }
+                control(By.desc("Read aloud")).click()
+                await("The switch did not resume the saved sentence from a different chapter") {
+                    val passage = ReadAloudService.state.value.passage
+                    passage?.href == bookmark.href && passage?.text?.highlight == bookmark.text.highlight
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            appearance.save(app)
+            prefs.edit().putFloat("speed", oldSpeed).putString(book.id, oldBookmark).apply()
         }
     }
 }

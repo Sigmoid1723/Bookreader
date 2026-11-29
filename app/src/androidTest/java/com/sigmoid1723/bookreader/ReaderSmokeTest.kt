@@ -153,7 +153,7 @@ class ReaderSmokeTest {
                 return bounds
             }
             val originalViewport = viewport()
-            assertFalse(device.hasObject(By.text("Read aloud")))
+            assertFalse(device.hasObject(By.desc("Read aloud")))
             fun tapPage() = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 2 of 3")), 10_000)).click()
             tapPage()
             requireNotNull(device.wait(Until.findObject(By.text("2 / 3")), 10_000)).click()
@@ -176,7 +176,7 @@ class ReaderSmokeTest {
                 originalAppearance.save(app)
             }
             tapPage()
-            assertTrue(device.wait(Until.gone(By.text("Read aloud")), 5_000))
+            assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
             assertEquals(originalViewport, viewport())
 
             scene.onActivity { viewer.jumpTo(2, false) }

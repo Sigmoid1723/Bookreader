@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.PowerManager
 import android.net.Uri
+import android.speech.tts.Voice
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
@@ -16,6 +17,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -28,9 +30,10 @@ import org.readium.navigator.media.tts.android.AndroidTtsPreferences
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.getOrElse
 
-internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED }
+internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE }
 internal enum class SpeechStatus { IDLE, LOADING, READY, PLAYING, PAUSED, ERROR }
 internal data class SpeechState(
     val bookId: String? = null,
@@ -38,6 +41,7 @@ internal data class SpeechState(
     val message: String? = null,
     val passage: Locator? = null,
     val wordOffset: Int = 0,
+    val language: Locale? = null,
 )
 
 @OptIn(ExperimentalReadiumApi::class)
@@ -70,6 +74,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var playbackJob: Job? = null
     private var currentRequest = 0
     private var session: MediaSession? = null
+    private var updateVoice: (() -> Unit)? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val command = SpeechCommand.entries.find { it.name == intent?.action }
@@ -87,6 +92,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 it.player = opening
             }
             currentRequest = startId
+            updateVoice = null
             playbackJob?.cancel()
             showLoadingNotification()
             mutableState.value = SpeechState(id, SpeechStatus.LOADING)
@@ -98,6 +104,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 SpeechCommand.PAUSE -> session?.player?.pause()
                 SpeechCommand.PLAY -> session?.player?.play()
                 SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
+                SpeechCommand.VOICE -> updateVoice?.invoke()
                 SpeechCommand.STOP -> onStopRequested()
                 else -> Unit
             }
@@ -114,12 +121,31 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         try {
             val library = (application as BookreaderApp).library
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
-            withContext(Dispatchers.IO) {
-                val file = library.file(book)
-                opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(book, forSpeech = true)
+            val installedVoices = coroutineScope {
+                val voices = async {
+                    withSpeechEngine(this@ReadAloudService) { it.installedSpeechVoices() }.orEmpty()
+                }
+                withContext(Dispatchers.IO) {
+                    val file = library.file(book)
+                    opened = if (book.format == "PDF") PdfSpeech.open(this@ReadAloudService, file, book) else library.open(book, forSpeech = true)
+                }
+                voices.await()
             }
-            val factory = AndroidTtsNavigatorFactory(application, requireNotNull(opened), tokenizerFactory = SpeechPassage::tokenizer)
-                ?: throw IOException("This book has no readable text.")
+            val publication = requireNotNull(opened)
+            val bookLocale = publication.metadata.language?.locale
+            val factory = AndroidTtsNavigatorFactory(
+                application, publication, tokenizerFactory = SpeechPassage::tokenizer,
+                voiceSelector = { language, available ->
+                    val locale = language?.locale ?: Locale.getDefault()
+                    val target = bookLocale?.takeIf {
+                        it.language == locale.language && locale.country.isEmpty() && locale.script.isEmpty()
+                    } ?: locale
+                    recommendedSpeechVoices(installedVoices, target)
+                        .firstNotNullOfOrNull { candidate ->
+                            available.firstOrNull { it.id.value == candidate.name && !it.requiresNetwork }
+                        }
+                },
+            ) ?: throw IOException("This book has no readable text.")
             val saved = start ?: prefs.getString(id, null)
             val initial = when {
                 saved != null -> Locator.fromJSON(JSONObject(saved))
@@ -139,6 +165,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 }
             speech = player
             currentCoroutineContext().ensureActive()
+            updateVoice = { applyVoice(id, player, installedVoices) }
+            updateVoice?.invoke()
+            val language = player.settings.value.language.locale.takeIf { it.language.isNotEmpty() }
+            mutableState.update { it.copy(language = language) }
             val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
             val media = session
             if (media == null) {
@@ -209,9 +239,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutableState.value = SpeechState(id, SpeechStatus.ERROR, (e as? IOException)?.message ?: "Could not start read-aloud.")
+            if (currentRequest == startId) {
+                mutableState.update { it.copy(status = SpeechStatus.ERROR,
+                    message = (e as? IOException)?.message ?: "Could not start read-aloud.") }
+            }
         } finally {
-            if (currentRequest == startId) releaseMediaSession()
+            if (currentRequest == startId) {
+                updateVoice = null
+                releaseMediaSession()
+            }
             speech?.close()
             withContext(NonCancellable + Dispatchers.IO) { opened?.close() }
             // A newer start may already own the foreground notification.
@@ -237,6 +273,20 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private fun speechSpeed() = settings(this).getFloat("speed", 1f)
 
     private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
+
+    private fun applyVoice(bookId: String, speech: AndroidTtsNavigator, installed: List<Voice>) {
+        val preferred = settings(this).getString(speechVoiceKey(bookId), null)
+        val voice = if (installed.any { it.name == preferred }) {
+            speech.voices.firstOrNull { it.id.value == preferred && !it.requiresNetwork }
+        } else null
+        val current = speech.settings.value
+        val voices = voice?.let {
+            mapOf(Language(it.language.locale.language) to it.id)
+        }.orEmpty()
+        if (voices != current.voices) {
+            speech.submitPreferences(AndroidTtsPreferences(pitch = current.pitch, speed = current.speed, voices = voices))
+        }
+    }
 
     private fun showLoadingNotification() {
         val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID

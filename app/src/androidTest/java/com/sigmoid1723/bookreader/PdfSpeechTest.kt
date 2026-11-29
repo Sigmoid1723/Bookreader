@@ -23,6 +23,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -83,8 +84,10 @@ class PdfSpeechTest {
         }
     }
 
-    private fun tap(label: String) =
-        requireNotNull(device.wait(Until.findObject(By.text(label)), 15_000)) { "Missing $label" }.click()
+    private fun tap(label: String) = tap(By.text(label))
+
+    private fun tap(selector: BySelector) =
+        requireNotNull(device.wait(Until.findObject(selector), 15_000)) { "Missing $selector" }.click()
 
     private fun await(description: String, check: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + 25_000
@@ -153,10 +156,10 @@ class PdfSpeechTest {
         val book = runBlocking { app.library.import(Uri.fromFile(file)) }
         val speed = prefs.getFloat("speed", 1f)
         try {
-            prefs.edit().putFloat("speed", .5f).apply()
+            prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
             open(book).use { scene ->
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("First sentence did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 val point = Point()
                 scene.onActivity { activity ->
@@ -190,7 +193,7 @@ class PdfSpeechTest {
         try {
             open(book).use { scene ->
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("Did not skip the illustration and start the following page") {
                     onThirdPage() && ReadAloudService.state.value.status == SpeechStatus.PLAYING
                 }
@@ -237,13 +240,13 @@ class PdfSpeechTest {
             runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
             open(book).use {
                 revealReaderControls(device)
-                tap("Resume")
+                tap(By.desc("Read aloud").checked(false))
                 val previous = saved()
                 await("Did not resume the saved listening page") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING && onThirdPage() && saved() != previous
                 }
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("Could not stop PDF narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {
@@ -283,12 +286,12 @@ class PdfSpeechTest {
     @Test fun manualPdfPageTurnStaysUntilNarrationReachesTheNextTextPage() {
         val book = fixture("river-survey.pdf")
         val oldSpeed = prefs.getFloat("speed", 1f)
-        prefs.edit().putFloat("speed", .5f).apply()
+        prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
         runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
         try {
             open(book).use { scene ->
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("PDF narration did not start on page one") {
                     ReadAloudService.state.value.passage?.href.toString() == "page-1.html"
                 }
@@ -351,7 +354,7 @@ class PdfSpeechTest {
         try {
             open(book).use {
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("Narration did not recognize text on the visible scan") { isReading(2) }
             }
             await("Narration did not continue to the next scan in the background") { isReading(3) }
@@ -372,7 +375,7 @@ class PdfSpeechTest {
         try {
             withReader(harbour) {
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("Harbour did not start") { playing(harbour) && prefs.contains(harbour.id) }
             }
             val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
@@ -398,11 +401,11 @@ class PdfSpeechTest {
             }
             withReader(harbour) {
                 revealReaderControls(device)
-                tap("Resume")
+                tap(By.desc("Read aloud").checked(false))
                 await("Resume listening did not switch back to the EPUB") { playing(harbour) }
                 assertEquals("page-3.html", JSONObject(prefs.getString(river.id, null)!!).getString("href"))
                 revealReaderControls(device)
-                tap("Read aloud")
+                tap(By.desc("Read aloud"))
                 await("Playback did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {

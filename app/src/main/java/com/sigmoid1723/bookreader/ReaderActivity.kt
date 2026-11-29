@@ -13,6 +13,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import org.readium.r2.navigator.Decoration
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.view.Gravity
@@ -54,12 +55,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import com.github.barteksc.pdfviewer.link.DefaultLinkHandler
 import com.github.barteksc.pdfviewer.PDFView
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
@@ -75,6 +78,8 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderActivity : FragmentActivity() {
+    private enum class VoiceDialogSource { TOOLBAR, PLAYBACK }
+
     companion object {
         const val BOOK_ID = "book_id"
         private const val FULL_SCREEN = "full_screen"
@@ -89,7 +94,7 @@ class ReaderActivity : FragmentActivity() {
     private var pdf: PDFView? = null
     private var tapJob: Job? = null
     private var pdfLayout: Pair<Int, PdfPageText>? = null
-    private var listening by mutableStateOf(false)
+    private var listening = false
     private var decorated: Locator? = null
     private var speechPageSession = 0L
     private var highlightedPage = 0
@@ -109,6 +114,7 @@ class ReaderActivity : FragmentActivity() {
     private var ready by mutableStateOf(false)
     private var fullScreen = true
     private var speechSpeed by mutableFloatStateOf(1f)
+    private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,7 +137,7 @@ class ReaderActivity : FragmentActivity() {
             isVisible = false
             setContent {
                 BookreaderTheme(appearance) {
-                    if (listening) book?.let { PlaybackControls(it) }
+                    if (ready) book?.let { PlaybackControls(it) }
                 }
             }
         }
@@ -199,7 +205,7 @@ class ReaderActivity : FragmentActivity() {
         }
         header.isVisible = !enabled
         footer.isVisible = !enabled
-        playbackControls.isVisible = enabled && listening
+        playbackControls.isVisible = enabled && ready
         fullScreenBack.isEnabled = enabled
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
@@ -256,7 +262,7 @@ class ReaderActivity : FragmentActivity() {
     private fun attachReader() {
         val selected = book ?: return
         if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed || pdf != null || epub != null) return
-        updateListening(ReadAloudService.state.value.isListeningTo(selected))
+        listening = ReadAloudService.state.value.isListeningTo(selected)
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -351,6 +357,7 @@ class ReaderActivity : FragmentActivity() {
         if (ready) return
         updateReaderBackground()
         ready = true
+        playbackControls.isVisible = fullScreen
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { followSpeech(selected) }
         }
@@ -361,7 +368,7 @@ class ReaderActivity : FragmentActivity() {
     private suspend fun followSpeech(selected: Book) {
         var spokenHref: Url? = null
         ReadAloudService.state.map { state ->
-            updateListening(state.isListeningTo(selected))
+            listening = state.isListeningTo(selected)
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
                 state.passage to state.wordOffset else null to 0
@@ -406,11 +413,6 @@ class ReaderActivity : FragmentActivity() {
 
     private fun SpeechState.isListeningTo(selected: Book): Boolean =
         bookId == selected.id && status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
-
-    private fun updateListening(active: Boolean) {
-        listening = active
-        playbackControls.isVisible = fullScreen && active
-    }
 
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/overlay"
@@ -499,47 +501,48 @@ class ReaderActivity : FragmentActivity() {
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.IDLE to null)
         val status = state.first
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
-        val prefs = remember { ReadAloudService.settings(this) }
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.toggleable(value = enabled, role = Role.Switch) { on ->
-                tapJob?.cancel()
-                if (on) {
-                    updateFullScreen(true)
-                    tapJob = lifecycleScope.launch {
-                        val start = epub?.visiblePassage() ?: PdfSpeech.locator(page)
-                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
+            .padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.heightIn(min = 48.dp).toggleable(value = enabled, role = Role.Switch) { on ->
+                    if (on) {
+                        startNarration(selected)
+                    } else {
+                        tapJob?.cancel()
+                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.STOP)
                     }
-                } else ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.STOP)
-            }, verticalAlignment = Alignment.CenterVertically) {
+                }.semantics { contentDescription = "Read aloud" }.padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(checked = enabled, onCheckedChange = null)
-                Text("Read aloud", Modifier.padding(start = 8.dp))
             }
             Spacer(Modifier.weight(1f))
             if (status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED) {
                 IconButton(onClick = { togglePlayback(selected, status) }) {
                     PlaybackIcon(status)
                 }
-            } else if (!enabled && prefs.contains(selected.id)) {
-                TextButton(onClick = {
-                    updateFullScreen(true)
-                    val command = if (status == SpeechStatus.READY) SpeechCommand.PLAY else SpeechCommand.START
-                    ReadAloudService.send(this@ReaderActivity, selected.id, command)
-                }) { Text("Resume") }
             }
             var speedOpen by remember { mutableStateOf(false) }
             Box {
                 TextButton(
                     onClick = { speedOpen = true },
                     modifier = Modifier.semantics { contentDescription = "Speech speed" },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) { Text(speedLabel(speechSpeed)) }
                 DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
                     SpeedOptions(selected, status) { speedOpen = false }
                 }
             }
+            TextButton(
+                onClick = { voiceDialogSource = VoiceDialogSource.TOOLBAR },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) { Text("Voice") }
         }
         if (status == SpeechStatus.ERROR) state.second?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
+        if (voiceDialogSource == VoiceDialogSource.TOOLBAR) BookVoiceDialog(selected)
     }
 
     @Composable
@@ -547,6 +550,7 @@ class ReaderActivity : FragmentActivity() {
         val status by remember(selected.id) { ReadAloudService.state.map {
             if (it.bookId == selected.id) it.status else SpeechStatus.IDLE
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
+        val canStart = status == SpeechStatus.IDLE || status == SpeechStatus.READY || status == SpeechStatus.ERROR
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
         Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
@@ -559,7 +563,7 @@ class ReaderActivity : FragmentActivity() {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(224.dp),
+                modifier = Modifier.width(280.dp),
                 shape = RoundedCornerShape(24.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
@@ -569,13 +573,13 @@ class ReaderActivity : FragmentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     FilledIconButton(
-                        enabled = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED,
+                        enabled = status != SpeechStatus.LOADING,
                         onClick = {
-                            togglePlayback(selected, status)
+                            if (canStart) startNarration(selected) else togglePlayback(selected, status)
                             menuOpen = false
                         },
                     ) {
-                        PlaybackIcon(status)
+                        if (canStart) Icon(painterResource(R.drawable.speaker), "Read aloud") else PlaybackIcon(status)
                     }
                     OutlinedButton(
                         onClick = { choosingSpeed = !choosingSpeed },
@@ -589,6 +593,14 @@ class ReaderActivity : FragmentActivity() {
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                    TextButton(
+                        enabled = status != SpeechStatus.LOADING,
+                        onClick = {
+                            menuOpen = false
+                            voiceDialogSource = VoiceDialogSource.PLAYBACK
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text("Voice") }
                     IconButton(onClick = {
                         menuOpen = false
                         updateFullScreen(false)
@@ -601,7 +613,49 @@ class ReaderActivity : FragmentActivity() {
                     SpeechSpeedGrid(selected, status) { menuOpen = false }
                 }
             }
+            if (voiceDialogSource == VoiceDialogSource.PLAYBACK) BookVoiceDialog(selected)
         }
+    }
+
+    @Composable
+    private fun BookVoiceDialog(selected: Book) {
+        val speech = ReadAloudService.state
+        val initialSpeech = remember(selected.id) { speech.value.takeIf { it.bookId == selected.id } }
+        val prefs = remember { ReadAloudService.settings(this) }
+        val key = speechVoiceKey(selected.id)
+        val sample = remember(selected.id) {
+            val text = initialSpeech?.passage?.text?.highlight?.trim()?.takeIf(String::isNotEmpty) ?: selected.title
+            val excerpt = text.take(100)
+            if (excerpt.length < text.length) excerpt.substringBeforeLast(' ') else excerpt
+        }
+        SpeechVoiceDialog(
+            preferred = prefs.getString(key, null), sample = sample, speed = speechSpeed,
+            bookLanguage = {
+                initialSpeech?.language ?: if (selected.format == "PDF") {
+                    withContext(Dispatchers.IO) {
+                        runCatching { PdfSpeech.language(this@ReaderActivity, library.file(selected)) }.getOrNull()
+                    }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+                } else {
+                    publication?.metadata?.language?.locale ?: Locale.getDefault()
+                }
+            },
+            onClose = { voiceDialogSource = null },
+            onSelect = { voice ->
+                prefs.edit().putString(key, voice).apply()
+                if (speech.value.bookId == selected.id) ReadAloudService.send(this, selected.id, SpeechCommand.VOICE)
+                voiceDialogSource = null
+            },
+            pauseNarration = {
+                val state = ReadAloudService.state
+                val current = state.value
+                if (current.bookId == selected.id && current.status == SpeechStatus.PLAYING) {
+                    ReadAloudService.send(this, selected.id, SpeechCommand.PAUSE)
+                    withTimeoutOrNull(3_000) {
+                        state.first { it.bookId != selected.id || it.status != SpeechStatus.PLAYING }
+                    } != null
+                } else true
+            },
+        )
     }
 
     @Composable
@@ -649,6 +703,16 @@ class ReaderActivity : FragmentActivity() {
         ReadAloudService.settings(this).edit().putFloat("speed", value).apply()
         if (status != SpeechStatus.IDLE && status != SpeechStatus.ERROR) {
             ReadAloudService.send(this, selected.id, SpeechCommand.SPEED)
+        }
+    }
+
+    private fun startNarration(selected: Book) {
+        tapJob?.cancel()
+        updateFullScreen(true)
+        tapJob = lifecycleScope.launch {
+            val prefs = ReadAloudService.settings(this@ReaderActivity)
+            val start = if (prefs.contains(selected.id)) null else epub?.visiblePassage() ?: PdfSpeech.locator(page)
+            ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
         }
     }
 
@@ -716,5 +780,10 @@ class ReaderActivity : FragmentActivity() {
         pdf?.recycle()
         super.onDestroy()
         publication?.close()
+    }
+
+    override fun onStop() {
+        voiceDialogSource = null
+        super.onStop()
     }
 }

@@ -6,7 +6,7 @@ import androidx.test.uiautomator.Until
 import org.junit.Assert.assertTrue
 
 internal fun revealReaderControls(device: UiDevice) {
-    val controls = By.text("Read aloud")
+    val controls = By.desc("Read aloud")
     if (device.hasObject(controls)) return
     device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
     device.pressBack()

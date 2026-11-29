@@ -39,7 +39,8 @@ internal object SpeechPassage {
     }
 
     private class CursorIterator(private val source: Content.Iterator, private val start: Locator) : Content.Iterator {
-        // Readium peeks backward during initialization, sometimes into the preceding chapter.
+        // Readium can reopen this resource after looking back into the previous chapter.
+        // A reopened block may inherit different locator metadata from the reading order.
         private var target: Locator? = null
         override suspend fun hasNext() = source.hasNext()
         override suspend fun hasPrevious() = source.hasPrevious()
@@ -47,8 +48,10 @@ internal object SpeechPassage {
 
         override fun next(): Content.Element {
             val element = source.next()
-            if (target == null) target = element.locator
-            if (element !is Content.TextElement || element.locator != target) return element
+            if (element !is Content.TextElement || element.locator.href != start.href) return element
+            val anchor = target ?: element.locator.also { target = it }
+            if (element.locator.locations.progression != anchor.locations.progression ||
+                element.locator.locations["cssSelector"] != anchor.locations["cssSelector"]) return element
             val text = element.text
             val quote = start.text.highlight.orEmpty()
             val before = start.text.before.orEmpty()

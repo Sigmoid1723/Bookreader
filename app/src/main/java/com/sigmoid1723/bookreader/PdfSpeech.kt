@@ -27,6 +27,9 @@ internal object PdfSpeech {
 
     fun locator(page: Int) = Locator(href = url(page), mediaType = MediaType.HTML)
 
+    fun language(context: Context, file: File): String? =
+        document(context, file).use { it.documentCatalog.language }
+
     fun layout(context: Context, file: File, page: Int): PdfPageText = document(context, file).use { pdf ->
         checkPermissions(pdf)
         pageText(file, pdf, page - 1, collectBounds = true)
