@@ -4,7 +4,7 @@ Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text book
 
 ## Read a book
 
-1. Tap **Import book** and pick an EPUB, PDF, or TXT file. Bookreader keeps a private copy. Opening the same file again returns you to its shelf entry.
+1. Tap **Import book** and pick an EPUB, PDF, or TXT file. You can also select a PDF or EPUB in your Android file manager and choose **Open with → Bookreader**. Bookreader keeps a private copy. Opening the same file again resumes its saved reading position.
 2. For EPUB and TXT, use **Chapters** to jump to a section. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
 3. Use Android Back while the reader controls are visible to return to the library and see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
 4. Reveal the top controls and turn on **Read aloud** to enter full screen. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. You can browse ahead or back while listening. The reader follows again when narration reaches its next page. Tap the floating **Playback controls** button at the top right to pause, resume, or choose a speed from 0.5× to 2×. Use the menu icon or Android Back to reveal the reader controls. The main toolbar also has playback controls and a **Full screen** button. Use **Resume** in the reader controls to continue from a saved passage after stopping. Android's media controls also support pausing and resuming in the background. An installed Android speech engine and a voice for the book's language are required.
@@ -50,7 +50,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 Items are ordered from quickest to longest by estimated implementation effort.
 
 1. [x] **PDF dark mode.** Use **Invert page colors** in the PDF reader's **Appearance** dialog to invert pages independently of the app theme or restore their original colors.
-2. [ ] **Open PDF and EPUB files from Android file managers.** Register both file types for Android’s **Open with** menu and use the existing import flow to open the file or resume the matching shelf entry. Verify with an installed debug build before publishing. Android uses the app’s manifest to determine which file types it handles. [Android intent filters](https://developer.android.com/training/basics/intents/filters)
+2. [x] **Open PDF and EPUB files from Android file managers.** Choose Bookreader in **Open with** to import a book or resume its existing shelf entry. Both formats opened from the Files app on an Android 15 emulator, and all five import tests passed on the installed debug build.
 3. [ ] **Import multiple books.** Let users select several EPUB, PDF, or TXT files in the system picker. Open single imports as usual. For a batch, stay on the shelf, add the valid books, and report any files that failed.
 4. [ ] **Offer up to five recommended read-aloud voices.** Add **Voice** beside **Speed** in **Playback controls**, with a short preview. Recommend installed offline voices by language match and speech engine quality. Available voices can vary by device.
 5. [ ] **Show book covers on the shelf.** Use the embedded cover when available. Fall back to the opening EPUB page, the first PDF page, or a thumbnail of the opening TXT lines. Cache thumbnails for new imports and books already on the shelf.

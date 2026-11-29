@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -49,10 +50,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -64,13 +68,15 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
         ?: LibrarySort.LAST_READ)
         private set
-    var importing by mutableStateOf(false)
+    var pendingImport by mutableStateOf<Uri?>(null)
         private set
+    val importing get() = pendingImport != null
     var removing by mutableStateOf(false)
         private set
     var selection by mutableStateOf<Set<String>?>(null)
     var error by mutableStateOf<LibraryError?>(null)
     var openedBook by mutableStateOf<Book?>(null)
+    private var importJob: Job? = null
 
     fun observeBooks() = library.books.observeBooks(sort)
 
@@ -91,11 +97,17 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun restoreImport(uri: Uri) {
+        // A configuration change retains the original job. Process recreation needs a new one.
+        if (importJob == null) import(uri)
+    }
+
     fun import(uri: Uri) {
-        if (importing || removing) return
-        importing = true
+        importJob?.cancel()
+        pendingImport = uri
+        openedBook = null
         error = null
-        viewModelScope.launch {
+        importJob = viewModelScope.launch {
             try {
                 openedBook = library.import(uri)
             } catch (e: CancellationException) {
@@ -103,9 +115,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 val message = if (e is IOException) e.message ?: "Could not read this file."
                     else "Could not import this book. Check that the file is available."
-                error = LibraryError("Import failed", message)
+                if (isActive) error = LibraryError("Import failed", message)
             } finally {
-                importing = false
+                if (isActive) pendingImport = null
             }
         }
     }
@@ -148,6 +160,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            handleOpenIntent(intent)
+        } else {
+            savedInstanceState.getString("pendingImport")?.let { model.restoreImport(it.toUri()) }
+        }
         enableEdgeToEdge()
         applyAppearance(Appearance.load(this))
         setContent {
@@ -175,6 +192,27 @@ class MainActivity : ComponentActivity() {
                         })
                 }
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pendingImport", model.pendingImport?.toString())
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenIntent(intent)
+    }
+
+    private fun handleOpenIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return
+        val uri = intent.data
+        if (uri?.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank()) {
+            model.import(uri)
+        } else {
+            model.error = LibraryError("Import failed", "Open a PDF or EPUB from your file manager.")
         }
     }
 

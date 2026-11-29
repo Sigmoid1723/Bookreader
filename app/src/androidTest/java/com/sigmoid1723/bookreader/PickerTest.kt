@@ -1,6 +1,8 @@
 package com.sigmoid1723.bookreader
 
 import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -13,6 +15,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject
 import androidx.test.uiautomator.UiSelector
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -30,19 +33,8 @@ class PickerTest {
     @Test fun pickScannedPdfAndResumeFromOfflineShelf() {
         val name = "Bookreader-scan-${System.nanoTime()}.pdf"
         val resolver = instrumentation.targetContext.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val source = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        val source = createDownload(name, "application/pdf", assetBytes("scan.pdf"))
         try {
-            instrumentation.context.assets.open("scan.pdf").use { input ->
-                requireNotNull(resolver.openOutputStream(source)).use { input.copyTo(it) }
-            }
-            resolver.update(source, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-
             ActivityScenario.launch(MainActivity::class.java).use {
                 pickDownload(name)
 
@@ -87,16 +79,8 @@ class PickerTest {
         }.toByteArray()
         val id = MessageDigest.getInstance("SHA-256").digest(contents).joinToString("") { "%02x".format(it) }
         val resolver = app.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val source = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        val source = createDownload(name, "text/plain", contents)
         try {
-            requireNotNull(resolver.openOutputStream(source)).use { it.write(contents) }
-            resolver.update(source, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             ActivityScenario.launch(MainActivity::class.java).use {
                 pickDownload(name)
                 text(firstLine)
@@ -121,6 +105,84 @@ class PickerTest {
         } finally {
             resolver.delete(source, null, null)
             runBlocking { app.library.removeFromShelf(setOf(id)) }
+        }
+    }
+
+    @Test fun openWithPdfResumesTheSameShelfEntry() {
+        val app = instrumentation.targetContext.applicationContext as BookreaderApp
+        val bytes = assetBytes("scan.pdf") + "\n% ${System.nanoTime()}\n".toByteArray()
+        val id = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val source = createDownload("View-${System.nanoTime()}.pdf", "application/pdf", bytes)
+        try {
+            ActivityScenario.launch<MainActivity>(viewBook(source, "application/pdf")).use { scene ->
+                val page = device.findObject(UiSelector().description("PDF page 1 of 3"))
+                assertTrue(page.waitForExists(15_000))
+                revealReaderControls(device)
+                text("1 / 3").click()
+                assertTrue(device.findObject(UiSelector().className("android.widget.EditText")).setText("3"))
+                text("Go").click()
+                text("3 / 3")
+                device.pressBack()
+                text("Import book")
+                scene.recreate()
+                text("Import book")
+                scene.onActivity { it.startActivity(viewBook(source, "application/pdf")) }
+                assertTrue(device.findObject(UiSelector().description("PDF page 3 of 3")).waitForExists(15_000))
+                runBlocking {
+                    val book = app.library.books.observeBooks().first().single { it.id == id }
+                    assertEquals("3", book.locator)
+                    assertArrayEquals(bytes, app.library.file(book).readBytes())
+                }
+                revealReaderControls(device)
+                device.pressBack()
+            }
+        } finally {
+            app.contentResolver.delete(source, null, null)
+            runBlocking { app.library.removeFromShelf(setOf(id)) }
+        }
+    }
+
+    @Test fun openWithEpubOpensReader() {
+        val source = createDownload("View-${System.nanoTime()}.epub", "application/epub+zip",
+            assetBytes("field-notes.epub"))
+        try {
+            ActivityScenario.launch<MainActivity>(viewBook(source, "application/epub+zip")).use {
+                val passage = UiSelector().textMatches("Rain on the station roof\\.|The morning sun broke through\\.")
+                assertTrue(device.findObject(passage).waitForExists(15_000))
+                revealReaderControls(device)
+                text("Field Notes")
+                text("Chapters")
+                device.pressBack()
+            }
+        } finally {
+            instrumentation.targetContext.contentResolver.delete(source, null, null)
+        }
+    }
+
+    private fun viewBook(source: Uri, type: String) = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(source, type)
+        setPackage(instrumentation.targetContext.packageName)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    private fun assetBytes(name: String) = instrumentation.context.assets.open(name).use { it.readBytes() }
+
+    private fun createDownload(name: String, mimeType: String, bytes: ByteArray): Uri {
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val source = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        try {
+            requireNotNull(resolver.openOutputStream(source)).use { it.write(bytes) }
+            resolver.update(source, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            return source
+        } catch (e: Exception) {
+            resolver.delete(source, null, null)
+            throw e
         }
     }
 
