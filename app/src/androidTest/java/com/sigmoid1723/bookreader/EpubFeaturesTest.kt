@@ -817,7 +817,7 @@ class EpubFeaturesTest {
                     publication.close()
                 }
             }
-            open(book).use { scene ->
+            val (description, savedVoice) = open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
                 revealReaderControls(device)
                 tap("Voice")
@@ -833,7 +833,7 @@ class EpubFeaturesTest {
                 tap("Voice")
                 control(By.text("Read-aloud voice"))
                 assertNotNull(device.wait(Until.findObject(By.textContains("Recommended")), 10_000))
-                val firstPreview = control(By.descStartsWith("Preview "))
+                val firstPreview = control(By.desc("Preview Alex"))
                 val previews = device.findObjects(By.descStartsWith("Preview "))
                 assertTrue(previews.size <= 5)
                 val alternative = previews.getOrNull(1)
@@ -847,14 +847,16 @@ class EpubFeaturesTest {
                 assertNotNull(device.wait(Until.findObject(By.desc(description).enabled(true)), 25_000))
                 assertFalse(device.hasObject(By.text("Could not play this voice preview.")))
                 control(By.textContains(name)).click()
-                val expectedVoice = name.takeIf { alternative != null }
-                await("Voice choice was incorrect") { prefs.getString(key, null) == expectedVoice }
+                await("Voice choice was incorrect") { prefs.contains(key) == (alternative != null) }
+                val savedVoice = prefs.getString(key, null)
+                if (alternative != null) assertNotEquals(name, savedVoice)
                 assertEquals(SpeechStatus.PAUSED, ReadAloudService.state.value.status)
                 control(By.desc("Playback controls")).click()
                 control(By.desc("Resume")).click()
                 await("Narration did not resume with the selected voice") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING
                 }
+                description to savedVoice
             }
             app.stopService(Intent(app, ReadAloudService::class.java))
             await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
@@ -867,6 +869,8 @@ class EpubFeaturesTest {
                 }
                 control(By.desc("Playback controls")).click()
                 tap("Voice")
+                control(By.desc(description))
+                assertEquals(savedVoice, prefs.getString(key, null))
                 control(By.textContains("Recommended")).click()
                 await("Recommended did not clear the override") { !prefs.contains(key) }
                 assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
@@ -897,11 +901,13 @@ class EpubFeaturesTest {
             }
             open(book).use { scene ->
                 visibleContent(scene, "document.getElementById('berth1')?.getBoundingClientRect().left >= 0")
-                control(By.desc("Playback controls")).click()
+                assertFalse(device.hasObject(By.desc("Playback controls")))
+                revealReaderControls(device)
                 control(By.desc("Read aloud")).click()
                 await("Narration did not start at berth 1") {
                     ReadAloudService.state.value.passage?.text?.highlight?.startsWith("At berth 1,") == true
                 }
+                control(By.desc("Playback controls"))
                 for ((word, sentence) in listOf("lantern" to "She set a lantern", "stood" to "A gull stood")) {
                     val point = AtomicReference<android.graphics.Point>()
                     await("The word $word was not visible") {

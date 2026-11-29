@@ -140,7 +140,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     val target = bookLocale?.takeIf {
                         it.language == locale.language && locale.country.isEmpty() && locale.script.isEmpty()
                     } ?: locale
-                    recommendedSpeechVoices(installedVoices, target)
+                    rankedSpeechVoices(installedVoices, target).take(SPEECH_VOICE_LIMIT)
                         .firstNotNullOfOrNull { candidate ->
                             available.firstOrNull { it.id.value == candidate.name && !it.requiresNetwork }
                         }

@@ -178,7 +178,7 @@ class PickerTest {
             ActivityScenario.launch<MainActivity>(viewBook(source, "application/pdf")).use { scene ->
                 val page = device.findObject(UiSelector().description("PDF page 1 of 3"))
                 assertTrue(page.waitForExists(15_000))
-                showFullScreenReaderControls()
+                revealSilentReaderControls()
                 text("1 / 3").click()
                 assertTrue(device.findObject(UiSelector().className("android.widget.EditText")).setText("3"))
                 text("Go").click()
@@ -221,7 +221,7 @@ class PickerTest {
             ActivityScenario.launch<MainActivity>(viewBook(source, "application/epub+zip")).use {
                 val passage = UiSelector().textMatches("Rain on the station roof\\.|The morning sun broke through\\.")
                 assertTrue(device.findObject(passage).waitForExists(15_000))
-                showFullScreenReaderControls()
+                revealSilentReaderControls()
                 text("Field Notes")
                 text("Chapters")
                 device.pressBack()
@@ -231,15 +231,10 @@ class PickerTest {
         }
     }
 
-    private fun showFullScreenReaderControls() {
+    private fun revealSilentReaderControls() {
         assertFalse(device.findObject(UiSelector().description("Read aloud")).exists())
-        val menu = device.findObject(UiSelector().description("Playback controls"))
-        assertTrue("The full-screen menu did not appear", menu.waitForExists(10_000))
-        menu.click()
-        val controls = device.findObject(UiSelector().description("Show reader controls"))
-        assertTrue(controls.waitForExists(10_000))
-        assertTrue(device.findObject(UiSelector().description("Read aloud")).exists())
-        controls.click()
+        assertFalse(device.findObject(UiSelector().description("Playback controls")).exists())
+        revealReaderControls(device)
     }
 
     private fun viewBook(source: Uri, type: String) = Intent(Intent.ACTION_VIEW).apply {

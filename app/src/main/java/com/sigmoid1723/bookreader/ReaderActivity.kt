@@ -94,7 +94,7 @@ class ReaderActivity : FragmentActivity() {
     private var pdf: PDFView? = null
     private var tapJob: Job? = null
     private var pdfLayout: Pair<Int, PdfPageText>? = null
-    private var listening = false
+    private var listening by mutableStateOf(false)
     private var decorated: Locator? = null
     private var speechPageSession = 0L
     private var highlightedPage = 0
@@ -137,7 +137,7 @@ class ReaderActivity : FragmentActivity() {
             isVisible = false
             setContent {
                 BookreaderTheme(appearance) {
-                    if (ready) book?.let { PlaybackControls(it) }
+                    if (ready && listening) book?.let { PlaybackControls(it) }
                 }
             }
         }
@@ -205,7 +205,7 @@ class ReaderActivity : FragmentActivity() {
         }
         header.isVisible = !enabled
         footer.isVisible = !enabled
-        playbackControls.isVisible = enabled && ready
+        playbackControls.isVisible = enabled && ready && listening
         fullScreenBack.isEnabled = enabled
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
@@ -262,7 +262,7 @@ class ReaderActivity : FragmentActivity() {
     private fun attachReader() {
         val selected = book ?: return
         if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed || pdf != null || epub != null) return
-        listening = ReadAloudService.state.value.isListeningTo(selected)
+        updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
             val viewer = PDFView(this, null)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -357,7 +357,7 @@ class ReaderActivity : FragmentActivity() {
         if (ready) return
         updateReaderBackground()
         ready = true
-        playbackControls.isVisible = fullScreen
+        playbackControls.isVisible = fullScreen && listening
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { followSpeech(selected) }
         }
@@ -368,7 +368,7 @@ class ReaderActivity : FragmentActivity() {
     private suspend fun followSpeech(selected: Book) {
         var spokenHref: Url? = null
         ReadAloudService.state.map { state ->
-            listening = state.isListeningTo(selected)
+            updateListening(state.isListeningTo(selected))
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
                 state.passage to state.wordOffset else null to 0
@@ -413,6 +413,12 @@ class ReaderActivity : FragmentActivity() {
 
     private fun SpeechState.isListeningTo(selected: Book): Boolean =
         bookId == selected.id && status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
+
+    private fun updateListening(active: Boolean) {
+        listening = active
+        if (!active && voiceDialogSource == VoiceDialogSource.PLAYBACK) voiceDialogSource = null
+        playbackControls.isVisible = fullScreen && ready && active
+    }
 
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/overlay"
@@ -550,7 +556,6 @@ class ReaderActivity : FragmentActivity() {
         val status by remember(selected.id) { ReadAloudService.state.map {
             if (it.bookId == selected.id) it.status else SpeechStatus.IDLE
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
-        val canStart = status == SpeechStatus.IDLE || status == SpeechStatus.READY || status == SpeechStatus.ERROR
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
         Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
@@ -573,13 +578,13 @@ class ReaderActivity : FragmentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     FilledIconButton(
-                        enabled = status != SpeechStatus.LOADING,
+                        enabled = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED,
                         onClick = {
-                            if (canStart) startNarration(selected) else togglePlayback(selected, status)
+                            togglePlayback(selected, status)
                             menuOpen = false
                         },
                     ) {
-                        if (canStart) Icon(painterResource(R.drawable.speaker), "Read aloud") else PlaybackIcon(status)
+                        PlaybackIcon(status)
                     }
                     OutlinedButton(
                         onClick = { choosingSpeed = !choosingSpeed },

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -34,8 +35,10 @@ internal fun TextToSpeech.installedSpeechVoices(): List<Voice> =
         !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
     }
 
-internal fun recommendedSpeechVoices(voices: List<Voice>, language: Locale, selected: String? = null): List<Voice> {
-    val ranked = voices.filter {
+private val voiceNames = listOf("Alex", "Lily", "Sam", "Maya", "Jordan")
+
+internal fun rankedSpeechVoices(voices: List<Voice>, language: Locale): List<Voice> =
+    voices.filter {
         it.locale.language == language.language &&
             (language.script.isEmpty() || it.locale.script.isEmpty() || it.locale.script == language.script)
     }.sortedWith(
@@ -46,10 +49,6 @@ internal fun recommendedSpeechVoices(voices: List<Voice>, language: Locale, sele
             .thenBy { it.latency }
             .thenBy { it.name }
     ).distinctBy { it.name }
-    val top = ranked.take(5)
-    val saved = ranked.firstOrNull { it.name == selected }
-    return if (saved != null && saved !in top) top.take(4) + saved else top
-}
 
 internal suspend fun <T> withSpeechEngine(context: Context, use: suspend (TextToSpeech) -> T): T? {
     val initialized = CompletableDeferred<Boolean>()
@@ -109,18 +108,23 @@ internal fun SpeechVoiceDialog(
 ) {
     val context = LocalContext.current
     var engine by remember { mutableStateOf<TextToSpeech?>(null) }
-    var voices by remember { mutableStateOf<List<Voice>?>(null) }
+    var choices by remember { mutableStateOf<SpeechVoiceChoices?>(null) }
     var preview by remember { mutableStateOf<Voice?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preferred) {
         withSpeechEngine(context) { client ->
             val locale = bookLanguage()?.takeIf { it.language.isNotEmpty() }
                 ?: runCatching { client.defaultVoice?.locale }.getOrNull() ?: Locale.getDefault()
-            voices = recommendedSpeechVoices(client.installedSpeechVoices(), locale, preferred)
+            val ranked = rankedSpeechVoices(client.installedSpeechVoices(), locale)
+            val deadline = SystemClock.elapsedRealtime() + 6_000
+            choices = distinctSpeechVoices(ranked, preferred) { voice ->
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                withTimeoutOrNull(remaining) { client.speechFingerprint(context, voice) }
+            }
             engine = client
             awaitCancellation()
         }
-        voices = emptyList()
+        choices = SpeechVoiceChoices(emptyList())
     }
     LaunchedEffect(preview) {
         val voice = preview ?: return@LaunchedEffect
@@ -131,8 +135,8 @@ internal fun SpeechVoiceDialog(
         preview = null
     }
 
-    val options = voices
-    val active = preferred?.takeIf { id -> options?.any { it.name == id } == true }
+    val options = choices?.voices
+    val active = choices?.selected ?: options?.firstOrNull()
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Read-aloud voice") },
@@ -142,16 +146,16 @@ internal fun SpeechVoiceDialog(
                     options == null -> Text("Finding installed voices…", Modifier.padding(vertical = 8.dp))
                     options.isEmpty() -> Text("No installed offline voices match this language.", Modifier.padding(vertical = 8.dp))
                     else -> for ((index, voice) in options.withIndex()) {
+                        val name = voiceNames[index]
                         val locale = voice.locale.getDisplayName()
                         val subtitle = if (index == 0) "Recommended · $locale" else locale
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                VoiceOption(voice.name, subtitle,
-                                    active == voice.name || (active == null && index == 0),
+                                VoiceOption(name, subtitle, active == voice,
                                     onClick = { onSelect(voice.name.takeUnless { index == 0 }) })
                             }
                             IconButton(enabled = preview == null, onClick = { preview = voice }) {
-                                Icon(Icons.Filled.PlayArrow, "Preview ${voice.name}")
+                                Icon(Icons.Filled.PlayArrow, "Preview $name")
                             }
                         }
                     }
