@@ -60,20 +60,24 @@ class ReaderSmokeTest {
             }
         }
         launch(book).use { scene ->
-            val foundText = AtomicBoolean(false)
+            val followedLink = AtomicBoolean(false)
             eventually {
                 scene.onActivity { activity ->
-                    activity.window.decorView.descendants().filterIsInstance<WebView>().forEach {
-                        it.evaluateJavascript("document.body.innerText") { text ->
-                            if (text.contains("Rain on the station roof")) foundText.set(true)
+                    activity.window.decorView.descendants().filterIsInstance<WebView>().filter { it.isShown }.forEach {
+                        it.evaluateJavascript("""(() => {
+                            if (!document.body?.innerText.includes('Rain on the station roof')) return false;
+                            const link = document.querySelector('a[href="two.xhtml"]');
+                            if (!link || link.textContent.trim() !== 'Continue to Sun') return false;
+                            link.click();
+                            return true;
+                        })()""") { result ->
+                            if (result == "true") followedLink.set(true)
                         }
                     }
                 }
-                foundText.get()
+                followedLink.get()
             }
             val device = UiDevice.getInstance(instrumentation)
-            device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
-            requireNotNull(device.wait(Until.findObject(By.text("Continue to Sun")), 10_000)).click()
             eventually {
                 runBlocking { library.books.find(book.id)?.locator }
                     ?.let { JSONObject(it).getString("href") } == "two.xhtml"

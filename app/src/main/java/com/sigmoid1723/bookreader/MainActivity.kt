@@ -76,6 +76,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var selection by mutableStateOf<Set<String>?>(null)
     var error by mutableStateOf<LibraryError?>(null)
     var openedBook by mutableStateOf<Book?>(null)
+    var openingFromFile by mutableStateOf(false)
+        private set
+    var showRecent by mutableStateOf(false)
     private var importJob: Job? = null
 
     fun observeBooks() = library.books.observeBooks(sort)
@@ -97,27 +100,47 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun restoreImport(uri: Uri) {
+    fun restoreImport(uri: Uri, fromFile: Boolean) {
         // A configuration change retains the original job. Process recreation needs a new one.
-        if (importJob == null) import(uri)
+        if (importJob == null) import(uri, fromFile)
     }
 
-    fun import(uri: Uri) {
+    fun import(uri: Uri, fromFile: Boolean = false) {
         importJob?.cancel()
         pendingImport = uri
+        openingFromFile = fromFile
         openedBook = null
         error = null
         importJob = viewModelScope.launch {
             try {
-                openedBook = library.import(uri)
+                openedBook = library.import(uri, imported = !fromFile)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val message = if (e is IOException) e.message ?: "Could not read this file."
                     else "Could not import this book. Check that the file is available."
-                if (isActive) error = LibraryError("Import failed", message)
+                if (isActive) {
+                    openingFromFile = false
+                    error = LibraryError(if (fromFile) "Could not open book" else "Import failed", message)
+                }
             } finally {
                 if (isActive) pendingImport = null
+            }
+        }
+    }
+
+    fun readerReturned() {
+        if (!importing) openingFromFile = false
+    }
+
+    fun addToLibrary(book: Book) {
+        viewModelScope.launch {
+            try {
+                if (library.addToLibrary(book.id) != null) showRecent = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Could not add book", "Try adding this book to your library again.")
             }
         }
     }
@@ -157,34 +180,53 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
 class MainActivity : ComponentActivity() {
     private val model: LibraryModel by viewModels()
     private var appearance by mutableStateOf(Appearance())
+    private val externalReader = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.readerReturned()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             handleOpenIntent(intent)
         } else {
-            savedInstanceState.getString("pendingImport")?.let { model.restoreImport(it.toUri()) }
+            savedInstanceState.getString("pendingImport")?.let {
+                model.restoreImport(it.toUri(), savedInstanceState.getBoolean("openingFromFile"))
+            }
         }
         enableEdgeToEdge()
         applyAppearance(Appearance.load(this))
         setContent {
             val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = null)
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-                it?.let(model::import)
+                it?.let { uri -> model.import(uri) }
             }
             LaunchedEffect(model.openedBook) {
                 model.openedBook?.let {
-                    open(it)
+                    model.selection = null
+                    model.showRecent = !it.imported
+                    if (model.openingFromFile) externalReader.launch(readerIntent(it)) else open(it)
                     model.openedBook = null
                 }
             }
             BookreaderTheme(appearance) {
-                LibraryScreen(books.orEmpty(), books != null, model, appearance, onAppearance = {
-                    it.save(this@MainActivity)
-                    applyAppearance(it)
-                }, onImport = {
-                    picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
-                }, onOpen = ::open)
+                if (model.openingFromFile) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                CircularProgressIndicator()
+                                Text("Opening book…")
+                            }
+                        }
+                    }
+                } else {
+                    LibraryScreen(books.orEmpty(), books != null, model, appearance, onAppearance = {
+                        it.save(this@MainActivity)
+                        applyAppearance(it)
+                    }, onImport = {
+                        picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
+                    }, onOpen = ::open)
+                }
                 model.error?.let {
                     AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
                         text = { Text(it.message) }, confirmButton = {
@@ -198,6 +240,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingImport", model.pendingImport?.toString())
+        outState.putBoolean("openingFromFile", model.openingFromFile)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -210,9 +253,9 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data
         if (uri?.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank()) {
-            model.import(uri)
+            model.import(uri, fromFile = true)
         } else {
-            model.error = LibraryError("Import failed", "Open a PDF or EPUB from your file manager.")
+            model.error = LibraryError("Could not open book", "Open a PDF or EPUB from your file manager.")
         }
     }
 
@@ -226,12 +269,13 @@ class MainActivity : ComponentActivity() {
         choice.applySystemBars(window)
     }
 
-    private fun open(book: Book) {
-        startActivity(Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id))
-    }
+    private fun readerIntent(book: Book) =
+        Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id)
+
+    private fun open(book: Book) = startActivity(readerIntent(book))
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScreen(
     books: List<Book>,
@@ -272,11 +316,19 @@ private fun LibraryScreen(
         query = ""
     }
     BackHandler(enabled = searching && selection == null) { closeSearch() }
-    val visibleBooks = remember(books, query, starredOnly) {
-        books.filter { (!starredOnly || it.starred) &&
+    val showRecent = model.showRecent
+    val sectionBooks = remember(books, showRecent) {
+        if (showRecent) books.filter { !it.imported }.sortedByDescending { it.lastReadAt ?: it.added }
+        else books.filter { it.imported }
+    }
+    val filterByStar = starredOnly && !showRecent
+    val visibleBooks = remember(sectionBooks, query, filterByStar) {
+        sectionBooks.filter { (!filterByStar || it.starred) &&
             (it.title.contains(query.trim(), ignoreCase = true) || it.author.contains(query.trim(), ignoreCase = true)) }
     }
-    val recent = remember(books) { books.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null } }
+    val recent = remember(sectionBooks) {
+        sectionBooks.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null }
+    }
     Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
@@ -304,18 +356,38 @@ private fun LibraryScreen(
                     keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
-            val listState = key(model.sort, query, starredOnly) { rememberLazyListState() }
+            val listState = key(showRecent, model.sort, query, filterByStar) { rememberLazyListState() }
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
                 item {
-                    Text("Library", Modifier.padding(top = 12.dp, bottom = 14.dp),
-                        style = MaterialTheme.typography.displaySmall)
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
+                        if (showRecent && selection == null && visibleBooks.isNotEmpty()) {
+                            TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
+                                Text("Select")
+                            }
+                        }
+                    }
+                    SecondaryTabRow(selectedTabIndex = if (showRecent) 1 else 0) {
+                        Tab(selected = !showRecent, enabled = selection == null && !model.importing,
+                            onClick = { model.showRecent = false }, text = { Text("Imported") })
+                        Tab(selected = showRecent, enabled = selection == null && !model.importing,
+                            onClick = { model.showRecent = true }, text = { Text("Recently opened") })
+                    }
+                    Spacer(Modifier.height(12.dp))
                     if (!loaded) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                    } else if (selection == null && (books.isEmpty() || (!searching && !starredOnly && recent != null))) {
+                    } else if (selection == null && !showRecent &&
+                        (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
                         ReadingPanel(recent, model.importing, onImport, onOpen)
+                    } else if (showRecent && sectionBooks.isEmpty()) {
+                        Text("Files you open from a file manager appear here.",
+                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
-                    if (books.isNotEmpty()) {
-                        if (selection == null) {
+                    if (sectionBooks.isNotEmpty()) {
+                        if (selection != null) {
+                            Text("Select books", Modifier.padding(vertical = 12.dp))
+                        } else if (!showRecent) {
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") })
@@ -328,8 +400,8 @@ private fun LibraryScreen(
                                     }
                                 }
                             }
-                        } else Text("Select books", Modifier.padding(vertical = 12.dp))
-                        HorizontalDivider(color = colors.outlineVariant)
+                            HorizontalDivider(color = colors.outlineVariant)
+                        }
                         if (visibleBooks.isEmpty()) {
                             Text(if (query.isNotBlank()) "No matching books" else "No starred books",
                                 Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
@@ -367,7 +439,14 @@ private fun LibraryScreen(
                             book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
                         }
                         if (selection == null) {
-                            IconToggleButton(checked = book.starred, enabled = !model.importing,
+                            if (showRecent) {
+                                TextButton(onClick = {
+                                    starredOnly = false
+                                    model.addToLibrary(book)
+                                }, enabled = !model.importing) {
+                                    Text("Add to library")
+                                }
+                            } else IconToggleButton(checked = book.starred, enabled = !model.importing,
                                 onCheckedChange = { model.setStarred(book.id, it) }) {
                                 if (book.starred) {
                                     Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}")
@@ -381,7 +460,7 @@ private fun LibraryScreen(
                     HorizontalDivider(color = colors.outlineVariant.copy(alpha = .55f))
                 }
             }
-            if (selection == null && books.isNotEmpty()) {
+            if (selection == null && !showRecent && sectionBooks.isNotEmpty()) {
                 Button(onClick = onImport, enabled = !model.importing,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                     shape = RoundedCornerShape(12.dp)) {

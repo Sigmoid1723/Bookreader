@@ -121,10 +121,12 @@ class LibraryRemovalTest {
                 db.version = 1
             }
             val migrated = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3, LibraryDatabase.MIGRATION_3_4).build()
+                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
+                    LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5).build()
             try {
                 runBlocking {
                     val book = migrated.books().observeBooks().first().single()
+                    assertTrue(book.imported)
                     assertEquals("Existing book", book.title)
                     assertEquals("3", book.locator)
                     assertEquals(0.75, requireNotNull(book.progress), 0.0)

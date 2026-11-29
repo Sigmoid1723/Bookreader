@@ -21,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -90,6 +91,10 @@ class PickerTest {
                 text("Chapters").click()
                 text("Section 2").click()
                 text(lastLine)
+                assertTrue("The reading position did not reach Section 2", device.wait({ _: UiDevice ->
+                    val locator = runBlocking { app.library.books.find(id)?.locator }
+                    locator?.let { JSONObject(it).optString("href") } == "part2.xhtml"
+                }, 15_000))
                 device.pressBack()
                 text("Import book")
                 assertTrue(resolver.delete(source, null, null) > 0)
@@ -121,18 +126,29 @@ class PickerTest {
                 text("Go").click()
                 text("3 / 3")
                 device.pressBack()
-                text("Import book")
+                text("Add to library")
+                assertFalse(device.findObject(UiSelector().text("Import book")).exists())
+                text("Select").click()
+                text("0 selected")
+                text("Cancel").click()
                 scene.recreate()
-                text("Import book")
+                text("Add to library")
                 scene.onActivity { it.startActivity(viewBook(source, "application/pdf")) }
                 assertTrue(device.findObject(UiSelector().description("PDF page 3 of 3")).waitForExists(15_000))
                 runBlocking {
                     val book = app.library.books.observeBooks().first().single { it.id == id }
+                    assertFalse(book.imported)
                     assertEquals("3", book.locator)
                     assertArrayEquals(bytes, app.library.file(book).readBytes())
                 }
                 revealReaderControls(device)
                 device.pressBack()
+                text("Add to library").click()
+                text("Starred")
+                text("Import book")
+                val added = requireNotNull(runBlocking { app.library.books.find(id) })
+                assertTrue(added.imported)
+                assertEquals("3", added.locator)
             }
         } finally {
             app.contentResolver.delete(source, null, null)

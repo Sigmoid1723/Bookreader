@@ -39,6 +39,7 @@ data class Book(
     @ColumnInfo(defaultValue = "0") val removed: Boolean = false,
     @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
     val lastReadAt: Long? = null,
+    @ColumnInfo(defaultValue = "1") val imported: Boolean = true,
 )
 
 data class BookRemoval(val id: String, val removed: Boolean = true)
@@ -83,14 +84,14 @@ interface BookDao {
     @Query("UPDATE books SET starred = :starred WHERE id = :id AND removed = 0")
     suspend fun setStarred(id: String, starred: Boolean)
 
-    @Query("UPDATE books SET removed = 0, added = :added WHERE id = :id")
-    suspend fun restoreToShelf(id: String, added: Long)
+    @Query("UPDATE books SET removed = 0, added = :added, imported = :imported WHERE id = :id")
+    suspend fun restoreToShelf(id: String, added: Long, imported: Boolean)
 
     @Query("UPDATE books SET locator = :locator, progress = :progress WHERE id = :id")
     suspend fun savePosition(id: String, locator: String, progress: Double?)
 }
 
-@Database(entities = [Book::class], version = 4, exportSchema = false)
+@Database(entities = [Book::class], version = 5, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 
@@ -112,13 +113,20 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE books ADD COLUMN lastReadAt INTEGER")
             }
         }
+
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN imported INTEGER NOT NULL DEFAULT 1")
+            }
+        }
     }
 }
 
 class BookreaderApp : Application() {
     val library by lazy {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
-            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3, LibraryDatabase.MIGRATION_3_4)
+            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
+                LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5)
             .build()
         Library(this, db.books())
     }
@@ -179,7 +187,11 @@ class Library(private val context: Context, val books: BookDao) {
         else -> null
     }
 
-    suspend fun import(uri: Uri): Book = withContext(Dispatchers.IO) {
+    suspend fun addToLibrary(id: String) = shelfMutex.withLock {
+        books.find(id)?.let { placeOnShelf(it, imported = true) }
+    }
+
+    suspend fun import(uri: Uri, imported: Boolean = true): Book = withContext(Dispatchers.IO) {
         shelfMutex.withLock {
             directory.mkdirs()
             val temp = File.createTempFile("import-", ".tmp", directory)
@@ -192,7 +204,7 @@ class Library(private val context: Context, val books: BookDao) {
                 }
                 val id = digest.digest().joinToString("") { "%02x".format(it) }
                 val existing = books.findForImport(id)
-                if (existing != null && file(existing).isFile) return@withLock restoreIfRemoved(existing)
+                if (existing != null && file(existing).isFile) return@withLock placeOnShelf(existing, imported)
 
                 val name = displayName(uri)
                 val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Untitled"
@@ -210,19 +222,20 @@ class Library(private val context: Context, val books: BookDao) {
                     }
                 }
                 if (!temp.renameTo(file(book))) throw IOException("The book could not be saved.")
-                if (existing != null) return@withLock restoreIfRemoved(existing)
-                books.insert(book)
-                book
+                if (existing != null) return@withLock placeOnShelf(existing, imported)
+                val entry = book.copy(imported = imported)
+                books.insert(entry)
+                entry
             } finally {
                 temp.delete()
             }
         }
     }
 
-    private suspend fun restoreIfRemoved(book: Book): Book {
-        if (!book.removed) return book
-        val restored = book.copy(removed = false, added = System.currentTimeMillis())
-        books.restoreToShelf(restored.id, restored.added)
+    private suspend fun placeOnShelf(book: Book, imported: Boolean): Book {
+        if (!book.removed && (book.imported || !imported)) return book
+        val restored = book.copy(removed = false, added = System.currentTimeMillis(), imported = imported)
+        books.restoreToShelf(restored.id, restored.added, restored.imported)
         return restored
     }
 
