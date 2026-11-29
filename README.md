@@ -50,7 +50,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 Items are ordered from quickest to longest by estimated implementation effort.
 
 1. [x] **PDF dark mode.** Use **Invert page colors** in the PDF reader's **Appearance** dialog to invert pages independently of the app theme or restore their original colors.
-2. [x] **Open PDF and EPUB files from Android file managers.** Choose Bookreader in **Open with** to import a book or resume its existing shelf entry. Both formats opened from the Files app on an Android 15 emulator, and all five import tests passed on the installed debug build.
+2. [x] **Open PDF and EPUB files from Android file managers.** Choose Bookreader in **Open with** to import a book or resume its existing shelf entry. Both formats opened from the Files app on an Android 15 emulator. All five import tests passed on the emulator and on an OPPO CPH2423 running Android 15, including reopening a PDF at its saved page.
 3. [ ] **Import multiple books.** Let users select several EPUB, PDF, or TXT files in the system picker. Open single imports as usual. For a batch, stay on the shelf, add the valid books, and report any files that failed.
 4. [ ] **Offer up to five recommended read-aloud voices.** Add **Voice** beside **Speed** in **Playback controls**, with a short preview. Recommend installed offline voices by language match and speech engine quality. Available voices can vary by device.
 5. [ ] **Show book covers on the shelf.** Use the embedded cover when available. Fall back to the opening EPUB page, the first PDF page, or a thumbnail of the opening TXT lines. Cache thumbnails for new imports and books already on the shelf.
