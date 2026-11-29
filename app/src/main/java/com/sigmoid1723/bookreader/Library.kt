@@ -11,6 +11,7 @@ import java.io.File
 import java.io.IOException
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -239,18 +240,16 @@ class Library(private val context: Context, val books: BookDao) {
         return restored
     }
 
-    private fun displayName(uri: Uri): String? {
+    internal fun displayName(uri: Uri): String? {
         if (uri.scheme == "file") return uri.lastPathSegment
         return try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (column < 0 || !it.moveToFirst()) null else it.getString(column)
             }
-        } catch (_: UnsupportedOperationException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: IllegalArgumentException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
             null
         }
     }

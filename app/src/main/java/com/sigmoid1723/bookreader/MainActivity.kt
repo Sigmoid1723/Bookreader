@@ -34,7 +34,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -55,9 +57,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 data class LibraryError(val title: String, val message: String)
@@ -68,9 +72,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
         ?: LibrarySort.LAST_READ)
         private set
-    var pendingImport by mutableStateOf<Uri?>(null)
+    var pendingImport by mutableStateOf<List<Uri>>(emptyList())
         private set
-    val importing get() = pendingImport != null
+    val importing get() = pendingImport.isNotEmpty()
     var removing by mutableStateOf(false)
         private set
     var selection by mutableStateOf<Set<String>?>(null)
@@ -100,31 +104,47 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun restoreImport(uri: Uri, fromFile: Boolean) {
+    fun restoreImport(uris: List<Uri>, fromFile: Boolean) {
         // A configuration change retains the original job. Process recreation needs a new one.
-        if (importJob == null) import(uri, fromFile)
+        if (importJob == null) import(uris, fromFile)
     }
 
-    fun import(uri: Uri, fromFile: Boolean = false) {
+    fun import(uris: List<Uri>, fromFile: Boolean = false) {
+        if (uris.isEmpty()) return
         importJob?.cancel()
-        pendingImport = uri
+        pendingImport = uris
         openingFromFile = fromFile
         openedBook = null
         error = null
         importJob = viewModelScope.launch {
             try {
-                openedBook = library.import(uri, imported = !fromFile)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val message = if (e is IOException) e.message ?: "Could not read this file."
-                    else "Could not import this book. Check that the file is available."
-                if (isActive) {
-                    openingFromFile = false
-                    error = LibraryError(if (fromFile) "Could not open book" else "Import failed", message)
+                val singleFile = uris.size == 1
+                val failures = mutableListOf<String>()
+                for ((index, uri) in uris.withIndex()) {
+                    try {
+                        val book = library.import(uri, imported = !fromFile)
+                        if (singleFile) openedBook = book
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val message = if (e is IOException) e.message ?: "Could not read this file."
+                            else "Could not import this book. Check that the file is available."
+                        if (singleFile) {
+                            openingFromFile = false
+                            error = LibraryError(if (fromFile) "Could not open book" else "Import failed", message)
+                        } else {
+                            val name = withContext(Dispatchers.IO) { library.displayName(uri) }
+                            failures += "${name?.takeIf { it.isNotBlank() } ?: "File ${index + 1}"}\n$message"
+                        }
+                    }
+                }
+                if (failures.isNotEmpty()) {
+                    val succeeded = uris.size - failures.size
+                    val summary = if (succeeded == 1) "1 file imported." else "$succeeded files imported."
+                    error = LibraryError("Import results", (listOf(summary) + failures).joinToString("\n\n"))
                 }
             } finally {
-                if (isActive) pendingImport = null
+                if (isActive) pendingImport = emptyList()
             }
         }
     }
@@ -189,16 +209,16 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleOpenIntent(intent)
         } else {
-            savedInstanceState.getString("pendingImport")?.let {
-                model.restoreImport(it.toUri(), savedInstanceState.getBoolean("openingFromFile"))
+            savedInstanceState.getStringArrayList("pendingImportUris")?.let { uris ->
+                model.restoreImport(uris.map { it.toUri() }, savedInstanceState.getBoolean("openingFromFile"))
             }
         }
         enableEdgeToEdge()
         applyAppearance(Appearance.load(this))
         setContent {
             val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = null)
-            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-                it?.let { uri -> model.import(uri) }
+            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+                model.import(it)
             }
             LaunchedEffect(model.openedBook) {
                 model.openedBook?.let {
@@ -229,7 +249,7 @@ class MainActivity : ComponentActivity() {
                 }
                 model.error?.let {
                     AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
-                        text = { Text(it.message) }, confirmButton = {
+                        text = { Text(it.message, Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
                             TextButton(onClick = { model.error = null }) { Text("Close") }
                         })
                 }
@@ -239,8 +259,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("pendingImport", model.pendingImport?.toString())
-        outState.putBoolean("openingFromFile", model.openingFromFile)
+        if (model.importing) {
+            outState.putStringArrayList("pendingImportUris", model.pendingImport.mapTo(ArrayList()) { it.toString() })
+            outState.putBoolean("openingFromFile", model.openingFromFile)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -253,7 +275,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data
         if (uri?.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank()) {
-            model.import(uri, fromFile = true)
+            model.import(listOf(uri), fromFile = true)
         } else {
             model.error = LibraryError("Could not open book", "Open a PDF or EPUB from your file manager.")
         }

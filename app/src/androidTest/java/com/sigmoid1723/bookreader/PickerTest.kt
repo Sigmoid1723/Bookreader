@@ -118,6 +118,57 @@ class PickerTest {
         }
     }
 
+    @Test fun pickMultipleFilesKeepsValidBooksOnShelfAndReportsFailure() {
+        val app = instrumentation.targetContext.applicationContext as BookreaderApp
+        val suffix = System.nanoTime().toString()
+        val title = "Batch notes $suffix"
+        val invalidName = "Batch damaged $suffix.epub"
+        val pdfName = "Batch survey $suffix.pdf"
+        val txtBytes = "Walking notes for batch $suffix.".toByteArray()
+        val pdfBytes = assetBytes("river-survey.pdf") + "\n% $suffix\n".toByteArray()
+        val ids = listOf(txtBytes, pdfBytes).map { bytes ->
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        val sources = listOf(
+            createDownload(invalidName, "application/epub+zip", "Damaged EPUB $suffix".toByteArray()),
+            createDownload("$title.txt", "text/plain", txtBytes),
+            createDownload(pdfName, "application/pdf", pdfBytes),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                text("Import book").click()
+                showDownloads()
+                assertTrue(text(invalidName).longClick())
+                assertTrue(text("$title.txt").click())
+                assertTrue(text(pdfName).click())
+                val confirm = device.findObject(UiSelector().textMatches("(?i)Select|Open"))
+                assertTrue("The system picker did not offer to confirm the selection.", confirm.waitForExists(15_000))
+                assertTrue(confirm.click())
+
+                text("Import results")
+                val report = device.findObject(UiSelector().textContains(invalidName))
+                assertTrue(report.waitForExists(15_000))
+                assertTrue(report.text.contains("2 files imported."))
+                text("Close").click()
+                text("Import book")
+                runBlocking {
+                    val entries = ids.map { requireNotNull(app.library.books.find(it)) }
+                    assertTrue(entries.all { it.imported && it.lastReadAt == null })
+                    assertEquals(listOf("TXT", "PDF"), entries.map { it.format })
+                    assertArrayEquals(txtBytes, app.library.file(entries[0]).readBytes())
+                    assertArrayEquals(pdfBytes, app.library.file(entries[1]).readBytes())
+                }
+                openShelfBook(title)
+                text("Walking notes for batch $suffix.")
+                revealReaderControls(device)
+                device.pressBack()
+            }
+        } finally {
+            sources.forEach { app.contentResolver.delete(it, null, null) }
+            runBlocking { app.library.removeFromShelf(ids.toSet()) }
+        }
+    }
+
     @Test fun openWithPdfResumesTheSameShelfEntry() {
         val app = instrumentation.targetContext.applicationContext as BookreaderApp
         val bytes = assetBytes("scan.pdf") + "\n% ${System.nanoTime()}\n".toByteArray()
@@ -213,13 +264,17 @@ class PickerTest {
         if (recent.waitForExists(4_000)) {
             recent.click()
         } else {
-            device.findObject(UiSelector().description("Show roots")).click()
-            device.waitForIdle()
-            val downloads = device.findObject(UiSelector().textMatches("Downloads?"))
-            check(downloads.waitForExists(15_000)) { "The system picker's download folder was unavailable." }
-            downloads.click()
+            showDownloads()
             text(name).click()
         }
+    }
+
+    private fun showDownloads() {
+        device.findObject(UiSelector().description("Show roots")).click()
+        device.waitForIdle()
+        val downloads = device.findObject(UiSelector().textMatches("Downloads?"))
+        check(downloads.waitForExists(15_000)) { "The system picker's download folder was unavailable." }
+        downloads.click()
     }
 
     @OptIn(ExperimentalReadiumApi::class)
