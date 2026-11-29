@@ -9,10 +9,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject
 import androidx.test.uiautomator.UiSelector
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -22,6 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.json.JSONObject
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.ExperimentalReadiumApi
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -101,7 +106,9 @@ class PickerTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 openShelfBook(title)
-                text(lastLine)
+                assertTrue("The reopened reader did not display Section 2", device.wait({ _: UiDevice ->
+                    isReadingText("part2.xhtml", lastLine)
+                }, 20_000))
                 revealReaderControls(device)
                 device.pressBack()
             }
@@ -213,6 +220,16 @@ class PickerTest {
             downloads.click()
             text(name).click()
         }
+    }
+
+    @OptIn(ExperimentalReadiumApi::class)
+    private fun isReadingText(href: String, text: String): Boolean = runBlocking(Dispatchers.Main) {
+        val reader = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+            .filterIsInstance<ReaderActivity>().singleOrNull() ?: return@runBlocking false
+        val navigator = reader.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
+            .singleOrNull() ?: return@runBlocking false
+        navigator.currentLocator.value.href.toString() == href &&
+            navigator.evaluateJavascript("document.body?.innerText.trim() === ${JSONObject.quote(text)}") == "true"
     }
 
     private fun openShelfBook(title: String) {

@@ -60,6 +60,7 @@ class LibrarySortTest {
                 app.library.books.insert(older)
             }
             ActivityScenario.launch(MainActivity::class.java).use {
+                filterShelf("Shelf sample")
                 assertAbove(newer, older)
                 control(By.desc("Star ${older.title}")).click()
                 assertAbove(older, newer)
@@ -67,6 +68,7 @@ class LibrarySortTest {
                 control(By.text("Title (A–Z)")).click()
             }
             ActivityScenario.launch(MainActivity::class.java).use {
+                filterShelf("Shelf sample")
                 control(By.desc("Unstar ${older.title}")).click()
                 control(By.desc("Star ${older.title}"))
                 assertAbove(older, newer)
@@ -98,6 +100,7 @@ class LibrarySortTest {
                 runBlocking { app.library.books.insert(book) }
             }
             ActivityScenario.launch(MainActivity::class.java).use {
+                filterShelf("Shelf")
                 assertAbove(pdf, epub)
                 for ((next, previous) in listOf(epub to pdf, pdf to epub)) {
                     control(By.text(next.title)).click()
@@ -109,7 +112,10 @@ class LibrarySortTest {
                     assertAbove(next, previous)
                 }
             }
-            ActivityScenario.launch(MainActivity::class.java).use { assertAbove(pdf, epub) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                filterShelf("Shelf")
+                assertAbove(pdf, epub)
+            }
         } finally {
             prefs.edit().putString("sort", previousSort).apply()
             runBlocking { app.library.removeFromShelf(fixtures.keys.map { it.id }.toSet()) }
@@ -127,9 +133,7 @@ class LibrarySortTest {
                 app.library.books.insert(other)
             }
             ActivityScenario.launch(MainActivity::class.java).use {
-                control(By.desc("Search library")).click()
-                control(By.clazz("android.widget.EditText")).text = "writer $now"
-                device.pressBack() // Dismiss the keyboard, keeping the query.
+                filterShelf("writer $now")
                 control(By.text(star.title))
                 control(By.text(other.title))
                 control(By.text("Starred")).click()
@@ -149,6 +153,12 @@ class LibrarySortTest {
 
     private fun control(selector: BySelector) =
         requireNotNull(device.wait(Until.findObject(selector), 10_000)) { "Missing $selector" }
+
+    private fun filterShelf(query: String) {
+        control(By.desc("Search library")).click()
+        control(By.clazz("android.widget.EditText")).text = query
+        device.pressBack() // Dismiss the keyboard, keeping the query.
+    }
 
     private fun assertAbove(first: Book, second: Book) {
         assertTrue("Expected ${first.title} above ${second.title}", device.wait({ ui ->
