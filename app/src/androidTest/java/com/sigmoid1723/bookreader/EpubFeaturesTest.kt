@@ -834,12 +834,12 @@ class EpubFeaturesTest {
                 control(By.text("Read-aloud voice"))
                 assertNotNull(device.wait(Until.findObject(By.textContains("Recommended")), 10_000))
                 val search = control(By.clazz("android.widget.EditText"))
-                search.setText("Alex")
-                control(By.desc("Preview Alex"))
-                assertTrue(device.wait(Until.gone(By.desc("Preview Lily")), 5_000))
+                search.setText("Voice 1")
+                control(By.desc("Preview Voice 1"))
+                assertTrue(device.wait(Until.gone(By.desc("Preview Voice 2")), 5_000))
                 search.setText("")
-                val firstPreview = control(By.desc("Preview Alex"))
-                device.wait(Until.hasObject(By.desc("Preview Lily")), 2_000)
+                val firstPreview = control(By.desc("Preview Voice 1"))
+                device.wait(Until.hasObject(By.desc("Preview Voice 2")), 2_000)
                 val previews = device.findObjects(By.descStartsWith("Preview "))
                 val alternative = previews.getOrNull(1)
                 val preview = alternative ?: firstPreview
@@ -874,7 +874,7 @@ class EpubFeaturesTest {
                 }
                 control(By.desc("Playback controls")).click()
                 tap("Voice")
-                control(By.desc("Preview Alex"))
+                control(By.desc("Preview Voice 1"))
                 assertEquals(savedVoice, prefs.getString(key, null))
                 control(By.textContains("Recommended")).click()
                 await("Recommended did not clear the override") { !prefs.contains(key) }

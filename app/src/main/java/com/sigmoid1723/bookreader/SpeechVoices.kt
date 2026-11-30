@@ -39,16 +39,6 @@ internal fun TextToSpeech.installedSpeechVoices(): List<Voice> =
         !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
     }
 
-private val voiceNames = listOf(
-    "Alex", "Lily", "Sam", "Maya", "Jordan", "Nora", "Jamie", "Avery",
-    "Leo", "Zoe", "Robin", "Iris", "Casey", "Luca", "Ella", "Drew",
-)
-
-private fun voiceDisplayName(index: Int): String {
-    val name = voiceNames[index % voiceNames.size]
-    return if (index < voiceNames.size) name else "$name ${index / voiceNames.size + 1}"
-}
-
 private fun Voice.matchesSearch(label: String, query: String): Boolean =
     label.contains(query, ignoreCase = true) ||
         locale.getDisplayName().contains(query, ignoreCase = true) ||
@@ -83,7 +73,7 @@ internal fun speechVoiceCatalog(voices: List<Voice>, language: Locale): List<Voi
 }
 
 private fun speechVoiceLabels(voices: List<Voice>): Map<String, String> =
-    speechVoiceCatalog(voices, Locale.US).mapIndexed { index, voice -> voice.name to voiceDisplayName(index) }.toMap()
+    speechVoiceCatalog(voices, Locale.US).mapIndexed { index, voice -> voice.name to "Voice ${index + 1}" }.toMap()
 
 internal fun speechVoiceLanguageOverride(book: Locale, voice: Locale): Boolean =
     book.language != voice.language ||
