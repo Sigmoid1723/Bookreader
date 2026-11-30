@@ -1,5 +1,6 @@
 package com.sigmoid1723.bookreader
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -42,10 +43,22 @@ internal class ShelfCovers(private val context: Context, private val library: Li
     private val directory = File(context.cacheDir, "shelf-covers-v1")
     private val generation = Mutex()
     private val unavailable = LruCache<String, Boolean>(64)
+    private val memory = object : LruCache<String, Bitmap>(
+        if (context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true) {
+            1024 * 1024
+        } else {
+            4 * 1024 * 1024
+        }
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
 
-    suspend fun load(book: Book): Bitmap? = withContext(Dispatchers.IO) {
+    fun memoryCover(book: Book): Bitmap? = memory.get(book.id)
+
+    suspend fun load(book: Book): Bitmap? = memoryCover(book) ?: withContext(Dispatchers.IO) {
+        memoryCover(book)?.let { return@withContext it }
         val cached = File(directory, "${book.id}.png")
-        readCached(cached) ?: generate(book, cached)
+        (readCached(cached) ?: generate(book, cached))?.also { memory.put(book.id, it) }
     }
 
     suspend fun cache(book: Book) = withContext(Dispatchers.IO) {

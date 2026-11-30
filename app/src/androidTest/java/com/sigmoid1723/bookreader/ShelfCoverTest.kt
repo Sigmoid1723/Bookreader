@@ -15,6 +15,8 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,7 +42,10 @@ class ShelfCoverTest {
 
             for (book in books) library.covers.cache(book)
             val reloaded = ShelfCovers(app, library)
+            assertNull(reloaded.memoryCover(embedded))
             val artwork = requireNotNull(reloaded.load(embedded))
+            assertSame(artwork, reloaded.memoryCover(embedded))
+            assertSame(artwork, reloaded.load(embedded))
             assertEquals(Color.BLUE, artwork.getPixel(artwork.width / 2, artwork.height / 2))
             val firstPage = reloaded.load(opening)
             assertNotNull("The EPUB opening page rendered", firstPage)

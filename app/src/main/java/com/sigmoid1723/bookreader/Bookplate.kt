@@ -1,6 +1,5 @@
 package com.sigmoid1723.bookreader
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -64,9 +63,10 @@ internal fun Landscape(modifier: Modifier, ink: Color, paper: Color, foil: Color
 @Composable
 internal fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as BookreaderApp
+    val covers = app.library.covers
     val bitmap = key(book.id) {
-        produceState<Bitmap?>(null) {
-            value = app.library.covers.load(book)
+        produceState(covers.memoryCover(book)) {
+            if (value == null) value = covers.load(book)
         }.value
     }
     Box(modifier.clip(RoundedCornerShape(2.dp, 5.dp, 5.dp, 2.dp))) {
