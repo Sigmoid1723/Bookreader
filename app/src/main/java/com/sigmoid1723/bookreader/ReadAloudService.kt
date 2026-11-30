@@ -279,14 +279,18 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         val size = maxOf(cover.width, cover.height)
         val artwork = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         try {
-            // Android can use the artwork as a backdrop. Leave space for the text on the left.
+            // OPlus media tiles display a separate thumbnail. Android can use the same artwork behind its text.
+            val separateThumbnail = packageManager.systemAvailableFeatures.any { feature ->
+                feature.name?.let { it.startsWith("oplus.software.") || it.startsWith("com.oplus.software.") } == true
+            }
             val canvas = Canvas(artwork)
-            canvas.drawColor(getColor(R.color.launcher_pine))
-            val coverWidth = cover.width * .45f
-            val coverHeight = cover.height * .45f
-            val coverRight = size * .95f
+            canvas.drawColor(getColor(if (separateThumbnail) R.color.media_cover_paper else R.color.launcher_pine))
+            val scale = if (separateThumbnail) .96f else .45f
+            val coverWidth = cover.width * scale
+            val coverHeight = cover.height * scale
+            val left = if (separateThumbnail) (size - coverWidth) / 2f else size * .95f - coverWidth
             val top = (size - coverHeight) / 2f
-            val bounds = RectF(coverRight - coverWidth, top, coverRight, top + coverHeight)
+            val bounds = RectF(left, top, left + coverWidth, top + coverHeight)
             canvas.drawBitmap(cover, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
             val output = ByteArrayOutputStream()
             if (artwork.compress(Bitmap.CompressFormat.PNG, 100, output)) output.toByteArray() else null
