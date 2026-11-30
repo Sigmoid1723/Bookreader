@@ -74,6 +74,8 @@ Items are ordered from quickest to longest by estimated implementation effort.
 
 ## Implementation checkpoint
 
+All 10 shelf and TXT checks passed on the physical OPPO CPH2423 running Android 15. They verified embedded EPUB covers, opening-page previews for EPUB and PDF, opening-line previews for TXT, and consistent row heights in Select mode in both shelf tabs. They also covered removal, sorting, search, and TXT decoding.
+
 All eight PDF speech tests passed on the OPPO CPH2423 running Android 15 with Google's speech engine. The OCR tests verified recognized text and word positions, starting narration on the visible scan, and continuing to the next scanned page after closing the reader. Both OCR tests also passed on an Android 15 emulator with networking disabled.
 
 On the physical OPPO CPH2423 running Android 15, tapping inside the second sentence of an EPUB, TXT, or text-based PDF started speech at that sentence. At 75% and 175% EPUB font size, the page stayed still between visible sentences and turned when the spoken word reached the next page, including mid-sentence. With the reader closed and the screen off, PDF narration skipped an illustration-only page and continued reading the next page.
