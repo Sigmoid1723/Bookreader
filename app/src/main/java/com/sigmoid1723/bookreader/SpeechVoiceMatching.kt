@@ -16,32 +16,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val SPEECH_VOICE_LIMIT = 5
-
 internal data class SpeechVoiceChoices(val voices: List<Voice>, val selected: Voice? = null)
 
-internal suspend fun distinctSpeechVoices(
+internal fun distinctSpeechVoices(
     ranked: List<Voice>,
     preferred: String?,
-    fingerprint: suspend (Voice) -> String?,
+    fingerprints: Map<String, String>,
 ): SpeechVoiceChoices {
-    val choices = linkedMapOf<Voice, String?>()
+    val choices = mutableListOf<Voice>()
+    val byAudio = mutableMapOf<String, Voice>()
     var selected: Voice? = null
     for (voice in ranked) {
-        if (choices.size == SPEECH_VOICE_LIMIT && voice.name != preferred) continue
-        val audio = fingerprint(voice)
-        val match = audio?.let { choices.entries.firstOrNull { entry -> entry.value == it }?.key }
-        if (match == null) {
-            if (choices.size == SPEECH_VOICE_LIMIT) choices.remove(choices.keys.last())
-            choices[voice] = audio
-        }
+        val audio = fingerprints[voice.name]
+        val match = audio?.let { byAudio.putIfAbsent(it, voice) }
+        if (match == null) choices.add(voice)
         if (voice.name == preferred) selected = match ?: voice
-        if (choices.size == SPEECH_VOICE_LIMIT && (preferred == null || selected != null)) break
     }
-    return SpeechVoiceChoices(choices.keys.toList(), selected)
+    return SpeechVoiceChoices(choices, selected)
 }
 
-private val fingerprints = LruCache<Pair<String, String>, String>(128)
+private val fingerprints = LruCache<Pair<String, String>, String>(256)
+
+internal fun cachedSpeechFingerprints(engine: String, voices: List<Voice>): Map<String, String> =
+    voices.mapNotNull { voice -> fingerprints.get(engine to voice.name)?.let { voice.name to it } }.toMap()
 
 internal suspend fun TextToSpeech.speechFingerprint(context: Context, voice: Voice): String? {
     val key = defaultEngine.orEmpty() to voice.name

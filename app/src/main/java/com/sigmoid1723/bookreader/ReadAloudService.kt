@@ -140,7 +140,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     val target = bookLocale?.takeIf {
                         it.language == locale.language && locale.country.isEmpty() && locale.script.isEmpty()
                     } ?: locale
-                    rankedSpeechVoices(installedVoices, target).take(SPEECH_VOICE_LIMIT)
+                    rankedSpeechVoices(installedVoices, preferredSpeechLocale(target))
                         .firstNotNullOfOrNull { candidate ->
                             available.firstOrNull { it.id.value == candidate.name && !it.requiresNetwork }
                         }
@@ -165,10 +165,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 }
             speech = player
             currentCoroutineContext().ensureActive()
-            updateVoice = { applyVoice(id, player, installedVoices) }
+            val bookLanguage = player.settings.value.language.locale
+            updateVoice = { applyVoice(id, player, installedVoices, bookLanguage) }
             updateVoice?.invoke()
-            val language = player.settings.value.language.locale.takeIf { it.language.isNotEmpty() }
-            mutableState.update { it.copy(language = language) }
+            mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
             val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
             val media = session
             if (media == null) {
@@ -274,7 +274,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
 
-    private fun applyVoice(bookId: String, speech: AndroidTtsNavigator, installed: List<Voice>) {
+    private fun applyVoice(bookId: String, speech: AndroidTtsNavigator, installed: List<Voice>, bookLanguage: Locale) {
         val preferred = settings(this).getString(speechVoiceKey(bookId), null)
         val voice = if (installed.any { it.name == preferred }) {
             speech.voices.firstOrNull { it.id.value == preferred && !it.requiresNetwork }
@@ -283,8 +283,11 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         val voices = voice?.let {
             mapOf(Language(it.language.locale.language) to it.id)
         }.orEmpty()
-        if (voices != current.voices) {
-            speech.submitPreferences(AndroidTtsPreferences(pitch = current.pitch, speed = current.speed, voices = voices))
+        val language = voice?.language?.takeIf { speechVoiceLanguageOverride(bookLanguage, it.locale) }
+        if (voices != current.voices || language != current.language.takeIf { current.overrideContentLanguage }) {
+            speech.submitPreferences(AndroidTtsPreferences(
+                language = language, pitch = current.pitch, speed = current.speed, voices = voices,
+            ))
         }
     }
 

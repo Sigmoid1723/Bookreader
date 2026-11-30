@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.speech.tts.Voice
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Locale
@@ -32,30 +33,39 @@ class SpeechVoicesTest {
     @Test fun installedEngineProducesAudioForComparison() = runBlocking(Dispatchers.Main) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val samples = withSpeechEngine(context) { engine ->
-            rankedSpeechVoices(engine.installedSpeechVoices(), Locale.US).take(SPEECH_VOICE_LIMIT)
+            val installed = engine.installedSpeechVoices()
+            val catalog = speechVoiceCatalog(installed, Locale.US)
+            assertEquals(installed.map { it.name }.toSet(), catalog.map { it.name }.toSet())
+            Log.i("BookreaderVoiceTest", "Android reported ${catalog.size} installed offline voices")
+            rankedSpeechVoices(installed, Locale.US).take(3)
                 .mapNotNull { engine.speechFingerprint(context, it) }
         }
         assertNotNull("The Android speech engine did not initialize", samples)
         assertTrue("The installed English voices did not return audio for the sample", !samples.isNullOrEmpty())
-        println("Compared ${samples.orEmpty().size} offline voice samples with ${samples.orEmpty().distinct().size} distinct results")
     }
 
-    @Test fun duplicateAudioUsesTheHigherRankedVoiceAndFillsTheList() = runBlocking {
+    @Test fun catalogIncludesEveryLanguageAndPrefersUsEnglishForEnglishBooks() {
+        val british = voice("british", Locale.UK, Voice.QUALITY_VERY_HIGH)
+        val french = voice("french", Locale.FRANCE, Voice.QUALITY_VERY_HIGH)
+        val american = (1..6).map { voice("us-$it", Locale.US, Voice.QUALITY_NORMAL) }
+        val all = listOf(french, british) + american
+        assertEquals(american + british + french, speechVoiceCatalog(all, Locale.UK))
+        assertEquals(french, speechVoiceCatalog(all, Locale.FRANCE).first())
+        assertTrue(speechVoiceLanguageOverride(Locale.US, Locale.FRANCE))
+        assertTrue(!speechVoiceLanguageOverride(Locale.UK, Locale.US))
+    }
+
+    @Test fun confirmedDuplicatesShareOneEntryWithoutHidingUncheckedVoices() {
         val ranked = (1..8).map { voice("voice-$it", Locale.US, Voice.QUALITY_NORMAL) }
         val first = ranked.first()
         val duplicate = ranked[2]
         val savedDuplicate = ranked.last()
-        val savedDistinct = ranked[6]
-        val fingerprints = mapOf(duplicate to first.name, savedDuplicate to first.name)
-        val expected = listOf(first, ranked[1], ranked[3], ranked[4], ranked[5])
+        val fingerprints = mapOf(first.name to "sample", duplicate.name to "sample", savedDuplicate.name to "sample")
 
-        val choices = distinctSpeechVoices(ranked, savedDuplicate.name) { fingerprints[it] ?: it.name }
-        assertEquals(expected, choices.voices)
+        assertEquals(ranked, distinctSpeechVoices(ranked, savedDuplicate.name, emptyMap()).voices)
+        val choices = distinctSpeechVoices(ranked, savedDuplicate.name, fingerprints)
+        assertEquals(ranked - setOf(duplicate, savedDuplicate), choices.voices)
         assertEquals(first, choices.selected)
-
-        val custom = distinctSpeechVoices(ranked, savedDistinct.name) { fingerprints[it] ?: it.name }
-        assertEquals(expected.take(4) + savedDistinct, custom.voices)
-        assertEquals(savedDistinct, custom.selected)
     }
 
     private fun voice(name: String, locale: Locale, quality: Int, latency: Int = Voice.LATENCY_NORMAL) =

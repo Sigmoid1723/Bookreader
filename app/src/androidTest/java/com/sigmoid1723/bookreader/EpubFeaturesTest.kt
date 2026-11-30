@@ -817,7 +817,7 @@ class EpubFeaturesTest {
                     publication.close()
                 }
             }
-            val (description, savedVoice) = open(book).use { scene ->
+            val savedVoice = open(book).use { scene ->
                 visibleContent(scene, "document.body.innerText.includes('At berth 1,')")
                 revealReaderControls(device)
                 tap("Voice")
@@ -833,9 +833,14 @@ class EpubFeaturesTest {
                 tap("Voice")
                 control(By.text("Read-aloud voice"))
                 assertNotNull(device.wait(Until.findObject(By.textContains("Recommended")), 10_000))
+                val search = control(By.clazz("android.widget.EditText"))
+                search.setText("Alex")
+                control(By.desc("Preview Alex"))
+                assertTrue(device.wait(Until.gone(By.desc("Preview Lily")), 5_000))
+                search.setText("")
                 val firstPreview = control(By.desc("Preview Alex"))
+                device.wait(Until.hasObject(By.desc("Preview Lily")), 2_000)
                 val previews = device.findObjects(By.descStartsWith("Preview "))
-                assertTrue(previews.size <= 5)
                 val alternative = previews.getOrNull(1)
                 val preview = alternative ?: firstPreview
                 val description = requireNotNull(preview.contentDescription)
@@ -856,7 +861,7 @@ class EpubFeaturesTest {
                 await("Narration did not resume with the selected voice") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING
                 }
-                description to savedVoice
+                savedVoice
             }
             app.stopService(Intent(app, ReadAloudService::class.java))
             await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
@@ -869,7 +874,7 @@ class EpubFeaturesTest {
                 }
                 control(By.desc("Playback controls")).click()
                 tap("Voice")
-                control(By.desc(description))
+                control(By.desc("Preview Alex"))
                 assertEquals(savedVoice, prefs.getString(key, null))
                 control(By.textContains("Recommended")).click()
                 await("Recommended did not clear the override") { !prefs.contains(key) }

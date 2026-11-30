@@ -635,14 +635,13 @@ class ReaderActivity : FragmentActivity() {
         }
         SpeechVoiceDialog(
             preferred = prefs.getString(key, null), sample = sample, speed = speechSpeed,
+            initialLanguage = initialSpeech?.language ?: publication?.metadata?.language?.locale ?: Locale.getDefault(),
             bookLanguage = {
-                initialSpeech?.language ?: if (selected.format == "PDF") {
+                if (selected.format == "PDF" && initialSpeech?.language == null) {
                     withContext(Dispatchers.IO) {
                         runCatching { PdfSpeech.language(this@ReaderActivity, library.file(selected)) }.getOrNull()
-                    }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
-                } else {
-                    publication?.metadata?.language?.locale ?: Locale.getDefault()
-                }
+                    }?.let { Locale.forLanguageTag(it.replace('_', '-')) }
+                } else null
             },
             onClose = { voiceDialogSource = null },
             onSelect = { voice ->

@@ -9,10 +9,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -25,7 +25,11 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun speechVoiceKey(bookId: String) = "voice:$bookId"
@@ -35,7 +39,23 @@ internal fun TextToSpeech.installedSpeechVoices(): List<Voice> =
         !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
     }
 
-private val voiceNames = listOf("Alex", "Lily", "Sam", "Maya", "Jordan")
+private val voiceNames = listOf(
+    "Alex", "Lily", "Sam", "Maya", "Jordan", "Nora", "Jamie", "Avery",
+    "Leo", "Zoe", "Robin", "Iris", "Casey", "Luca", "Ella", "Drew",
+)
+
+private fun voiceDisplayName(index: Int): String {
+    val name = voiceNames[index % voiceNames.size]
+    return if (index < voiceNames.size) name else "$name ${index / voiceNames.size + 1}"
+}
+
+private fun Voice.matchesSearch(label: String, query: String): Boolean =
+    label.contains(query, ignoreCase = true) ||
+        locale.getDisplayName().contains(query, ignoreCase = true) ||
+        locale.toLanguageTag().contains(query, ignoreCase = true)
+
+internal fun preferredSpeechLocale(locale: Locale): Locale =
+    if (locale.language == Locale.US.language) Locale.US else locale
 
 internal fun rankedSpeechVoices(voices: List<Voice>, language: Locale): List<Voice> =
     voices.filter {
@@ -49,6 +69,25 @@ internal fun rankedSpeechVoices(voices: List<Voice>, language: Locale): List<Voi
             .thenBy { it.latency }
             .thenBy { it.name }
     ).distinctBy { it.name }
+
+internal fun speechVoiceCatalog(voices: List<Voice>, language: Locale): List<Voice> {
+    val recommended = rankedSpeechVoices(voices, preferredSpeechLocale(language))
+    val otherVoices = voices.sortedWith(
+        compareBy<Voice> { it.locale.getDisplayLanguage() }
+            .thenByDescending { it.locale == Locale.US }
+            .thenBy { it.locale.getDisplayName() }
+            .thenByDescending { it.quality }
+            .thenBy { it.name }
+    )
+    return (recommended + otherVoices).distinctBy { it.name }
+}
+
+private fun speechVoiceLabels(voices: List<Voice>): Map<String, String> =
+    speechVoiceCatalog(voices, Locale.US).mapIndexed { index, voice -> voice.name to voiceDisplayName(index) }.toMap()
+
+internal fun speechVoiceLanguageOverride(book: Locale, voice: Locale): Boolean =
+    book.language != voice.language ||
+        (book.script.isNotEmpty() && voice.script.isNotEmpty() && book.script != voice.script)
 
 internal suspend fun <T> withSpeechEngine(context: Context, use: suspend (TextToSpeech) -> T): T? {
     val initialized = CompletableDeferred<Boolean>()
@@ -101,61 +140,95 @@ internal fun SpeechVoiceDialog(
     preferred: String?,
     sample: String,
     speed: Float,
+    initialLanguage: Locale,
     bookLanguage: suspend () -> Locale?,
     onClose: () -> Unit,
     onSelect: (String?) -> Unit,
     pauseNarration: suspend () -> Boolean,
 ) {
     val context = LocalContext.current
-    var engine by remember { mutableStateOf<TextToSpeech?>(null) }
-    var choices by remember { mutableStateOf<SpeechVoiceChoices?>(null) }
+    var language by remember { mutableStateOf(initialLanguage) }
+    var installed by remember { mutableStateOf<List<Voice>?>(null) }
+    var fingerprints by remember { mutableStateOf(emptyMap<String, String>()) }
     var preview by remember { mutableStateOf<Voice?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(preferred) {
-        withSpeechEngine(context) { client ->
-            val locale = bookLanguage()?.takeIf { it.language.isNotEmpty() }
-                ?: runCatching { client.defaultVoice?.locale }.getOrNull() ?: Locale.getDefault()
-            val ranked = rankedSpeechVoices(client.installedSpeechVoices(), locale)
-            val deadline = SystemClock.elapsedRealtime() + 6_000
-            choices = distinctSpeechVoices(ranked, preferred) { voice ->
-                val remaining = deadline - SystemClock.elapsedRealtime()
-                withTimeoutOrNull(remaining) { client.speechFingerprint(context, voice) }
-            }
-            engine = client
-            awaitCancellation()
-        }
-        choices = SpeechVoiceChoices(emptyList())
+    var query by remember { mutableStateOf("") }
+    val catalog = remember(installed, language) { speechVoiceCatalog(installed.orEmpty(), language) }
+    val labels = remember(installed) { speechVoiceLabels(installed.orEmpty()) }
+    val recommended = remember(installed, language) {
+        rankedSpeechVoices(installed.orEmpty(), preferredSpeechLocale(language)).firstOrNull()
     }
-    LaunchedEffect(preview) {
-        val voice = preview ?: return@LaunchedEffect
-        message = null
-        if (!pauseNarration() || engine?.preview(context, sample, voice, speed) != true) {
-            message = "Could not play this voice preview."
+    val choices = remember(catalog, fingerprints, preferred) { distinctSpeechVoices(catalog, preferred, fingerprints) }
+    val options = remember(choices, labels, query) {
+        val term = query.trim()
+        choices.voices.filter { voice -> voice.matchesSearch(labels.getValue(voice.name), term) }
+    }
+    LaunchedEffect(Unit) {
+        launch { bookLanguage()?.takeIf { it.language.isNotEmpty() }?.let { language = it } }
+        withSpeechEngine(context) { client ->
+            val voices = withContext(Dispatchers.IO) { client.installedSpeechVoices() }
+            if (language.language.isEmpty()) language = client.defaultVoice?.locale ?: Locale.getDefault()
+            fingerprints = cachedSpeechFingerprints(client.defaultEngine.orEmpty(), voices)
+            installed = voices
+            val names = speechVoiceLabels(voices)
+            val attempted = fingerprints.keys.toMutableSet()
+            snapshotFlow {
+                val requested = preview
+                if (requested == null) Triple(null, language, query.trim()) else Triple(requested, initialLanguage, "")
+            }.collectLatest { (requested, locale, search) ->
+                if (requested != null) {
+                    message = null
+                    if (!pauseNarration() || !client.preview(context, sample, requested, speed)) {
+                        message = "Could not play this voice preview."
+                    }
+                    preview = null
+                } else {
+                    // Publish the catalog first. A preview cancels the background check and takes priority.
+                    delay(250)
+                    val candidates = speechVoiceCatalog(voices, locale)
+                    val deadline = SystemClock.elapsedRealtime() + 6_000
+                    for (voice in candidates) {
+                        if (voice.name in attempted || !voice.matchesSearch(names.getValue(voice.name), search)) continue
+                        val remaining = deadline - SystemClock.elapsedRealtime()
+                        if (remaining <= 0) break
+                        val fingerprint = withTimeoutOrNull(remaining) { client.speechFingerprint(context, voice) }
+                        attempted += voice.name
+                        if (fingerprint != null) fingerprints = fingerprints + (voice.name to fingerprint)
+                    }
+                }
+            }
         }
-        preview = null
+        installed = emptyList()
     }
 
-    val options = choices?.voices
-    val active = choices?.selected ?: options?.firstOrNull()
+    val active = choices.selected ?: recommended
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Read-aloud voice") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+            Column {
                 when {
-                    options == null -> Text("Finding installed voices…", Modifier.padding(vertical = 8.dp))
-                    options.isEmpty() -> Text("No installed offline voices match this language.", Modifier.padding(vertical = 8.dp))
-                    else -> for ((index, voice) in options.withIndex()) {
-                        val name = voiceNames[index]
-                        val locale = voice.locale.getDisplayName()
-                        val subtitle = if (index == 0) "Recommended · $locale" else locale
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                VoiceOption(name, subtitle, active == voice,
-                                    onClick = { onSelect(voice.name.takeUnless { index == 0 }) })
-                            }
-                            IconButton(enabled = preview == null, onClick = { preview = voice }) {
-                                Icon(Icons.Filled.PlayArrow, "Preview $name")
+                    installed == null -> Text("Finding installed voices…", Modifier.padding(vertical = 8.dp))
+                    catalog.isEmpty() -> Text("No installed offline voices.", Modifier.padding(vertical = 8.dp))
+                    else -> {
+                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+                            label = { Text("Search voices") }, singleLine = true)
+                        Spacer(Modifier.height(8.dp))
+                        if (options.isEmpty()) Text("No voices match your search.")
+                        LazyColumn(Modifier.weight(1f, fill = false).selectableGroup()) {
+                            items(options, key = { it.name }) { voice ->
+                                val name = labels.getValue(voice.name)
+                                val locale = voice.locale.getDisplayName()
+                                val subtitle = if (voice == recommended) "Recommended · $locale" else locale
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) {
+                                        VoiceOption(name, subtitle, active == voice,
+                                            onClick = { onSelect(voice.name.takeUnless { voice == recommended }) })
+                                    }
+                                    IconButton(enabled = preview == null, onClick = { preview = voice }) {
+                                        Icon(Icons.Filled.PlayArrow, "Preview $name")
+                                    }
+                                }
                             }
                         }
                     }
@@ -163,6 +236,9 @@ internal fun SpeechVoiceDialog(
                 message?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
             }
         },
+        dismissButton = if (preferred != null) {
+            { TextButton(onClick = { onSelect(null) }) { Text("Use automatic voice") } }
+        } else null,
         confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
     )
 }
