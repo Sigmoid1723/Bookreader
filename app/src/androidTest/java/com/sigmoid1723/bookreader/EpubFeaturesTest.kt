@@ -7,6 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -14,7 +15,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,7 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -798,6 +806,107 @@ class EpubFeaturesTest {
             instrumentation.runOnMainSync { controller?.release() }
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun sentenceJumpsAndFloatingButtonPositionSurvivePausingAndReopening() {
+        val book = fixture("harbour.epub")
+        val prefs = ReadAloudService.settings(app)
+        val original = prefs.all
+        val positionKeys = listOf("floating_playback_x", "floating_playback_y")
+        val first = "At berth 1, the tide had left a dark line on the quay."
+        val second = "A gull stood on the iron ring while the harbour keeper checked the ropes."
+        val third = "She set a lantern beside the painted gate and listened for the ferry."
+        val paragraph = "$first $second $third"
+        val start = runBlocking {
+            val publication = app.library.open(book)
+            try {
+                val block = requireNotNull(publication.locatorFromLink(publication.readingOrder[1]))
+                    .copyWithLocations(otherLocations = mapOf("cssSelector" to "#berth1"))
+                requireNotNull(SpeechPassage.sentenceAt(block, paragraph, first.length + 1, "en"))
+            } finally {
+                publication.close()
+            }
+        }
+        val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
+        val next = SessionCommand(SpeechCommand.NEXT_SENTENCE.name, Bundle.EMPTY)
+        val previous = SessionCommand(SpeechCommand.PREVIOUS_SENTENCE.name, Bundle.EMPTY)
+        fun expectPausedAt(sentence: String) {
+            val match = runBlocking {
+                withTimeoutOrNull(30_000) {
+                    ReadAloudService.state.first {
+                        it.status == SpeechStatus.PAUSED && it.passage?.text?.highlight?.trim() == sentence
+                    }
+                }
+            }
+            assertNotNull("Expected paused speech at $sentence. Actual state was ${ReadAloudService.state.value}", match)
+        }
+
+        try {
+            prefs.edit().putFloat("speed", .5f).apply()
+            val moved = open(book).use { reader ->
+                visibleContent(reader, "document.getElementById('berth1') !== null || !!document.body.innerText")
+                reader.onActivity { activity ->
+                    activity.lifecycleScope.launch {
+                        ReadAloudService.state.first {
+                            it.bookId == book.id && it.status == SpeechStatus.PLAYING &&
+                                it.passage?.text?.highlight?.trim() == second
+                        }
+                        ReadAloudService.send(activity, book.id, SpeechCommand.PAUSE)
+                    }
+                    ReadAloudService.send(activity, book.id, SpeechCommand.START, start)
+                }
+                expectPausedAt(second)
+                val button = By.desc("Playback controls")
+                val initial = control(button).visibleCenter
+
+                val targetX = device.displayWidth * (if (initial.x < device.displayWidth / 2) 2 else 1) / 3
+                val targetY = device.displayHeight * (if (initial.y < device.displayHeight / 2) 2 else 1) / 3
+                assertTrue(device.swipe(initial.x, initial.y, targetX, targetY, 35))
+                val center = control(button).visibleCenter
+                assertTrue("Button stopped at $center instead of near the drop point",
+                    kotlin.math.abs(center.x - targetX) < 50 && kotlin.math.abs(center.y - targetY) < 50)
+                assertFalse(device.hasObject(By.desc("Next sentence")))
+
+                control(button).click()
+                control(By.desc("Previous sentence")).click()
+                expectPausedAt(first)
+                control(By.desc("Next sentence")).click()
+                expectPausedAt(second)
+                center
+            }
+            val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
+            try {
+                instrumentation.runOnMainSync {
+                    assertTrue(media.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
+                    assertTrue(media.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+                    assertEquals(listOf(previous, next), media.mediaButtonPreferences.map { it.sessionCommand })
+                }
+                for ((command, sentence) in listOf(next to third, previous to second)) {
+                    val result = AtomicReference<com.google.common.util.concurrent.ListenableFuture<SessionResult>>()
+                    instrumentation.runOnMainSync { result.set(media.sendCustomCommand(command, Bundle.EMPTY)) }
+                    assertEquals(SessionResult.RESULT_SUCCESS, result.get().get(5, TimeUnit.SECONDS).resultCode)
+                    expectPausedAt(sentence)
+                }
+            } finally {
+                instrumentation.runOnMainSync { media.release() }
+            }
+            open(book).use {
+                assertEquals(moved, control(By.desc("Playback controls")).visibleCenter)
+                it.onActivity { activity -> ReadAloudService.send(activity, book.id, SpeechCommand.STOP) }
+                await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().apply {
+                for (key in positionKeys + "speed") {
+                    val saved = original[key] as? Float
+                    if (saved == null) remove(key) else putFloat(key, saved)
+                }
+                val bookmark = original[book.id] as? String
+                if (bookmark == null) remove(book.id) else putString(book.id, bookmark)
+            }.apply()
         }
     }
 

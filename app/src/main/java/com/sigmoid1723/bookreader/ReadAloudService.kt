@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.Voice
@@ -19,9 +20,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
@@ -40,7 +45,7 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.getOrElse
 
-internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE }
+internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE }
 internal enum class SpeechStatus { IDLE, LOADING, READY, PLAYING, PAUSED, ERROR }
 internal data class SpeechState(
     val bookId: String? = null,
@@ -56,6 +61,8 @@ internal data class SpeechState(
 class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     companion object {
         private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
+        private val previousSentence = SessionCommand(SpeechCommand.PREVIOUS_SENTENCE.name, Bundle.EMPTY)
+        private val nextSentence = SessionCommand(SpeechCommand.NEXT_SENTENCE.name, Bundle.EMPTY)
         private val mutableState = MutableStateFlow(SpeechState())
         internal val state = mutableState.asStateFlow()
         internal fun settings(context: Context) = context.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
@@ -82,6 +89,42 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var currentRequest = 0
     private var session: MediaSession? = null
     private var updateVoice: (() -> Unit)? = null
+    private val sentenceButtons by lazy {
+        listOf(
+            sentenceButton(previousSentence, R.drawable.previous_sentence, R.string.previous_sentence),
+            sentenceButton(nextSentence, R.drawable.next_sentence, R.string.next_sentence),
+        )
+    }
+
+    private val mediaCallback = object : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(previousSentence).add(nextSentence).build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ) = Futures.immediateFuture(SessionResult(when (customCommand) {
+            previousSentence, nextSentence -> {
+                val player = session.player as? SpeechNotificationPlayer
+                if (player == null) SessionResult.RESULT_ERROR_INVALID_STATE
+                else {
+                    player.skipSentence(forward = customCommand == nextSentence)
+                    SessionResult.RESULT_SUCCESS
+                }
+            }
+            else -> SessionResult.RESULT_ERROR_NOT_SUPPORTED
+        }))
+    }
+
+    private fun sentenceButton(command: SessionCommand, icon: Int, label: Int) =
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(icon)
+            .setDisplayName(getString(label)).setSessionCommand(command)
+            .setSlots(CommandButton.SLOT_OVERFLOW).build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val command = SpeechCommand.entries.find { it.name == intent?.action }
@@ -97,6 +140,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 it.player.pause()
                 it.setSessionActivity(readerIntent(id))
                 it.player = opening
+                it.setMediaButtonPreferences(emptyList())
             }
             currentRequest = startId
             updateVoice = null
@@ -112,6 +156,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 SpeechCommand.PLAY -> session?.player?.play()
                 SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
                 SpeechCommand.VOICE -> updateVoice?.invoke()
+                SpeechCommand.PREVIOUS_SENTENCE, SpeechCommand.NEXT_SENTENCE ->
+                    (session?.player as? SpeechNotificationPlayer)?.skipSentence(forward = command == SpeechCommand.NEXT_SENTENCE)
                 SpeechCommand.STOP -> onStopRequested()
                 else -> Unit
             }
@@ -177,13 +223,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             updateVoice?.invoke()
             mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
             val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
-            val notificationPlayer = SpeechNotificationPlayer(controls)
+            val notificationPlayer = SpeechNotificationPlayer(controls, player)
             val media = session
             if (media == null) {
-                session = MediaSession.Builder(this, notificationPlayer).setSessionActivity(readerIntent(id)).build()
+                session = MediaSession.Builder(this, notificationPlayer).setSessionActivity(readerIntent(id))
+                    .setCallback(mediaCallback).setMediaButtonPreferences(sentenceButtons).build()
                     .also(::addSession)
             } else {
                 media.player = notificationPlayer
+                media.setMediaButtonPreferences(sentenceButtons)
             }
             coroutineScope {
                 val notification = launch {

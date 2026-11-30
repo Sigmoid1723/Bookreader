@@ -2,6 +2,7 @@ package com.sigmoid1723.bookreader
 
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.RectF
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -17,33 +18,40 @@ import kotlinx.coroutines.flow.first
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.core.view.isVisible
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -83,6 +91,8 @@ class ReaderActivity : FragmentActivity() {
     companion object {
         const val BOOK_ID = "book_id"
         private const val FULL_SCREEN = "full_screen"
+        private const val PLAYBACK_X = "floating_playback_x"
+        private const val PLAYBACK_Y = "floating_playback_y"
     }
 
     private val library get() = (application as BookreaderApp).library
@@ -103,7 +113,9 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
-    private lateinit var playbackControls: ComposeView
+    private lateinit var playbackControls: PlaybackOverlay
+    private var playbackPosition = Offset(1f, 0f)
+    private var playbackInsets = Insets.NONE
     private lateinit var container: FrameLayout
     private lateinit var fullScreenBack: OnBackPressedCallback
     private var title by mutableStateOf("Opening book…")
@@ -124,7 +136,9 @@ class ReaderActivity : FragmentActivity() {
         root = FrameLayout(this)
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        speechSpeed = ReadAloudService.settings(this).getFloat("speed", 1f)
+        val speechSettings = ReadAloudService.settings(this)
+        speechSpeed = speechSettings.getFloat("speed", 1f)
+        playbackPosition = Offset(speechSettings.getFloat(PLAYBACK_X, 1f), speechSettings.getFloat(PLAYBACK_Y, 0f))
         header = ComposeView(this).apply {
             isClickable = true
             setContent { BookreaderTheme(appearance) { Header() } }
@@ -133,17 +147,21 @@ class ReaderActivity : FragmentActivity() {
             isClickable = true
             setContent { BookreaderTheme(appearance) { ReadingFooter() } }
         }
-        playbackControls = ComposeView(this).apply {
+        playbackControls = PlaybackOverlay().apply {
             isVisible = false
-            setContent {
-                BookreaderTheme(appearance) {
-                    if (ready && listening) book?.let { PlaybackControls(it) }
+            addView(ComposeView(this@ReaderActivity).apply {
+                setContent {
+                    BookreaderTheme(appearance) {
+                        if (ready && listening) book?.let { PlaybackControls(it) }
+                    }
                 }
-            }
+            }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
-        root.addView(playbackControls, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        root.addView(playbackControls, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
+        playbackControls.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar()
@@ -151,7 +169,8 @@ class ReaderActivity : FragmentActivity() {
             container.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             val bars = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             header.setPadding(bars.left, bars.top, bars.right, 0)
-            playbackControls.setPadding(bars.left, bars.top, bars.right, 0)
+            playbackInsets = bars
+            placePlaybackButton()
             footer.setPadding(bars.left, 0, bars.right, bars.bottom)
             insets
         }
@@ -420,6 +439,76 @@ class ReaderActivity : FragmentActivity() {
         playbackControls.isVisible = fullScreen && ready && active
     }
 
+    private fun playbackTravelBounds(): Rect {
+        val left = playbackInsets.left
+        val top = playbackInsets.top
+        return Rect(left, top,
+            (root.width - playbackInsets.right - playbackControls.width).coerceAtLeast(left),
+            (root.height - playbackInsets.bottom - playbackControls.height).coerceAtLeast(top))
+    }
+
+    private fun placePlaybackButton() {
+        val bounds = playbackTravelBounds()
+        playbackControls.x = bounds.left + bounds.width() * playbackPosition.x
+        playbackControls.y = bounds.top + bounds.height() * playbackPosition.y
+    }
+
+    private fun movePlaybackButton(position: Offset) {
+        val bounds = playbackTravelBounds()
+        val horizontal = if (bounds.width() == 0) playbackPosition.x
+            else ((position.x - bounds.left) / bounds.width()).coerceIn(0f, 1f)
+        val vertical = if (bounds.height() == 0) playbackPosition.y
+            else ((position.y - bounds.top) / bounds.height()).coerceIn(0f, 1f)
+        playbackPosition = Offset(horizontal, vertical)
+        placePlaybackButton()
+    }
+
+    private fun savePlaybackPosition() {
+        ReadAloudService.settings(this).edit()
+            .putFloat(PLAYBACK_X, playbackPosition.x).putFloat(PLAYBACK_Y, playbackPosition.y).apply()
+    }
+
+    private inner class PlaybackOverlay : FrameLayout(this@ReaderActivity) {
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var touchOrigin = Offset.Zero
+        private var buttonOrigin = Offset.Zero
+        private var dragging = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragging = false
+                    touchOrigin = Offset(event.rawX, event.rawY)
+                    buttonOrigin = Offset(x, y)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val delta = Offset(event.rawX, event.rawY) - touchOrigin
+                    if (delta.getDistance() > touchSlop) {
+                        dragging = true
+                        movePlaybackButton(buttonOrigin + delta)
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        // The child FAB handles clicks, including accessibility clicks.
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!dragging) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP ->
+                    movePlaybackButton(buttonOrigin + Offset(event.rawX, event.rawY) - touchOrigin)
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                dragging = false
+                savePlaybackPosition()
+            }
+            return true
+        }
+    }
+
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/overlay"
     }
@@ -558,59 +647,108 @@ class ReaderActivity : FragmentActivity() {
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
-        Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
-            FilledTonalIconButton(onClick = {
-                choosingSpeed = false
-                menuOpen = true
-            }) {
-                Icon(Icons.Filled.MoreVert, "Playback controls")
+        val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
+        Box(Modifier.padding(10.dp)) {
+            FloatingActionButton(
+                onClick = {
+                    choosingSpeed = false
+                    menuOpen = true
+                },
+                modifier = Modifier.size(56.dp),
+                shape = CircleShape,
+            ) {
+                Icon(painterResource(R.drawable.speaker), "Playback controls")
             }
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(280.dp),
-                shape = RoundedCornerShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.width(320.dp),
+                shape = RoundedCornerShape(28.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    FilledIconButton(
-                        enabled = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED,
+                    HorizontalDivider(Modifier.weight(1f))
+                    Text(
+                        stringResource(R.string.read_aloud_tray),
+                        fontFamily = FontFamily.Serif,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                    HorizontalDivider(Modifier.weight(1f))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PlaybackMenuButton(
+                        label = stringResource(R.string.previous_sentence),
+                        caption = stringResource(R.string.previous_sentence_caption),
+                        enabled = canNavigate,
+                        modifier = Modifier.weight(1f),
+                        onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
+                    ) {
+                        Icon(painterResource(R.drawable.sentence_chevron_back), contentDescription = null)
+                    }
+                    PlaybackMenuButton(
+                        label = playbackLabel(status),
+                        enabled = canNavigate,
+                        modifier = Modifier.weight(1f),
+                        primary = true,
                         onClick = {
                             togglePlayback(selected, status)
                             menuOpen = false
                         },
                     ) {
-                        PlaybackIcon(status)
+                        PlaybackIcon(status, description = null)
                     }
-                    OutlinedButton(
-                        onClick = { choosingSpeed = !choosingSpeed },
-                        modifier = Modifier.semantics { contentDescription = "Speech speed" },
-                        contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
+                    PlaybackMenuButton(
+                        label = stringResource(R.string.next_sentence),
+                        caption = stringResource(R.string.next_sentence_caption),
+                        enabled = canNavigate,
+                        modifier = Modifier.weight(1f),
+                        onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
                     ) {
-                        Text(speedLabel(speechSpeed))
-                        Icon(
-                            Icons.Filled.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(painterResource(R.drawable.sentence_chevron_forward), contentDescription = null)
                     }
-                    TextButton(
-                        enabled = status != SpeechStatus.LOADING,
-                        onClick = {
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        OutlinedButton(
+                            onClick = { choosingSpeed = !choosingSpeed },
+                            modifier = Modifier.semantics { contentDescription = "Speech speed" },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(speedLabel(speechSpeed))
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        TextButton(
+                            enabled = status != SpeechStatus.LOADING,
+                            onClick = {
+                                menuOpen = false
+                                voiceDialogSource = VoiceDialogSource.PLAYBACK
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) { Text("Voice") }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        IconButton(onClick = {
                             menuOpen = false
-                            voiceDialogSource = VoiceDialogSource.PLAYBACK
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) { Text("Voice") }
-                    IconButton(onClick = {
-                        menuOpen = false
-                        updateFullScreen(false)
-                    }) {
-                        Icon(Icons.Filled.Menu, "Show reader controls")
+                            updateFullScreen(false)
+                        }) {
+                            Icon(Icons.Filled.Menu, "Show reader controls")
+                        }
                     }
                 }
                 if (choosingSpeed) {
@@ -619,6 +757,58 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
             if (voiceDialogSource == VoiceDialogSource.PLAYBACK) BookVoiceDialog(selected)
+        }
+    }
+
+    @Composable
+    private fun PlaybackMenuButton(
+        label: String,
+        enabled: Boolean,
+        modifier: Modifier,
+        caption: String = label,
+        primary: Boolean = false,
+        onClick: () -> Unit,
+        icon: @Composable () -> Unit,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val iconBackground = when {
+            !enabled -> colors.onSurface.copy(alpha = .12f)
+            primary -> colors.primary
+            else -> colors.secondaryContainer
+        }
+        val iconColor = when {
+            !enabled -> colors.onSurface.copy(alpha = .38f)
+            primary -> colors.onPrimary
+            else -> colors.onSecondaryContainer
+        }
+        TextButton(
+            onClick = onClick,
+            modifier = modifier.semantics { contentDescription = label },
+            enabled = enabled,
+            shape = RoundedCornerShape(16.dp),
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = if (primary) CircleShape else RoundedCornerShape(14.dp),
+                        color = iconBackground,
+                        contentColor = iconColor,
+                    ) {
+                        Box(Modifier.size(if (primary) 56.dp else 44.dp), contentAlignment = Alignment.Center) {
+                            icon()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    caption,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                    minLines = 2,
+                )
+            }
         }
     }
 
@@ -727,11 +917,11 @@ class ReaderActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun PlaybackIcon(status: SpeechStatus) {
+    private fun PlaybackIcon(status: SpeechStatus, description: String? = playbackLabel(status)) {
         if (status == SpeechStatus.PLAYING) {
-            Icon(painterResource(R.drawable.pause), playbackLabel(status))
+            Icon(painterResource(R.drawable.pause), description)
         } else {
-            Icon(Icons.Filled.PlayArrow, playbackLabel(status))
+            Icon(Icons.Filled.PlayArrow, description)
         }
     }
 
