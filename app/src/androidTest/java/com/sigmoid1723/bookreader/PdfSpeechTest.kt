@@ -308,7 +308,7 @@ class PdfSpeechTest {
             }
             await("Notification did not show elapsed time and book position") {
                 val details = mediaText()
-                val percent = details?.substringAfter(" listened, ")?.substringBefore("% of book")?.toIntOrNull()
+                val percent = details?.substringAfter(" listened, ")?.removeSuffix("%")?.toIntOrNull()
                 details != null && percent != null && percent in 66..99 && !details.startsWith("00:00") &&
                     notificationText() == details
             }

@@ -1,4 +1,4 @@
 <resources>
     <string name="speech_notification_elapsed">%1$s listened</string>
-    <string name="speech_notification_progress">%1$s listened, %2$d%% of book</string>
+    <string name="speech_notification_progress">%1$s listened, %2$d%%</string>
 </resources>
