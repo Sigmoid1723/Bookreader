@@ -6,9 +6,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.PowerManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
+import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.tts.Voice
+import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
@@ -16,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.*
@@ -170,14 +177,22 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             updateVoice?.invoke()
             mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
             val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
+            val notificationPlayer = SpeechNotificationPlayer(controls)
             val media = session
             if (media == null) {
-                session = MediaSession.Builder(this, controls).setSessionActivity(readerIntent(id)).build()
+                session = MediaSession.Builder(this, notificationPlayer).setSessionActivity(readerIntent(id)).build()
                     .also(::addSession)
             } else {
-                media.player = controls
+                media.player = notificationPlayer
             }
             coroutineScope {
+                val notification = launch {
+                    val metadata = controls.mediaMetadata
+                    if (metadata.artworkData == null && metadata.artworkUri == null) {
+                        launch { notificationArtwork(library, book)?.let(notificationPlayer::setCover) }
+                    }
+                    updateListeningDetails(player, notificationPlayer)
+                }
                 val calls = launch(start = CoroutineStart.UNDISPATCHED) {
                     controls.monitorAudioMode(this@ReadAloudService)
                 }
@@ -228,6 +243,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 power.cancelAndJoin()
                 calls.cancelAndJoin()
                 positions.cancelAndJoin()
+                notification.cancelAndJoin()
                 val failure = terminal.state as? TtsNavigator.State.Failure
                 if (failure != null) {
                     val reason = failure.error.cause?.message ?: failure.error.message
@@ -255,6 +271,62 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
+        }
+    }
+
+    private suspend fun notificationArtwork(library: Library, book: Book): ByteArray? = withContext(Dispatchers.IO) {
+        val cover = library.covers.load(book) ?: return@withContext null
+        val size = maxOf(cover.width, cover.height)
+        val artwork = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        try {
+            // Android can use the artwork as a backdrop. Leave space for the text on the left.
+            val canvas = Canvas(artwork)
+            canvas.drawColor(getColor(R.color.launcher_pine))
+            val coverWidth = cover.width * .45f
+            val coverHeight = cover.height * .45f
+            val coverRight = size * .95f
+            val top = (size - coverHeight) / 2f
+            val bounds = RectF(coverRight - coverWidth, top, coverRight, top + coverHeight)
+            canvas.drawBitmap(cover, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
+            val output = ByteArrayOutputStream()
+            if (artwork.compress(Bitmap.CompressFormat.PNG, 100, output)) output.toByteArray() else null
+        } finally {
+            artwork.recycle()
+        }
+    }
+
+    private suspend fun updateListeningDetails(speech: AndroidTtsNavigator, notification: SpeechNotificationPlayer) {
+        val readingOrder = speech.readingOrder.items
+        val sectionIndices = readingOrder.mapIndexed { index, item -> item.href to index }.toMap()
+        val progress = speech.location.map { location ->
+            val positions = location.utteranceLocator.locations
+            val fraction = positions.totalProgression ?: sectionIndices[location.href]?.let { index ->
+                (index + (positions.progression ?: 0.0)) / readingOrder.size
+            }
+            fraction?.let { (it.coerceIn(0.0, 1.0) * 100).toInt() }
+        }.distinctUntilChanged()
+        val playing = speech.playback.map {
+            it.playWhenReady && it.state is TtsNavigator.State.Ready
+        }.distinctUntilChanged()
+
+        var pausedElapsedMs = 0L
+        var playingSinceMs: Long? = null
+        combine(playing, progress, ::Pair).collectLatest { (isPlaying, percent) ->
+            val now = SystemClock.elapsedRealtime()
+            if (isPlaying) {
+                if (playingSinceMs == null) playingSinceMs = now
+            } else {
+                playingSinceMs?.let { pausedElapsedMs += now - it }
+                playingSinceMs = null
+            }
+            do {
+                val elapsed = pausedElapsedMs + (playingSinceMs?.let { SystemClock.elapsedRealtime() - it } ?: 0)
+                val time = DateUtils.formatElapsedTime(elapsed / 1000)
+                val details = if (percent == null) getString(R.string.speech_notification_elapsed, time)
+                else getString(R.string.speech_notification_progress, time, percent)
+                notification.updateListeningDetails(details)
+                if (isPlaying) delay(1000 - elapsed % 1000)
+            } while (isPlaying)
         }
     }
 

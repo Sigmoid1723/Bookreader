@@ -1,5 +1,7 @@
 package com.sigmoid1723.bookreader
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.graphics.Point
 import android.view.ViewGroup
@@ -279,6 +281,63 @@ class PdfSpeechTest {
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
             if (screenOff) device.wakeUp()
+            prefs.edit().putFloat("speed", oldSpeed).apply()
+        }
+    }
+
+    @Test fun mediaNotificationShowsBookProgressAndPausesTheListeningTimer() {
+        val book = fixture("river-survey.pdf")
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        prefs.edit().putFloat("speed", .5f).apply()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun notificationText() = manager.activeNotifications
+            .firstOrNull()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        var controller: MediaController? = null
+        try {
+            open(book).use { scene ->
+                scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START, PdfSpeech.locator(3)) }
+                await("Narration did not start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+            }
+            val token = SessionToken(app, ComponentName(app, ReadAloudService::class.java))
+            val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
+            controller = media
+            fun mediaText(): String? {
+                var details: String? = null
+                instrumentation.runOnMainSync { details = media.mediaMetadata.artist?.toString() }
+                return details
+            }
+            await("Notification did not show elapsed time and book position") {
+                val details = mediaText()
+                val percent = details?.substringAfter(" listened, ")?.substringBefore("% of book")?.toIntOrNull()
+                details != null && percent != null && percent in 66..99 && !details.startsWith("00:00") &&
+                    notificationText() == details
+            }
+            await("Media session did not publish the PDF cover") {
+                var hasArtwork = false
+                instrumentation.runOnMainSync { hasArtwork = media.mediaMetadata.artworkData?.isNotEmpty() == true }
+                hasArtwork
+            }
+            instrumentation.runOnMainSync { media.pause() }
+            await("Narration did not pause") {
+                var isPlaying = true
+                instrumentation.runOnMainSync { isPlaying = media.isPlaying }
+                !isPlaying && ReadAloudService.state.value.status == SpeechStatus.PAUSED
+            }
+            // The session and notification can still deliver the final tick after the pause event.
+            SystemClock.sleep(1500)
+            val paused = requireNotNull(mediaText())
+            SystemClock.sleep(1250)
+            assertEquals(paused, mediaText())
+            assertEquals(paused, notificationText())
+            instrumentation.runOnMainSync { media.play() }
+            await("Listening time did not resume") {
+                val details = mediaText()
+                details != null && details.substringBefore(" listened") > paused.substringBefore(" listened") &&
+                    notificationText() == details
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller?.release() }
+            app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
