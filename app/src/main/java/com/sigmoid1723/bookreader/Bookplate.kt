@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -27,10 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 private val CoverShape = RoundedCornerShape(4.dp)
-private val PreviewPageShape = RoundedCornerShape(2.dp)
-private val PreviewMount = Color(0xFFE7DED0)
-private val PreviewEdge = Color(0xFFAB9E8A)
-private val PreviewPaper = Color(0xFFFAF8F2)
 
 // A small landscape engraving, also used as the device on each clothbound cover.
 @Composable
@@ -77,18 +72,14 @@ internal fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
             if (value == null) value = covers.load(book)
         }.value
     }
-    Box(modifier.shadow(1.dp, CoverShape)) {
+    Box(modifier.clip(CoverShape)) {
         val cover = bitmap
         if (cover == null) {
             ClothCover(book)
         } else {
             Image(cover.asImageBitmap(), contentDescription = null,
                 modifier = Modifier.fillMaxSize()
-                    .background(PreviewMount)
-                    .border(0.75.dp, PreviewEdge, CoverShape)
-                    .padding(start = 2.dp, top = 2.dp, end = 2.dp, bottom = 3.dp)
-                    .clip(PreviewPageShape)
-                    .background(PreviewPaper),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f), CoverShape),
                 contentScale = ContentScale.Fit)
         }
     }
