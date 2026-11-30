@@ -68,19 +68,7 @@ internal object PlainText {
     }
 
     private fun readSections(file: File, emit: (String) -> Unit) {
-        file.inputStream().buffered().use { input ->
-            input.mark(3)
-            val first = input.read()
-            val second = input.read()
-            val charset = when {
-                first == 0xff && second == 0xfe -> Charsets.UTF_16LE
-                first == 0xfe && second == 0xff -> Charsets.UTF_16BE
-                else -> {
-                    if (!(first == 0xef && second == 0xbb && input.read() == 0xbf)) input.reset()
-                    Charsets.UTF_8
-                }
-            }
-            val reader = LineNumberReader(InputStreamReader(input, charset.newDecoder()))
+        openReader(file).use { reader ->
             val section = StringBuilder()
             var hasText = false
             try {
@@ -110,6 +98,42 @@ internal object PlainText {
             }
             if (!hasText) throw IOException("This plain-text file has no readable text.")
             if (section.isNotEmpty()) emit(section.toString())
+        }
+    }
+
+    fun openingText(file: File): String = openReader(file).use { reader ->
+        buildString {
+            var hasText = false
+            while (length < 1600) {
+                val code = reader.read()
+                if (code < 0) break
+                val char = code.toChar()
+                if (!hasText && char.isWhitespace()) continue
+                hasText = true
+                append(if (char == '\u000c') '\n' else char)
+            }
+            if (lastOrNull()?.isHighSurrogate() == true) deleteCharAt(lastIndex)
+        }
+    }
+
+    private fun openReader(file: File): LineNumberReader {
+        val input = file.inputStream().buffered()
+        try {
+            input.mark(3)
+            val first = input.read()
+            val second = input.read()
+            val charset = when {
+                first == 0xff && second == 0xfe -> Charsets.UTF_16LE
+                first == 0xfe && second == 0xff -> Charsets.UTF_16BE
+                else -> {
+                    if (!(first == 0xef && second == 0xbb && input.read() == 0xbf)) input.reset()
+                    Charsets.UTF_8
+                }
+            }
+            return LineNumberReader(InputStreamReader(input, charset.newDecoder()))
+        } catch (e: IOException) {
+            input.close()
+            throw e
         }
     }
 }

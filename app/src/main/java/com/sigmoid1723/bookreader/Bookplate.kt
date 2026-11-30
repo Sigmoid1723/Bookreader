@@ -1,12 +1,16 @@
 package com.sigmoid1723.bookreader
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -15,7 +19,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 // A small landscape engraving, also used as the device on each clothbound cover.
@@ -55,7 +62,27 @@ internal fun Landscape(modifier: Modifier, ink: Color, paper: Color, foil: Color
 }
 
 @Composable
-internal fun ClothCover(book: Book) {
+internal fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
+    val app = LocalContext.current.applicationContext as BookreaderApp
+    val bitmap = key(book.id) {
+        produceState<Bitmap?>(null) {
+            value = app.library.covers.load(book)
+        }.value
+    }
+    Box(modifier.clip(RoundedCornerShape(2.dp, 5.dp, 5.dp, 2.dp))) {
+        val cover = bitmap
+        if (cover == null) {
+            ClothCover(book)
+        } else {
+            Image(cover.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.fillMaxSize().background(Color(0xFFF8F3E5)),
+                contentScale = ContentScale.Fit)
+        }
+    }
+}
+
+@Composable
+private fun ClothCover(book: Book) {
     val cloth = when (book.id.hashCode().mod(4)) {
         0 -> Color(0xFF41556C)
         1 -> Color(0xFF80513D)
@@ -63,7 +90,7 @@ internal fun ClothCover(book: Book) {
         else -> Color(0xFF675169)
     }
     val linen = Color(0xFFF2DDB6)
-    Box(Modifier.size(49.dp, 65.dp).clip(RoundedCornerShape(2.dp, 5.dp, 5.dp, 2.dp)).background(cloth)) {
+    Box(Modifier.fillMaxSize().background(cloth)) {
         Spacer(Modifier.fillMaxHeight().width(5.dp).background(Color.Black.copy(alpha = .17f)))
         Column(Modifier.fillMaxSize().padding(start = 7.dp, top = 7.dp, end = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {

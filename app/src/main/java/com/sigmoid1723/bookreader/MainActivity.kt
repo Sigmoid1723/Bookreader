@@ -43,6 +43,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -254,6 +255,11 @@ class MainActivity : ComponentActivity() {
                         })
                 }
             }
+            val shelf = books.orEmpty()
+            LaunchedEffect(shelf.map { it.id }.toSet()) {
+                val covers = (application as BookreaderApp).library.covers
+                for (book in shelf) covers.cache(book)
+            }
         }
     }
 
@@ -381,7 +387,7 @@ private fun LibraryScreen(
             val listState = key(showRecent, model.sort, query, filterByStar) { rememberLazyListState() }
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
                 item {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp).heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
                         if (showRecent && selection == null && visibleBooks.isNotEmpty()) {
@@ -407,8 +413,11 @@ private fun LibraryScreen(
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     if (sectionBooks.isNotEmpty()) {
-                        if (selection != null) {
-                            Text("Select books", Modifier.padding(vertical = 12.dp))
+                        if (selection != null && !showRecent) {
+                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                Text("Select books")
+                            }
+                            HorizontalDivider(color = colors.outlineVariant)
                         } else if (!showRecent) {
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -449,32 +458,35 @@ private fun LibraryScreen(
                     }
                     Row(Modifier.fillMaxWidth().then(rowAction).padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (selection != null) {
-                            Checkbox(checked = selected, onCheckedChange = null, enabled = !model.removing,
-                                modifier = Modifier.padding(end = 12.dp))
-                        }
-                        ClothCover(book)
+                        ShelfCover(book, Modifier.size(49.dp, 65.dp))
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(book.title, fontFamily = FontFamily.Serif, fontSize = 22.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (book.author.isNotBlank()) Text(book.author, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
                         }
-                        if (selection == null) {
+                        Box(contentAlignment = Alignment.CenterEnd) {
+                            // Keep the title column the same width when the checkbox replaces the row action.
                             if (showRecent) {
                                 TextButton(onClick = {
                                     starredOnly = false
                                     model.addToLibrary(book)
-                                }, enabled = !model.importing) {
+                                }, enabled = selection == null && !model.importing,
+                                    modifier = if (selection == null) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}) {
                                     Text("Add to library")
                                 }
-                            } else IconToggleButton(checked = book.starred, enabled = !model.importing,
+                            } else if (selection == null) IconToggleButton(checked = book.starred, enabled = !model.importing,
                                 onCheckedChange = { model.setStarred(book.id, it) }) {
                                 if (book.starred) {
                                     Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}")
                                 } else {
                                     Icon(painterResource(R.drawable.star_outline),
                                         contentDescription = "Star ${book.title}")
+                                }
+                            }
+                            if (selection != null) {
+                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                    Checkbox(checked = selected, onCheckedChange = null, enabled = !model.removing)
                                 }
                             }
                         }
@@ -548,7 +560,7 @@ private fun ReadingPanel(book: Book?, importing: Boolean, onImport: () -> Unit, 
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                Landscape(Modifier.size(80.dp), leaves, pine, foil)
+                ShelfCover(book, Modifier.size(60.dp, 80.dp))
             }
         }
     }

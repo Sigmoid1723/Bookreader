@@ -135,6 +135,7 @@ class BookreaderApp : Application() {
 
 class Library(private val context: Context, val books: BookDao) {
     private val directory = File(context.filesDir, "books")
+    internal val covers = ShelfCovers(context, this)
     private val http = DefaultHttpClient()
     private val assets = AssetRetriever(context.contentResolver, http)
     private val opener = PublicationOpener(
