@@ -8,20 +8,14 @@ import androidx.media3.common.util.UnstableApi
 import org.readium.navigator.media.tts.AndroidTtsNavigator
 import org.readium.r2.shared.ExperimentalReadiumApi
 
-/** Exposes section navigation and listening metadata through the media session. */
+/** Exposes sentence navigation and listening metadata through the media session. */
 @OptIn(ExperimentalReadiumApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class SpeechNotificationPlayer(player: Player, private val speech: AndroidTtsNavigator) : ForwardingPlayer(player) {
-    private val sectionCommands = super.getAvailableCommands().buildUpon()
-        .addAll(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).build()
     private val listeners = LinkedHashSet<Player.Listener>()
     private val metadataChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
     private var listeningDetails: String? = null
     private var cover: ByteArray? = null
-
-    override fun getAvailableCommands(): Player.Commands = sectionCommands
-
-    override fun isCommandAvailable(command: Int): Boolean = sectionCommands.contains(command)
 
     fun skipSentence(forward: Boolean) {
         if (forward) speech.skipToNextUtterance() else speech.skipToPreviousUtterance()

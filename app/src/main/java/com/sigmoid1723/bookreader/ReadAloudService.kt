@@ -91,8 +91,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var updateVoice: (() -> Unit)? = null
     private val sentenceButtons by lazy {
         listOf(
-            sentenceButton(previousSentence, R.drawable.previous_sentence, R.string.previous_sentence),
-            sentenceButton(nextSentence, R.drawable.next_sentence, R.string.next_sentence),
+            sentenceButton(previousSentence, R.drawable.previous_sentence, R.string.previous_sentence, CommandButton.SLOT_BACK),
+            sentenceButton(nextSentence, R.drawable.next_sentence, R.string.next_sentence, CommandButton.SLOT_FORWARD),
         )
     }
 
@@ -121,10 +121,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         }))
     }
 
-    private fun sentenceButton(command: SessionCommand, icon: Int, label: Int) =
+    private fun sentenceButton(command: SessionCommand, icon: Int, label: Int, slot: Int) =
         CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(icon)
             .setDisplayName(getString(label)).setSessionCommand(command)
-            .setSlots(CommandButton.SLOT_OVERFLOW).build()
+            .setSlots(slot).build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val command = SpeechCommand.entries.find { it.name == intent?.action }

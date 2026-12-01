@@ -1,5 +1,7 @@
 package com.sigmoid1723.bookreader
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioAttributes
@@ -19,7 +21,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -441,7 +442,7 @@ class EpubFeaturesTest {
                 control(By.desc("Playback controls")).click()
                 val originalLayout = layout(beforeReflow)
                 assertEquals("Playback controls repaginated the book", silentLayout.toString(), originalLayout.toString())
-                control(By.desc("Show reader controls")).click()
+                control(By.desc("Exit full screen")).click()
                 control(By.desc("Read aloud"))
                 assertEquals("Showing the reader controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
                 tap("Appearance")
@@ -784,7 +785,7 @@ class EpubFeaturesTest {
                     assertEquals("Resumed media did not use the selected speed", 0.75f, resumedMedia.playbackParameters.speed, .001f)
                 }
                 control(By.desc("Playback controls")).click()
-                control(By.desc("Show reader controls")).click()
+                control(By.desc("Exit full screen")).click()
                 control(By.text("Chapters"))
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
                 control(By.desc("Pause")).click()
@@ -794,7 +795,7 @@ class EpubFeaturesTest {
                 control(By.desc("Full screen")).click()
                 assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
                 control(By.desc("Playback controls")).click()
-                control(By.desc("Show reader controls")).click()
+                control(By.desc("Exit full screen")).click()
                 val narration = control(By.desc("Read aloud"))
                 assertTrue(narration.isChecked)
                 narration.click()
@@ -879,19 +880,28 @@ class EpubFeaturesTest {
             val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
             try {
                 instrumentation.runOnMainSync {
-                    assertTrue(media.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
-                    assertTrue(media.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+                    assertFalse(media.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
+                    assertFalse(media.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
                     assertEquals(listOf(previous, next), media.mediaButtonPreferences.map { it.sessionCommand })
-                }
-                for ((command, sentence) in listOf(next to third, previous to second)) {
-                    val result = AtomicReference<com.google.common.util.concurrent.ListenableFuture<SessionResult>>()
-                    instrumentation.runOnMainSync { result.set(media.sendCustomCommand(command, Bundle.EMPTY)) }
-                    assertEquals(SessionResult.RESULT_SUCCESS, result.get().get(5, TimeUnit.SECONDS).resultCode)
-                    expectPausedAt(sentence)
                 }
             } finally {
                 instrumentation.runOnMainSync { media.release() }
             }
+            val notifications = app.getSystemService(NotificationManager::class.java)
+            fun sentenceControls(): Array<Notification.Action>? = notifications.activeNotifications
+                .firstNotNullOfOrNull { it.notification.actions?.takeIf { actions ->
+                    actions.size == 3 &&
+                        actions.first().title.toString() == app.getString(R.string.previous_sentence) &&
+                        actions.last().title.toString() == app.getString(R.string.next_sentence)
+                } }
+            await("The media notification should show three controls with sentence navigation on either side") {
+                sentenceControls() != null
+            }
+            val actions = requireNotNull(sentenceControls())
+            actions.last().actionIntent.send()
+            expectPausedAt(third)
+            actions.first().actionIntent.send()
+            expectPausedAt(second)
             open(book).use {
                 assertEquals(moved, control(By.desc("Playback controls")).visibleCenter)
                 it.onActivity { activity -> ReadAloudService.send(activity, book.id, SpeechCommand.STOP) }

@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -662,28 +661,13 @@ class ReaderActivity : FragmentActivity() {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(320.dp),
-                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.width(280.dp),
+                shape = RoundedCornerShape(22.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    HorizontalDivider(Modifier.weight(1f))
-                    Text(
-                        stringResource(R.string.read_aloud_tray),
-                        fontFamily = FontFamily.Serif,
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                    )
-                    HorizontalDivider(Modifier.weight(1f))
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 2.dp),
                 ) {
                     PlaybackMenuButton(
                         label = stringResource(R.string.previous_sentence),
@@ -692,7 +676,11 @@ class ReaderActivity : FragmentActivity() {
                         modifier = Modifier.weight(1f),
                         onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
                     ) {
-                        Icon(painterResource(R.drawable.sentence_chevron_back), contentDescription = null)
+                        Icon(
+                            painterResource(R.drawable.sentence_chevron_back),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                     PlaybackMenuButton(
                         label = playbackLabel(status),
@@ -713,12 +701,16 @@ class ReaderActivity : FragmentActivity() {
                         modifier = Modifier.weight(1f),
                         onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
                     ) {
-                        Icon(painterResource(R.drawable.sentence_chevron_forward), contentDescription = null)
+                        Icon(
+                            painterResource(R.drawable.sentence_chevron_forward),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -747,12 +739,12 @@ class ReaderActivity : FragmentActivity() {
                             menuOpen = false
                             updateFullScreen(false)
                         }) {
-                            Icon(Icons.Filled.Menu, "Show reader controls")
+                            Icon(painterResource(R.drawable.fullscreen_exit), stringResource(R.string.exit_full_screen))
                         }
                     }
                 }
                 if (choosingSpeed) {
-                    HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
                     SpeechSpeedGrid(selected, status) { menuOpen = false }
                 }
             }
@@ -785,22 +777,22 @@ class ReaderActivity : FragmentActivity() {
             onClick = onClick,
             modifier = modifier.semantics { contentDescription = label },
             enabled = enabled,
-            shape = RoundedCornerShape(16.dp),
-            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
         ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
                     Surface(
-                        shape = if (primary) CircleShape else RoundedCornerShape(14.dp),
+                        shape = if (primary) CircleShape else RoundedCornerShape(10.dp),
                         color = iconBackground,
                         contentColor = iconColor,
                     ) {
-                        Box(Modifier.size(if (primary) 56.dp else 44.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(if (primary) 44.dp else 36.dp), contentAlignment = Alignment.Center) {
                             icon()
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     caption,
                     modifier = Modifier.fillMaxWidth(),
