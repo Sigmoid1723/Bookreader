@@ -36,6 +36,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -255,6 +258,165 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun fixedEpubScrollsAcrossPagesAndPreservesThePageWhenSwitchingModes() {
+        val original = Appearance.load(app)
+        val book = fixedLayoutBook()
+        Appearance().save(app)
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                tap("Appearance")
+                tap("Continuous scroll")
+                tap("Apply")
+                visibleContent(scene, fixedPageVisible(1))
+                control(By.desc("Full screen")).click()
+                val x = device.displayWidth / 2
+                device.swipe(x, device.displayHeight * 4 / 5, x, device.displayHeight / 5, 15)
+                visibleContent(scene, fixedPageVisible(2))
+                revealReaderControls(device)
+                tap("Chapters")
+                tap("Plate 3")
+                visibleContent(scene, fixedPageVisible(3))
+                tap("Appearance")
+                tap("Paged")
+                tap("Apply")
+                visibleContent(scene, "document.getElementById('plate3') !== null")
+                tap("Appearance")
+                tap("Continuous scroll")
+                tap("Apply")
+                visibleContent(scene, fixedPageVisible(3))
+            }
+            open(book).use { scene -> visibleContent(scene, fixedPageVisible(3)) }
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun fixedEpubScrollTapsAnInternalLinkAndHighlightsTheSpokenSentence() {
+        val original = Appearance.load(app)
+        val book = fixedLayoutBook()
+        val prefs = ReadAloudService.settings(app)
+        val oldSpeed = prefs.getFloat("speed", 1f)
+        val bookmark = prefs.getString(book.id, null)
+        Appearance(textMode = ReadingMode.CONTINUOUS).save(app)
+        prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                control(By.desc("Full screen")).click()
+                tapFixedPageText(scene, 1, "#next")
+                visibleContent(scene, fixedPageVisible(2))
+                revealReaderControls(device)
+                control(By.desc("Read aloud")).click()
+                await("Narration did not start on plate two") {
+                    ReadAloudService.state.value.passage?.href?.toString() == "plates/plate2.xhtml"
+                }
+                tapFixedPageText(scene, 2, "#sentence")
+                await("Tapping fixed-layout text did not start its sentence") {
+                    ReadAloudService.state.value.passage?.text?.highlight?.trim() == "The second beacon marks the harbour."
+                }
+                ReadAloudService.send(app, book.id, SpeechCommand.PAUSE)
+                visibleContent(scene, "document.querySelectorAll('section')[1]?.querySelector('.speech div')?.offsetWidth > 0")
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().putFloat("speed", oldSpeed).putString(book.id, bookmark).apply()
+            original.save(app)
+        }
+    }
+
+    private fun fixedPageVisible(page: Int) = """(() => {
+        const frame = document.querySelectorAll('section')[$page - 1]?.querySelector('iframe');
+        if (!frame?.contentDocument?.getElementById('plate$page')) return false;
+        if (frame.contentWindow.getComputedStyle(frame.contentDocument.body).paddingTop !== '120px') return false;
+        const r = frame.getBoundingClientRect();
+        return r.top < innerHeight && r.bottom > 0;
+    })()"""
+
+    private fun tapFixedPageText(scene: ActivityScenario<ReaderActivity>, page: Int, selector: String) {
+        val point = AtomicReference<android.graphics.Point>()
+        await("Missing $selector on fixed-layout page $page") {
+            scene.onActivity { activity ->
+                val web = views(activity.window.decorView).filterIsInstance<FixedEpubScrollView>().single()
+                val origin = IntArray(2).also(web::getLocationOnScreen)
+                web.evaluateJavascript("""(() => {
+                    const frame = document.querySelectorAll('section')[$page - 1]?.querySelector('iframe');
+                    const element = frame?.contentDocument?.querySelector('$selector');
+                    if (!element) return null;
+                    const r = frame.getBoundingClientRect();
+                    const target = element.getBoundingClientRect();
+                    const scale = r.width / frame.clientWidth;
+                    return [(r.left + (target.left + 8) * scale) * devicePixelRatio,
+                        (r.top + (target.top + target.height / 2) * scale) * devicePixelRatio];
+                })()""") { raw ->
+                    if (raw.startsWith("[")) {
+                        val xy = org.json.JSONArray(raw)
+                        point.set(android.graphics.Point(origin[0] + xy.getInt(0), origin[1] + xy.getInt(1)))
+                    }
+                }
+            }
+            point.get() != null
+        }
+        point.get().let { assertTrue(device.click(it.x, it.y)) }
+    }
+
+    private fun fixedLayoutBook(): Book {
+        val file = File(app.cacheDir, "Fixed layout scroll test.epub")
+        val book = try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                fun entry(name: String, body: String) {
+                    val bytes = body.toByteArray()
+                    zip.putNextEntry(ZipEntry(name).apply {
+                        if (name == "mimetype") {
+                            method = ZipEntry.STORED
+                            size = bytes.size.toLong()
+                            crc = CRC32().apply { update(bytes) }.value
+                        }
+                    })
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+                entry("mimetype", "application/epub+zip")
+                entry("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                    <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>""")
+                val items = (1..3).joinToString("") { """<item id="p$it" href="plates/plate$it.xhtml" media-type="application/xhtml+xml"/>""" }
+                val spine = (1..3).joinToString("") { """<itemref idref="p$it"/>""" }
+                val contents = (1..3).joinToString("") { """<li><a href="plates/plate$it.xhtml#plate$it">Plate $it</a></li>""" }
+                entry("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">fixed-scroll-fixture</dc:identifier>
+                    <dc:title>Fixed layout scroll test</dc:title><dc:language>en</dc:language>
+                    <meta property="rendition:layout">pre-paginated</meta></metadata>
+                    <manifest>$items<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    <item id="style" href="styles/page.css" media-type="text/css"/></manifest><spine>$spine</spine></package>""")
+                entry("nav.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                    <head><title>Chapters</title></head><body><nav epub:type="toc"><ol>$contents</ol></nav></body></html>""")
+                entry("styles/page.css", "body { margin: 0; padding: 120px 16px; font-size: 16px; }")
+                for (number in 1..3) {
+                    val extra = when (number) {
+                        1 -> """<a id="next" href="plate2.xhtml#plate2">Go to plate two</a>"""
+                        2 -> """<p id="sentence">The second beacon marks the harbour.</p>"""
+                        else -> ""
+                    }
+                    entry("plates/plate$number.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml">
+                        <head><title>Plate $number</title><meta name="viewport" content="width=400,height=710"/>
+                        <link rel="stylesheet" href="../styles/page.css"/></head><body>
+                        <p id="plate$number">The navigator watches the water flow past the lighthouse and waits for the next ship.</p>
+                        $extra</body></html>""")
+                }
+            }
+            runBlocking { app.library.import(Uri.fromFile(file)) }
+        } finally { file.delete() }
+        runBlocking {
+            val publication = app.library.open(book)
+            try {
+                val first = requireNotNull(publication.locatorFromLink(publication.readingOrder.first()))
+                app.library.books.savePosition(book.id, first.toJSON().toString(), null)
+            } finally { publication.close() }
+        }
+        return book
+    }
+
     @Test fun appearanceFollowsTheReaderAndLibrary() {
         val original = Appearance.load(app)
         val light = Appearance(125, Theme.LIGHT)
@@ -323,7 +485,97 @@ class EpubFeaturesTest {
         }
     }
 
-    @Test fun tappingTheSecondTxtSentenceStartsThereAndFollowsOntoNextScreen() {
+    @Test fun switchingEpubReadingModeKeepsTheChapterAndPassage() {
+        val original = Appearance.load(app)
+        Appearance().save(app)
+        val book = fixture("harbour.epub")
+        val scrolling = "document.documentElement.style.getPropertyValue('--USER__view').trim() === 'readium-scroll-on'"
+        fun berthVisible(number: Int, mode: ReadingMode) = """(() => {
+            const rects = Array.from(document.getElementById('berth$number')?.getClientRects() || []);
+            return ($scrolling) === ${mode == ReadingMode.CONTINUOUS} &&
+                rects.some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
+        })()"""
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                tap("Chapters")
+                tap("East wharf")
+                visibleContent(scene, berthVisible(18, ReadingMode.PAGED))
+                tap("Appearance")
+                tap("Continuous scroll")
+                tap("Apply")
+                visibleContent(scene, berthVisible(18, ReadingMode.CONTINUOUS))
+                tap("Chapters")
+                tap("Departure")
+                visibleContent(scene, "location.pathname.endsWith('/start.xhtml') && ($scrolling)")
+                control(By.desc("Full screen")).click()
+                val x = device.displayWidth / 2
+                device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight / 4, 25)
+                visibleContent(scene, berthVisible(1, ReadingMode.CONTINUOUS))
+                revealReaderControls(device)
+                tap("Appearance")
+                tap("Paged")
+                tap("Apply")
+                visibleContent(scene, berthVisible(1, ReadingMode.PAGED))
+            }
+            open(book).use { scene -> visibleContent(scene, berthVisible(1, ReadingMode.PAGED)) }
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun tappingTheSecondTxtSentenceStartsThereAndFollowsOntoNextScreen() =
+        checkTxtSentenceTap(ReadingMode.PAGED)
+
+    @Test fun switchingTxtReadingModeKeepsTheLineInsideALongParagraph() {
+        val original = Appearance.load(app)
+        Appearance(textMode = ReadingMode.CONTINUOUS).save(app)
+        val file = File(app.cacheDir, "Long paragraph for reading modes.txt")
+        val words = (1..350).joinToString(" ") { "Beacon-$it guides the boats along the coast." }
+        val book = try {
+            file.writeText(words)
+            runBlocking { app.library.import(Uri.fromFile(file)) }
+        } finally { file.delete() }
+        val marker = """(() => {
+            const node = document.querySelector('p')?.firstChild;
+            if (!node) return null;
+            const index = node.data.indexOf('Beacon-145');
+            const range = document.createRange();
+            range.setStart(node, index);
+            range.setEnd(node, index + 10);
+            return range.getBoundingClientRect();
+        })()"""
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                val reader = AtomicReference<EpubNavigatorFragment>()
+                scene.onActivity {
+                    reader.set(it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single())
+                }
+                runBlocking(Dispatchers.Main) {
+                    reader.get().evaluateJavascript("window.scrollTo(0, scrollY + ($marker).top)")
+                }
+                val visible = """(() => {
+                    const r = $marker;
+                    return r && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+                })()"""
+                visibleContent(scene, visible)
+                tap("Appearance")
+                tap("Paged")
+                tap("Apply")
+                visibleContent(scene, "scrollX > 0 && ($visible)")
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun tappingTheSecondTxtSentenceInContinuousModeFollowsAndHighlightsIt() =
+        checkTxtSentenceTap(ReadingMode.CONTINUOUS)
+
+    private fun checkTxtSentenceTap(mode: ReadingMode) {
+        val original = Appearance.load(app)
+        Appearance(textMode = mode).save(app)
         val prefs = ReadAloudService.settings(app)
         val oldSpeed = prefs.getFloat("speed", 1f)
         val file = File(app.cacheDir, "Lighthouse cursor.txt")
@@ -389,6 +641,7 @@ class EpubFeaturesTest {
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", oldSpeed).apply()
+            original.save(app)
             file.delete()
         }
     }
@@ -1005,7 +1258,13 @@ class EpubFeaturesTest {
         }
     }
 
-    @Test fun tappingDifferentSentencesInTheFirstParagraphOfAChapterStartsThere() {
+    @Test fun tappingDifferentSentencesInTheFirstParagraphOfAChapterStartsThere() =
+        checkEpubSentenceTap(ReadingMode.PAGED)
+
+    @Test fun tappingDifferentEpubSentencesInContinuousModeHighlightsThem() =
+        checkEpubSentenceTap(ReadingMode.CONTINUOUS)
+
+    private fun checkEpubSentenceTap(mode: ReadingMode) {
         val book = fixture("harbour.epub")
         val prefs = ReadAloudService.settings(app)
         val oldSpeed = prefs.getFloat("speed", 1f)
@@ -1013,7 +1272,7 @@ class EpubFeaturesTest {
         val appearance = Appearance.load(app)
         try {
             prefs.edit().putFloat("speed", .5f).remove(book.id).apply()
-            appearance.copy(percent = 100).save(app)
+            Appearance(textMode = mode).save(app)
             runBlocking {
                 val publication = app.library.open(book)
                 try {
@@ -1069,6 +1328,9 @@ class EpubFeaturesTest {
                         assertTrue("Tapping $word did not start $sentence: $state", android.os.SystemClock.elapsedRealtime() < deadline)
                         Thread.sleep(50)
                     }
+                    visibleContent(scene, """Array.from(document.querySelectorAll('[data-group="speech"] [data-writing-mode]'))
+                        .some(el => { const r = el.getBoundingClientRect(); return r.width > 0 &&
+                            r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; })""")
                 }
                 revealReaderControls(device)
                 control(By.desc("Read aloud")).click()

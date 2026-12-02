@@ -32,10 +32,28 @@ internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = curren
 }
 
 @OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.readingAnchor(
+    script: String,
+    page: Locator = currentLocator.value,
+): Locator {
+    val fallback = visiblePassage(page)
+    val selector = fallback.locations["cssSelector"] as? String ?: return fallback
+    val raw = speechScript(script, "anchor(${org.json.JSONObject.quote(selector)})", ::evaluateJavascript)
+        ?.takeIf { it.startsWith("{") } ?: return fallback
+    if (currentLocator.value.href != page.href) return fallback
+    val quote = org.json.JSONObject(raw)
+    return fallback.copy(text = Locator.Text(
+        before = quote.getString("before"),
+        highlight = quote.getString("highlight"),
+        after = quote.getString("after"),
+    ))
+}
+
+@OptIn(ExperimentalReadiumApi::class)
 @Composable
 internal fun ChaptersButton(
     publication: Publication,
-    navigator: EpubNavigatorFragment,
+    onGo: (Link) -> Unit,
 ) {
     var chaptersOpen by remember { mutableStateOf(false) }
     TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
@@ -58,7 +76,7 @@ internal fun ChaptersButton(
                     val (link, depth) = entries[index]
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(link.title ?: "Section ${index + 1}", Modifier.fillMaxWidth()
-                        .clickable { navigator.go(link); close() }
+                        .clickable { onGo(link); close() }
                         .heightIn(min = 48.dp).padding(start = (8 + depth.coerceAtMost(5) * 12).dp, top = 12.dp, bottom = 12.dp))
                 }
             }
@@ -70,7 +88,9 @@ internal fun ChaptersButton(
 /** Install into the current document on first use, including after a chapter change. */
 private suspend fun speechScript(script: String, call: String, evaluate: suspend (String) -> String?): String? {
     val value = evaluate("window.bookreaderSpeech ? bookreaderSpeech.$call : 'install'")
-    return if (value == "\"install\"") evaluate("window.bookreaderSpeech = $script; bookreaderSpeech.$call") else value
+    return if (value == "\"install\"") {
+        evaluate("window.bookreaderSpeech = ($script)(window, document); bookreaderSpeech.$call")
+    } else value
 }
 
 @OptIn(ExperimentalReadiumApi::class)
@@ -130,7 +150,11 @@ internal suspend fun EpubNavigatorFragment.sentenceAt(publication: Publication, 
         val localY = (y + origin[1] - loc[1]) / web.height
         speechScript(script, "hit($localX * visualViewport.width, $localY * visualViewport.height)", web::evaluateSpeechJavascript)
     }?.takeIf { it.startsWith("{") } ?: return null
-    val hit = org.json.JSONObject(raw)
+    return sentenceAtHit(publication, page, org.json.JSONObject(raw))
+}
+
+internal fun sentenceAtHit(publication: Publication, page: Locator, hit: org.json.JSONObject?): Locator? {
+    if (hit == null) return null
     val block = page.copy(locations = Locator.Locations(otherLocations = mapOf("cssSelector" to hit.getString("selector"))))
     val language = hit.optString("language").takeUnless { it.isBlank() || it == "null" } ?: publication.metadata.languages.firstOrNull()
     return SpeechPassage.sentenceAt(block, hit.getString("text"), hit.getInt("offset"), language)

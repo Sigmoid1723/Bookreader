@@ -39,13 +39,22 @@ import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 
+internal enum class ReadingMode(val label: String) {
+    PAGED("Paged"),
+    CONTINUOUS("Continuous scroll"),
+}
+
 @OptIn(ExperimentalReadiumApi::class)
 internal data class Appearance(
     val percent: Int = 100,
     val theme: Theme = Theme.LIGHT,
     val invertPdfColors: Boolean = false,
+    val textMode: ReadingMode = ReadingMode.PAGED,
+    val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
 ) {
-    fun preferences() = EpubPreferences(fontSize = percent / 100.0, theme = theme)
+    fun preferences() = EpubPreferences(
+        fontSize = percent / 100.0, theme = theme, scroll = textMode == ReadingMode.CONTINUOUS,
+    )
 
     val colors: ColorScheme get() = when (theme) {
         Theme.LIGHT -> LightColors
@@ -63,7 +72,8 @@ internal data class Appearance(
     fun save(context: Context) {
         context.getSharedPreferences("epub", Context.MODE_PRIVATE).edit()
             .putInt("size", percent).putString("theme", theme.name)
-            .putBoolean("invert_pdf_colors", invertPdfColors).apply()
+            .putBoolean("invert_pdf_colors", invertPdfColors)
+            .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name).apply()
     }
 
     companion object {
@@ -73,6 +83,10 @@ internal data class Appearance(
                 percent = prefs.getInt("size", 100).coerceIn(75, 200),
                 theme = Theme.entries.find { it.name == prefs.getString("theme", null) } ?: Theme.LIGHT,
                 invertPdfColors = prefs.getBoolean("invert_pdf_colors", false),
+                textMode = ReadingMode.entries.find { it.name == prefs.getString("text_mode", null) }
+                    ?: ReadingMode.PAGED,
+                pdfMode = ReadingMode.entries.find { it.name == prefs.getString("pdf_mode", null) }
+                    ?: ReadingMode.CONTINUOUS,
             )
         }
     }
@@ -132,6 +146,7 @@ internal fun AppearanceButton(
     onApply: (Appearance) -> Unit,
     showFontSize: Boolean = false,
     showPdfInversion: Boolean = false,
+    showReadingMode: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text("Appearance") }
@@ -161,6 +176,12 @@ internal fun AppearanceButton(
                         ThemePicker(choice.theme, appThemeOnly = !showFontSize) {
                             choice = choice.copy(theme = it)
                         }
+                        if (showReadingMode) {
+                            HorizontalDivider()
+                            ReadingModePicker(if (showPdfInversion) choice.pdfMode else choice.textMode) {
+                                choice = if (showPdfInversion) choice.copy(pdfMode = it) else choice.copy(textMode = it)
+                            }
+                        }
                         if (showFontSize) {
                             HorizontalDivider()
                             FontSizePreview(choice) { choice = choice.copy(percent = it) }
@@ -188,6 +209,20 @@ internal fun AppearanceButton(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReadingModePicker(mode: ReadingMode, onSelect: (ReadingMode) -> Unit) {
+    Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        ReadingMode.entries.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = mode == option,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, ReadingMode.entries.size),
+            ) { Text(option.label) }
         }
     }
 }

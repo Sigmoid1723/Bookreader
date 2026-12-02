@@ -5,7 +5,7 @@ Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text book
 ## Read a book
 
 1. Tap **Import book** and pick an EPUB, PDF, or TXT file to add it to **Imported** and open the reader. To import several books, touch and hold a file in the system picker, select the other files, then confirm the selection. Bookreader stays on the shelf, adds the valid files, and lists any files it could not import. To go straight to the reader from your Android file manager, select a PDF or EPUB and choose **Open with → Bookreader**. New files opened this way appear in **Recently opened**. Tap **Add to library** there to move a book to **Imported** with its reading progress. Bookreader keeps a private copy and resumes your saved position when you reopen the file.
-2. For EPUB and TXT, use **Chapters** to jump to a section. For PDF, pinch to zoom, swipe to scroll, or tap the page counter to jump.
+2. For EPUB and TXT, use **Chapters** to jump to a section. For PDF, pinch to zoom or tap the page counter to jump.
 3. Use Android Back while the reader controls are visible to return to the library and see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
 4. Reveal the top controls and use the **Read aloud** switch beside the speaker icon to enter full screen and resume your last spoken sentence. If the book has no listening bookmark, narration starts from the visible page. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. You can browse ahead or back while listening. The reader follows again when narration reaches its next page. Tap the floating **Playback controls** button to pause, resume, jump to the previous or next sentence, or choose a speed from 0.5× to 2×. Drag the button anywhere in the reader to move it. Bookreader remembers where you drop it. Use **Exit full screen** or Android Back to reveal the reader controls. The main toolbar also has playback controls and a **Full screen** button. Android’s media controls offer **Previous sentence**, play or pause, and **Next sentence** while the reader is closed. An installed Android speech engine and a voice for the book's language are required.
 
@@ -16,6 +16,8 @@ Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls*
 Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
 Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
+
+In the reader, use **Appearance → Reading mode** to choose **Paged** or **Continuous scroll** for EPUB, TXT, and PDF. Swipe sideways to turn pages or vertically to scroll. In a scrolling reflowable EPUB or TXT, swipe again at the end of a section to continue to the next one. Fixed-layout EPUB pages scroll in reading order and retain their published layout. Bookreader keeps your place and remembers your choice separately for PDFs and text-based books.
 
 Use **Continue reading** to reopen your most recently read book in **Imported**. Search either tab by title or author, or tap **Starred** in **Imported** to see only starred books. Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
@@ -58,7 +60,7 @@ Items are ordered from quickest to longest by estimated implementation effort.
 3. [x] **Import multiple books.** Select several EPUB, PDF, or TXT files in the system picker. Single imports open the reader. Batches stay on the shelf, add the valid books, and report any files that failed. On an OPPO CPH2423 running Android 15, a batch added a valid PDF and TXT and reported the damaged EPUB by filename.
 4. [x] **Offer recommended read-aloud voices.** The **Voice** control offers a searchable catalog of installed offline voices, short previews, and a manual choice saved per book. English books prioritize US English, and the list appears before duplicate checks run.
 5. [x] **Show book covers on the shelf.** Use the embedded cover when available. Fall back to the opening EPUB page, the first PDF page, or a thumbnail of the opening TXT lines. Cache thumbnails for new imports and books already on the shelf.
-6. [ ] **Add paged and continuous reading modes for EPUB, PDF, and TXT.** Put **Paged** and **Continuous scroll** under **Appearance** in the reader. Preserve the current reading position when switching and verify page jumps, word taps, and read-aloud highlights in both modes.
+6. [x] **Add paged and continuous reading modes for EPUB, PDF, and TXT.** **Appearance** offers both modes for EPUB, including fixed-layout books, as well as PDF and TXT. Android 15 emulator tests covered position restoration, navigation, word taps, and read-aloud highlights.
 
 ### Completed feature pass
 
@@ -73,6 +75,8 @@ Items are ordered from quickest to longest by estimated implementation effort.
 9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+All 13 reading-mode tests passed on a physical OPPO CPH2423 running Android 15 with Google's speech engine. They covered switching between paged and continuous reading in reflowable EPUB, fixed-layout EPUB, TXT, and PDF, restoring the current passage or page, chapter and page jumps, internal links, and read-aloud taps and highlights.
 
 On the physical OPPO CPH2423 running Android 15, both sentence controls moved the narration while it stayed paused. The floating button followed the drag, kept its position after reopening the reader, and opened the playback tray on tap. The Android media notification also published both sentence actions.
 

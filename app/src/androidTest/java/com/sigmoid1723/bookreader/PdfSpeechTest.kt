@@ -130,7 +130,59 @@ class PdfSpeechTest {
         }
     }
 
-    @Test fun tapInsideSecondPdfSentenceStartsAtItsBeginning() {
+    @Test fun switchingPdfReadingModeKeepsCurrentPageAndSupportsPageJumps() {
+        val original = Appearance.load(app)
+        Appearance().save(app)
+        val book = fixture("river-survey.pdf")
+        fun goToPage(page: Int) {
+            requireNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("\\d+ / 3"))), 5_000)).click()
+            requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000)).text = "$page"
+            tap("Go")
+        }
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                goToPage(2)
+                assertTrue(device.wait(Until.hasObject(By.text("2 / 3")), 5_000))
+                tap("Appearance")
+                tap("Paged")
+                tap("Apply")
+                await("Paged PDF did not restore page two") {
+                    var restored = false
+                    scene.onActivity { activity ->
+                        val viewer = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().firstOrNull()
+                        restored = viewer != null && !viewer.isSwipeVertical && viewer.currentPage == 1
+                    }
+                    restored
+                }
+                goToPage(3)
+                assertTrue(device.wait(Until.hasObject(By.text("3 / 3")), 5_000))
+                tap("Appearance")
+                tap("Continuous scroll")
+                tap("Apply")
+                await("Continuous PDF did not restore page three") {
+                    var restored = false
+                    scene.onActivity { activity ->
+                        val viewer = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().firstOrNull()
+                        restored = viewer != null && viewer.isSwipeVertical && viewer.currentPage == 2
+                    }
+                    restored
+                }
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun tapInsideSecondPdfSentenceStartsAtItsBeginning() =
+        checkPdfSentenceTap(ReadingMode.CONTINUOUS)
+
+    @Test fun tapInsideSecondPdfSentenceInPagedModeStartsAtItsBeginning() =
+        checkPdfSentenceTap(ReadingMode.PAGED)
+
+    private fun checkPdfSentenceTap(mode: ReadingMode) {
+        val original = Appearance.load(app)
+        Appearance(pdfMode = mode).save(app)
         val file = File(app.cacheDir, "Sentence taps.pdf")
         val line = "The first lamp shines. The second lamp lights the path."
         PDFBoxResourceLoader.init(app)
@@ -168,7 +220,8 @@ class PdfSpeechTest {
                     val view = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().single()
                     val origin = IntArray(2).also(view::getLocationOnScreen)
                     val size = view.getPageSize(0)
-                    point.set((origin[0] + view.currentXOffset + relativeX * size.width * view.zoom).toInt(),
+                    val left = if (mode == ReadingMode.PAGED) (view.width - size.width) / 2 else 0f
+                    point.set((origin[0] + view.currentXOffset + (left + relativeX * size.width) * view.zoom).toInt(),
                         (origin[1] + view.currentYOffset + relativeY * size.height * view.zoom).toInt())
                 }
                 device.click(point.x, point.y)
@@ -177,10 +230,24 @@ class PdfSpeechTest {
                     assertTrue("Tapped PDF sentence was not spoken: ${ReadAloudService.state.value}", SystemClock.elapsedRealtime() < deadline)
                     SystemClock.sleep(50)
                 }
+                await("The tapped sentence was not highlighted in ${mode.label}") {
+                    val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
+                    try {
+                        (-4..4).any { dy ->
+                            (-10..10).any { dx ->
+                                val pixel = screen.getPixel(point.x + dx, point.y + dy)
+                                android.graphics.Color.red(pixel) > 220 &&
+                                    android.graphics.Color.green(pixel) in 160..245 &&
+                                    android.graphics.Color.blue(pixel) in 90..190
+                            }
+                        }
+                    } finally { screen.recycle() }
+                }
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", speed).apply()
+            original.save(app)
             file.delete()
         }
     }
