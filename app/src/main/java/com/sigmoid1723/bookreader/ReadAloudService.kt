@@ -46,7 +46,7 @@ import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.getOrElse
 
 internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE }
-internal enum class SpeechStatus { IDLE, LOADING, READY, PLAYING, PAUSED, ERROR }
+internal enum class SpeechStatus { IDLE, PREPARING, LOADING, READY, PLAYING, PAUSED, ERROR }
 internal data class SpeechState(
     val bookId: String? = null,
     val status: SpeechStatus = SpeechStatus.IDLE,
@@ -135,7 +135,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 if (playbackJob?.isActive != true) stopSelf(startId)
                 return START_NOT_STICKY
             }
-            val opening = OpeningSpeechPlayer(id, intent.getStringExtra("title"), command == SpeechCommand.START, ::onStopRequested)
+            val startPlaying = command == SpeechCommand.START
+            val opening = OpeningSpeechPlayer(id, intent.getStringExtra("title"), startPlaying, ::onStopRequested)
             session?.let {
                 it.player.pause()
                 it.setSessionActivity(readerIntent(id))
@@ -146,7 +147,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             updateVoice = null
             playbackJob?.cancel()
             showLoadingNotification()
-            mutableState.value = SpeechState(id, SpeechStatus.LOADING)
+            mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING)
             playbackJob = scope.launch {
                 playbackLock.withLock { read(id, intent.getStringExtra("locator"), startId, opening) }
             }

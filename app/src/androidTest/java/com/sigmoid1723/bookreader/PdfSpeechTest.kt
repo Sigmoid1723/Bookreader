@@ -32,6 +32,9 @@ import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -510,20 +513,33 @@ class PdfSpeechTest {
             instrumentation.runOnMainSync { media.pause() }
             await("Harbour did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
             val harbourBookmark = prefs.getString(harbour.id, null)
-            withReader(river) {
-                revealReaderControls(device)
-                assertFalse(playing(river))
-                assertEquals(riverBookmark, prefs.getString(river.id, null))
-                // The system's existing controller must switch books without reconnecting.
-                instrumentation.runOnMainSync { media.play() }
-                await("System Play did not start narration") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
-                assertEquals("System Play resumed the wrong book", river.id, ReadAloudService.state.value.bookId)
-                await("System Play did not resume the PDF's saved listening page") {
-                    val saved = prefs.getString(river.id, null)
-                    playing(river) && saved != null && saved != riverBookmark &&
-                        JSONObject(saved).getString("href") == "page-3.html"
+            runBlocking {
+                val firstRiverStatus = CompletableFuture<SpeechStatus>()
+                launch(Dispatchers.Unconfined) {
+                    firstRiverStatus.complete(ReadAloudService.state.first { it.bookId == river.id }.status)
                 }
-                assertEquals(harbourBookmark, prefs.getString(harbour.id, null))
+                withReader(river) {
+                    await("The PDF did not prepare for system playback") {
+                        ReadAloudService.state.value.let { it.bookId == river.id && it.status == SpeechStatus.READY }
+                    }
+                    assertEquals("Opening another book should prepare playback silently",
+                        SpeechStatus.PREPARING, firstRiverStatus.get(5, TimeUnit.SECONDS))
+                    assertTrue(device.wait(Until.hasObject(By.desc("PDF page 1 of 3")), 10_000))
+                    assertFalse(device.hasObject(By.desc("Playback controls")))
+                    revealReaderControls(device)
+                    assertFalse(playing(river))
+                    assertEquals(riverBookmark, prefs.getString(river.id, null))
+                    // The system's existing controller must switch books without reconnecting.
+                    instrumentation.runOnMainSync { media.play() }
+                    await("System Play did not start narration") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                    assertEquals("System Play resumed the wrong book", river.id, ReadAloudService.state.value.bookId)
+                    await("System Play did not resume the PDF's saved listening page") {
+                        val saved = prefs.getString(river.id, null)
+                        playing(river) && saved != null && saved != riverBookmark &&
+                            JSONObject(saved).getString("href") == "page-3.html"
+                    }
+                    assertEquals(harbourBookmark, prefs.getString(harbour.id, null))
+                }
             }
             withReader(harbour) {
                 revealReaderControls(device)

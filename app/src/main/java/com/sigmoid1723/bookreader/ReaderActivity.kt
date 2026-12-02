@@ -994,6 +994,7 @@ class ReaderActivity : FragmentActivity() {
     private fun togglePlayback(selected: Book, status: SpeechStatus) {
         tapJob?.cancel()
         val command = if (status == SpeechStatus.PLAYING) SpeechCommand.PAUSE else SpeechCommand.PLAY
+        if (command == SpeechCommand.PLAY && !fullScreen) updateFullScreen(true)
         ReadAloudService.send(this, selected.id, command)
     }
 

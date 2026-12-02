@@ -1045,8 +1045,8 @@ class EpubFeaturesTest {
                 await("Reader toolbar did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
                 control(By.desc("Resume")).click()
                 await("Reader toolbar did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
-                control(By.desc("Full screen")).click()
-                assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
+                assertTrue("Resuming from the toolbar should enter full screen",
+                    device.wait(Until.gone(By.desc("Read aloud")), 5_000))
                 control(By.desc("Playback controls")).click()
                 control(By.desc("Exit full screen")).click()
                 val narration = control(By.desc("Read aloud"))
