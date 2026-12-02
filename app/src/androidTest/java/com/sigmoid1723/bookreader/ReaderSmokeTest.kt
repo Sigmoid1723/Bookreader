@@ -31,7 +31,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.json.JSONObject
 import org.readium.r2.navigator.Navigator
-import org.readium.r2.navigator.preferences.Theme
 
 @RunWith(AndroidJUnit4::class)
 class ReaderSmokeTest {
@@ -161,15 +160,15 @@ class ReaderSmokeTest {
             assertEquals(originalViewport, viewport())
             val originalAppearance = Appearance.load(app)
             try {
-                val theme = if (originalAppearance.theme == Theme.DARK) Theme.SEPIA else Theme.DARK
+                val theme = if (originalAppearance.theme == DisplayMode.DARK) DisplayMode.LIGHT else DisplayMode.DARK
                 val choice = originalAppearance.copy(theme = theme)
                 requireNotNull(device.wait(Until.findObject(By.text("Appearance")), 10_000)).click()
                 assertFalse(device.hasObject(By.text("Font size")))
-                requireNotNull(device.findObject(By.text(if (theme == Theme.DARK) "Dark" else "Sepia"))).click()
+                requireNotNull(device.findObject(By.text(theme.label))).click()
                 requireNotNull(device.findObject(By.text("Apply"))).click()
                 eventually { Appearance.load(app) == choice }
                 scene.onActivity {
-                    assertEquals(choice.colors.background.toArgb(), (viewer.background as ColorDrawable).color)
+                    assertEquals(choice.colors(app.resources.configuration).background.toArgb(), (viewer.background as ColorDrawable).color)
                 }
                 assertEquals(originalViewport, viewport())
             } finally {
@@ -235,7 +234,7 @@ class ReaderSmokeTest {
         }
 
         val originalAppearance = Appearance.load(app)
-        val darkTheme = originalAppearance.copy(theme = Theme.DARK, invertPdfColors = false)
+        val darkTheme = originalAppearance.copy(theme = DisplayMode.DARK, invertPdfColors = false)
         darkTheme.save(app)
         try {
             launch(book).use { scene ->

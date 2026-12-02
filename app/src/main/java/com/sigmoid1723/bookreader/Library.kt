@@ -139,6 +139,7 @@ class BookreaderApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        updateLauncherIcon(this, Appearance.load(this).accent)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 activities.add(activity)

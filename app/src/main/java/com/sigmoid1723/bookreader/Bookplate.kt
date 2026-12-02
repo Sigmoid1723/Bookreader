@@ -90,7 +90,7 @@ private fun ClothCover(book: Book) {
     val cloth = when (book.id.hashCode().mod(4)) {
         0 -> Color(0xFF41556C)
         1 -> Color(0xFF80513D)
-        2 -> Color(0xFF30574C)
+        2 -> LocalAccent.current.darkBrand
         else -> Color(0xFF675169)
     }
     val linen = Color(0xFFF2DDB6)

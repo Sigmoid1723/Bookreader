@@ -5,6 +5,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -106,16 +109,16 @@ class EpubFeaturesTest {
             for (asset in listOf("harbour.epub", "river-survey.pdf")) {
                 Appearance().save(app)
                 open(fixture(asset)).use { scene ->
-                    for (theme in Theme.entries) {
+                    for (theme in DisplayMode.entries) {
                         revealReaderControls(device)
                         tap("Appearance")
-                        tap(theme.name.lowercase().replaceFirstChar { it.uppercase() })
+                        tap(theme.label)
                         tap("Apply")
                         control(readingPercentage)
                         device.click(device.displayWidth / 2, device.displayHeight / 2)
                         assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
 
-                        val expected = if (asset.endsWith(".pdf")) android.graphics.Color.WHITE else theme.backgroundColor
+                        val expected = if (asset.endsWith(".pdf")) android.graphics.Color.WHITE else Appearance(theme = theme).pageTheme(app.resources.configuration).backgroundColor
                         await("Fullscreen edge did not match the $theme page in $asset") {
                             var top = 0
                             scene.onActivity {
@@ -219,14 +222,14 @@ class EpubFeaturesTest {
                 }
                 tap("Appearance")
                 control(By.desc("Increase font size")).click()
-                tap("Sepia")
+                tap("Dark")
                 tap("Apply")
                 await("Reader did not apply font and theme") {
                     var applied = false
                     scene.onActivity {
                         val settings = it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
                             .firstOrNull()?.settings?.value
-                        applied = settings?.theme == Theme.SEPIA && settings.fontSize == 1.25
+                        applied = settings?.theme == Theme.DARK && settings.fontSize == 1.25
                     }
                     applied
                 }
@@ -236,7 +239,7 @@ class EpubFeaturesTest {
             open(book).use { scene ->
                 visibleContent(scene, berthVisible(anchor))
             }
-            assertEquals(Appearance(125, Theme.SEPIA), Appearance.load(app))
+            assertEquals(Appearance(125, DisplayMode.DARK), Appearance.load(app))
         } finally {
             original.save(app)
         }
@@ -418,17 +421,68 @@ class EpubFeaturesTest {
         return book
     }
 
+    @Test fun legacySepiaThemeBecomesSepiaAccentWithSystemDisplayMode() {
+        val original = Appearance.load(app)
+        try {
+            Appearance.preferencesStore(app).edit()
+                .putString("theme", "SEPIA")
+                .putInt("size", 150)
+                .remove(Appearance.ACCENT_KEY)
+                .commit()
+            val migrated = Appearance.load(app)
+            assertEquals(DisplayMode.SYSTEM, migrated.theme)
+            assertEquals(Accent.SEPIA, migrated.accent)
+            assertEquals(150, migrated.percent)
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun systemDefaultFollowsAndroidNightModeInAnOpenBook() {
+        val original = Appearance.load(app)
+        val previousMode = device.executeShellCommand("cmd uimode night").substringAfterLast(':').trim()
+        fun setNightMode(mode: String, night: Int) {
+            device.executeShellCommand("cmd uimode night $mode")
+            await("Android did not apply $mode night mode") {
+                (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == night
+            }
+        }
+        try {
+            Appearance().save(app)
+            setNightMode("no", Configuration.UI_MODE_NIGHT_NO)
+            open(fixture("harbour.epub")).use { scene ->
+                control(By.clazz(WebView::class.java))
+                lateinit var navigator: EpubNavigatorFragment
+                scene.onActivity { activity ->
+                    navigator = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                    assertEquals(Theme.LIGHT, navigator.settings.value.theme)
+                }
+                setNightMode("yes", Configuration.UI_MODE_NIGHT_YES)
+                await("Open EPUB did not follow Android into dark mode") {
+                    navigator.settings.value.theme == Theme.DARK
+                }
+                setNightMode("no", Configuration.UI_MODE_NIGHT_NO)
+                await("Open EPUB did not follow Android back to light mode") {
+                    navigator.settings.value.theme == Theme.LIGHT
+                }
+            }
+        } finally {
+            device.executeShellCommand("cmd uimode night $previousMode")
+            original.save(app)
+        }
+    }
+
     @Test fun appearanceFollowsTheReaderAndLibrary() {
         val original = Appearance.load(app)
-        val light = Appearance(125, Theme.LIGHT)
-        val dark = light.copy(theme = Theme.DARK)
-        val sepia = light.copy(theme = Theme.SEPIA)
+        val light = Appearance(125, DisplayMode.LIGHT)
+        val dark = light.copy(theme = DisplayMode.DARK)
+        val sepia = light.copy(accent = Accent.SEPIA)
         val book = fixture("harbour.epub")
         fun expectLibraryColor(appearance: Appearance) {
             await("Library background did not match ${appearance.theme}") {
                 val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
                 try {
-                    screen.getPixel(screen.width / 50, screen.height / 2) == appearance.colors.background.toArgb()
+                    screen.getPixel(screen.width / 50, screen.height / 2) == appearance.colors(app.resources.configuration).background.toArgb()
                 } finally {
                     screen.recycle()
                 }
@@ -472,9 +526,15 @@ class EpubFeaturesTest {
                 tap("Cancel")
                 assertEquals(dark, Appearance.load(app))
                 tap("Appearance")
+                tap("Light")
                 tap("Sepia")
                 tap("Apply")
-                await("EPUB navigator did not apply Sepia") { navigator.settings.value.theme == Theme.SEPIA }
+                await("EPUB navigator did not apply Light") { navigator.settings.value.theme == Theme.LIGHT }
+                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+                val launchers = app.packageManager.queryIntentActivities(launcherIntent, 0)
+                assertEquals(Accent.SEPIA.launcherComponent(app).className, launchers.single().activityInfo.name)
+                val icon = launchers.single().loadIcon(app.packageManager) as AdaptiveIconDrawable
+                assertEquals(Accent.SEPIA.brand.toArgb(), (icon.background as ColorDrawable).color)
                 expectPassage()
                 device.pressBack()
                 expectLibraryColor(sepia)

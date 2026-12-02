@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.os.Bundle
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
@@ -353,7 +354,7 @@ class ReaderActivity : FragmentActivity() {
             val host = FragmentContainerView(this).apply { id = R.id.reader_container }
             container.addView(host)
             val factory = EpubNavigatorFactory(opened).createFragmentFactory(
-                initial, initialPreferences = appearance.preferences(),
+                initial, initialPreferences = appearance.preferences(resources.configuration),
                 configuration = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
             )
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
@@ -596,6 +597,23 @@ class ReaderActivity : FragmentActivity() {
         lifecycleScope.launch { library.books.savePosition(selected.id, locator, progress) }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (appearance.theme == DisplayMode.SYSTEM) {
+            applyAppearance(appearance)
+            submitPageAppearance()
+        }
+    }
+
+    private fun submitPageAppearance() {
+        val navigator = epub ?: return
+        if (publication?.metadata?.presentation?.layout == EpubLayout.FIXED) return
+        val preferences = appearance.preferences(resources.configuration)
+        if (navigator.settings.value.theme != preferences.theme) {
+            navigator.submitPreferences(preferences)
+        }
+    }
+
     private fun applyAppearance(choice: Appearance) {
         if (choice.invertPdfColors != appearance.invertPdfColors) {
             pdf?.apply {
@@ -604,20 +622,22 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         appearance = choice
-        val background = choice.colors.background.toArgb()
+        val background = choice.colors(resources.configuration).background.toArgb()
         header.setBackgroundColor(background)
         footer.setBackgroundColor(background)
         updateReaderBackground()
-        choice.applySystemBars(window)
+        choice.applyWindowAppearance(window)
     }
 
     private fun updateReaderBackground() {
         // The root shows through the padding reserved for the camera cutout.
         val color = when {
-            !fullScreen -> appearance.colors.background.toArgb()
+            !fullScreen -> appearance.colors(resources.configuration).background.toArgb()
             pdf != null -> if (appearance.invertPdfColors) Color.BLACK else Color.WHITE
             fixedScroll != null -> Color.WHITE
-            else -> (epub?.settings?.value?.theme ?: appearance.theme).backgroundColor
+            publication?.metadata?.presentation?.layout == EpubLayout.FIXED ->
+                epub?.settings?.value?.theme?.backgroundColor ?: Color.WHITE
+            else -> appearance.pageTheme(resources.configuration).backgroundColor
         }
         root.setBackgroundColor(color)
         pdf?.setBackgroundColor(color)
@@ -646,9 +666,7 @@ class ReaderActivity : FragmentActivity() {
         } else {
             choice.save(this)
             applyAppearance(choice)
-            if (publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
-                navigator?.submitPreferences(choice.preferences())
-            }
+            submitPageAppearance()
         }
     }
 

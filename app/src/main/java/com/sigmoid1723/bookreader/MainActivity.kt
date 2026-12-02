@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -292,9 +293,14 @@ class MainActivity : ComponentActivity() {
         applyAppearance(Appearance.load(this))
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyAppearance(appearance)
+    }
+
     private fun applyAppearance(choice: Appearance) {
         appearance = choice
-        choice.applySystemBars(window)
+        choice.applyWindowAppearance(window)
     }
 
     private fun readerIntent(book: Book) =
@@ -361,7 +367,7 @@ private fun LibraryScreen(
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).background(Color(0xFF205847), RoundedCornerShape(9.dp)),
+                Box(Modifier.size(32.dp).background(appearance.accent.brand, RoundedCornerShape(9.dp)),
                     contentAlignment = Alignment.Center) {
                     androidx.compose.foundation.Image(painterResource(R.drawable.bookreader_logo), null,
                         Modifier.requiredSize(47.dp))
@@ -407,7 +413,7 @@ private fun LibraryScreen(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else if (selection == null && !showRecent &&
                         (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
-                        ReadingPanel(recent, model.importing, onImport, onOpen)
+                        ReadingPanel(appearance.accent, recent, model.importing, onImport, onOpen)
                     } else if (showRecent && sectionBooks.isEmpty()) {
                         Text("Files you open from a file manager appear here.",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -520,22 +526,22 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun ReadingPanel(book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
-    val pine = Color(0xFF244B40)
+private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+    val panel = accent.darkBrand
     val paper = Color(0xFFF8F3E5)
     val foil = Color(0xFFEDC984)
-    val leaves = Color(0xFFB7C9A5)
-    Surface(shape = RoundedCornerShape(18.dp), color = pine, contentColor = paper,
+    val illustrationInk = accent.lightBrand
+    Surface(shape = RoundedCornerShape(18.dp), color = panel, contentColor = paper,
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         if (book == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp)) {
-                Landscape(Modifier.fillMaxWidth().height(150.dp), leaves, pine, foil)
+                Landscape(Modifier.fillMaxWidth().height(150.dp), illustrationInk, panel, foil)
                 Spacer(Modifier.height(22.dp))
                 Text("Your shelf is empty", style = MaterialTheme.typography.headlineSmall)
                 Text("Read EPUB, PDF and TXT books offline.", Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = onImport, enabled = !importing, modifier = Modifier.padding(top = 14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = foil, contentColor = pine)) {
+                    colors = ButtonDefaults.buttonColors(containerColor = foil, contentColor = panel)) {
                     Icon(Icons.Filled.Add, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (importing) "Importing…" else "Import book")
@@ -556,7 +562,7 @@ private fun ReadingPanel(book: Book?, importing: Boolean, onImport: () -> Unit, 
                             modifier = Modifier.padding(top = 8.dp))
                         LinearProgressIndicator(progress = { it.toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.width(100.dp).padding(top = 4.dp),
-                            color = foil, trackColor = leaves.copy(alpha = .3f))
+                            color = foil, trackColor = illustrationInk.copy(alpha = .3f))
                     }
                 }
                 Spacer(Modifier.width(12.dp))

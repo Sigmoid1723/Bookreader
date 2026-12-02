@@ -15,7 +15,9 @@ Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls*
 
 Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
-Use **Appearance** in the library or reader to choose **Light**, **Dark**, or **Sepia**. Bookreader remembers the choice and applies it to the library, reader controls, dialogs, and reflowable EPUB and TXT pages. These books also offer a font-size setting. In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
+Use **Appearance** in the library or reader to choose **System default**, **Light**, or **Dark**. The mode applies to the library, reader controls, dialogs, and reflowable EPUB and TXT pages, which also offer a font-size setting. Under **Primary color**, choose Green, Blue, Purple, Red, or Sepia. The selection colors in-app accents and the launcher icon. Android’s themed icons can display the launcher icon in the system palette.
+
+In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
 
 In the reader, use **Appearance → Reading mode** to choose **Paged** or **Continuous scroll** for EPUB, TXT, and PDF. Swipe sideways to turn pages or vertically to scroll. In a scrolling reflowable EPUB or TXT, swipe again at the end of a section to continue to the next one. Fixed-layout EPUB pages scroll in reading order and retain their published layout. Bookreader keeps your place and remembers your choice separately for PDFs and text-based books.
 
@@ -40,7 +42,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 ## Feature tracker
 
 - [x] **Offline library.** The system picker imports a private copy, validates the file, and stores metadata in Room. Tests cover duplicate and invalid imports, opening a scan after deleting the source, and importing a non-seekable provider stream without a display name.
-- [x] **EPUB reader.** Supports chapter navigation, nested contents, and fixed-layout rendering. Reflowable books support 75–200% font size and light, dark, and sepia themes. Tests cover EPUB 2 chapter anchors and fixed-layout EPUB 3.
+- [x] **EPUB reader.** Supports chapter navigation, nested contents, and fixed-layout rendering. Reflowable books support 75–200% font size and system, light, and dark display modes. Tests cover EPUB 2 chapter anchors and fixed-layout EPUB 3.
 - [x] **PDF reader.** Supports text-based and scanned PDFs, page jumps, pinch zoom, and swipe scrolling.
 - [x] **Reading progress.** The shelf shows progress per book. Emulator tests cover PDF page restoration and retaining an EPUB passage after increasing the font size, closing the reader, and reopening the book.
 - [x] **EPUB read-aloud.** A foreground Media3 session supports screen-off narration, speed changes, pause, play, stop, and a separate listening position.
@@ -65,10 +67,10 @@ Items are ordered from quickest to longest by estimated implementation effort.
 ### Completed feature pass
 
 1. [x] **Library removal and multi-select.** Remove one or more books from the shelf and preserve the files and saved positions. All seven library and reader checks passed on an Android 15 emulator and a physical OPPO CPH2423 running Android 15. They cover bulk removal, file preservation, re-import with saved progress, migration, and EPUB/PDF imports and reading.
-2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine background and includes a monochrome layer for themed icons. Verified the icon and library launch on the OPPO CPH2423.
+2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on the selected primary color and includes a monochrome layer for themed icons. The original green icon and library launch were verified on the OPPO CPH2423.
 3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library defaults to **Last read** within each group and remembers any other sort you choose.
 4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
-5. [x] **App-wide appearance.** Choose Light, Dark, or Sepia from the library or reader. The app remembers the setting and applies it to the library, reader controls, and dialogs.
+5. [x] **App-wide appearance.** Choose System default, Light, or Dark from the library or reader. Primary colors include Sepia and apply to in-app accents and the launcher icon.
 6. [x] **Plain-text books (TXT).** Import UTF-8 and BOM-marked UTF-16 books. On the OPPO CPH2423 running Android 15, a multilingual TXT file opened through the system picker and reopened at the saved section after the source was deleted.
 7. [x] **Tap a sentence to listen.** With read-aloud enabled, tap printed text to redirect narration to the beginning of its sentence. The reader highlights the current passage and follows it across pages.
 8. [x] **UI polish.** Illustrated library, one-tap reading resume, shelf search and filters, theme previews, and updated reader controls.
