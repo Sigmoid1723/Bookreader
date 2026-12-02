@@ -215,14 +215,23 @@ internal fun AppearanceButton(
 
 @Composable
 private fun ReadingModePicker(mode: ReadingMode, onSelect: (ReadingMode) -> Unit) {
-    Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        ReadingMode.entries.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = mode == option,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index, ReadingMode.entries.size),
-            ) { Text(option.label) }
+    Column {
+        Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.selectableGroup().padding(top = 4.dp)) {
+            for (option in ReadingMode.entries) {
+                val selected = option == mode
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
+                        .padding(end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(option.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    RadioButton(selected = selected, onClick = null)
+                }
+            }
         }
     }
 }
