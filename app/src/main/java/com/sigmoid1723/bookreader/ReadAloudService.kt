@@ -63,6 +63,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
         private val previousSentence = SessionCommand(SpeechCommand.PREVIOUS_SENTENCE.name, Bundle.EMPTY)
         private val nextSentence = SessionCommand(SpeechCommand.NEXT_SENTENCE.name, Bundle.EMPTY)
+        private val closeApp = SessionCommand("com.sigmoid1723.bookreader.CLOSE_APP", Bundle.EMPTY)
         private val mutableState = MutableStateFlow(SpeechState())
         internal val state = mutableState.asStateFlow()
         internal fun settings(context: Context) = context.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
@@ -89,17 +90,21 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var currentRequest = 0
     private var session: MediaSession? = null
     private var updateVoice: (() -> Unit)? = null
-    private val sentenceButtons by lazy {
+    private val closeButton by lazy {
+        mediaButton(closeApp, R.drawable.close, R.string.close_app, CommandButton.SLOT_OVERFLOW)
+    }
+    private val playbackButtons by lazy {
         listOf(
-            sentenceButton(previousSentence, R.drawable.previous_sentence, R.string.previous_sentence, CommandButton.SLOT_BACK),
-            sentenceButton(nextSentence, R.drawable.next_sentence, R.string.next_sentence, CommandButton.SLOT_FORWARD),
+            mediaButton(previousSentence, R.drawable.previous_sentence, R.string.previous_sentence, CommandButton.SLOT_BACK),
+            mediaButton(nextSentence, R.drawable.next_sentence, R.string.next_sentence, CommandButton.SLOT_FORWARD),
+            closeButton,
         )
     }
 
     private val mediaCallback = object : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(previousSentence).add(nextSentence).build()
+                .add(previousSentence).add(nextSentence).add(closeApp).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
         }
 
@@ -109,6 +114,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             customCommand: SessionCommand,
             args: Bundle,
         ) = Futures.immediateFuture(SessionResult(when (customCommand) {
+            closeApp -> {
+                closeFromNotification()
+                SessionResult.RESULT_SUCCESS
+            }
             previousSentence, nextSentence -> {
                 val player = session.player as? SpeechNotificationPlayer
                 if (player == null) SessionResult.RESULT_ERROR_INVALID_STATE
@@ -121,12 +130,16 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         }))
     }
 
-    private fun sentenceButton(command: SessionCommand, icon: Int, label: Int, slot: Int) =
+    private fun mediaButton(command: SessionCommand, icon: Int, label: Int, slot: Int) =
         CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(icon)
             .setDisplayName(getString(label)).setSessionCommand(command)
             .setSlots(slot).build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == closeApp.customAction) {
+            closeFromNotification()
+            return START_NOT_STICKY
+        }
         val command = SpeechCommand.entries.find { it.name == intent?.action }
             ?: return super.onStartCommand(intent, flags, startId)
         val id = intent?.getStringExtra(ReaderActivity.BOOK_ID) ?: return START_NOT_STICKY
@@ -141,7 +154,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 it.player.pause()
                 it.setSessionActivity(readerIntent(id))
                 it.player = opening
-                it.setMediaButtonPreferences(emptyList())
+                it.setMediaButtonPreferences(listOf(closeButton))
             }
             currentRequest = startId
             updateVoice = null
@@ -228,11 +241,11 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val media = session
             if (media == null) {
                 session = MediaSession.Builder(this, notificationPlayer).setSessionActivity(readerIntent(id))
-                    .setCallback(mediaCallback).setMediaButtonPreferences(sentenceButtons).build()
+                    .setCallback(mediaCallback).setMediaButtonPreferences(playbackButtons).build()
                     .also(::addSession)
             } else {
                 media.player = notificationPlayer
-                media.setMediaButtonPreferences(sentenceButtons)
+                media.setMediaButtonPreferences(playbackButtons)
             }
             coroutineScope {
                 val notification = launch {
@@ -420,13 +433,22 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(channel, "Read aloud", NotificationManager.IMPORTANCE_LOW))
+        val closeIntent = PendingIntent.getService(this, 0,
+            Intent(this, ReadAloudService::class.java).setAction(closeApp.customAction), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, channel)
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true).build()
+            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true)
+            .addAction(R.drawable.close, getString(R.string.close_app), closeIntent)
+            .build()
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
             notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    private fun closeFromNotification() {
+        onStopRequested()
+        (application as BookreaderApp).closeActivities()
+    }
 
     override fun onStopRequested() {
         mutableState.value = SpeechState()

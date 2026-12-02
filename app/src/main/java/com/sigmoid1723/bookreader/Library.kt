@@ -1,8 +1,11 @@
 package com.sigmoid1723.bookreader
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.room.*
 import androidx.room.migration.Migration
@@ -124,12 +127,39 @@ abstract class LibraryDatabase : RoomDatabase() {
 }
 
 class BookreaderApp : Application() {
+    private val activities = mutableSetOf<Activity>()
+
     val library by lazy {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
                 LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5)
             .build()
         Library(this, db.books())
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                activities.add(activity)
+            }
+
+            override fun onActivityDestroyed(activity: Activity) {
+                activities.remove(activity)
+            }
+
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        })
+    }
+
+    internal fun closeActivities() {
+        getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
+        // A book opened by another app can share the caller's task.
+        activities.toList().forEach { if (!it.isFinishing) it.finish() }
     }
 }
 

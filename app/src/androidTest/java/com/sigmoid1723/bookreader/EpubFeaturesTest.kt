@@ -1,5 +1,6 @@
 package com.sigmoid1723.bookreader
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -695,7 +696,8 @@ class EpubFeaturesTest {
                 control(By.desc("Playback controls")).click()
                 val originalLayout = layout(beforeReflow)
                 assertEquals("Playback controls repaginated the book", silentLayout.toString(), originalLayout.toString())
-                control(By.desc("Exit full screen")).click()
+                device.pressBack() // Dismiss the playback menu.
+                revealReaderControls(device)
                 control(By.desc("Read aloud"))
                 assertEquals("Showing the reader controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
                 tap("Appearance")
@@ -1037,23 +1039,20 @@ class EpubFeaturesTest {
                 instrumentation.runOnMainSync {
                     assertEquals("Resumed media did not use the selected speed", 0.75f, resumedMedia.playbackParameters.speed, .001f)
                 }
-                control(By.desc("Playback controls")).click()
-                control(By.desc("Exit full screen")).click()
+                revealReaderControls(device)
                 control(By.text("Chapters"))
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
-                control(By.desc("Pause")).click()
-                await("Reader toolbar did not pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
-                control(By.desc("Resume")).click()
-                await("Reader toolbar did not resume") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
-                assertTrue("Resuming from the toolbar should enter full screen",
-                    device.wait(Until.gone(By.desc("Read aloud")), 5_000))
+                assertFalse(device.hasObject(By.desc("Pause")))
+                assertFalse(device.hasObject(By.desc("Resume")))
+                assertTrue(control(By.desc("Read aloud")).isChecked)
+                control(By.desc("Full screen")).click()
                 control(By.desc("Playback controls")).click()
-                control(By.desc("Exit full screen")).click()
-                val narration = control(By.desc("Read aloud"))
-                assertTrue(narration.isChecked)
-                narration.click()
-                await("Reader stop failed") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                tap("Stop")
+                await("Floating Stop did not stop narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                control(By.desc("Read aloud").checked(false))
+                control(By.text("Chapters"))
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
+                assertNotNull(prefs.getString(book.id, null))
             }
         } finally {
             if (emulator && !device.isScreenOn) device.wakeUp()
@@ -1135,7 +1134,9 @@ class EpubFeaturesTest {
                 instrumentation.runOnMainSync {
                     assertFalse(media.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
                     assertFalse(media.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
-                    assertEquals(listOf(previous, next), media.mediaButtonPreferences.map { it.sessionCommand })
+                    val buttons = media.mediaButtonPreferences
+                    assertEquals(listOf(previous, next), buttons.take(2).map { it.sessionCommand })
+                    assertEquals(app.getString(R.string.close_app), buttons.last().displayName.toString())
                 }
             } finally {
                 instrumentation.runOnMainSync { media.release() }
@@ -1143,22 +1144,32 @@ class EpubFeaturesTest {
             val notifications = app.getSystemService(NotificationManager::class.java)
             fun sentenceControls(): Array<Notification.Action>? = notifications.activeNotifications
                 .firstNotNullOfOrNull { it.notification.actions?.takeIf { actions ->
-                    actions.size == 3 &&
+                    actions.size == 4 &&
                         actions.first().title.toString() == app.getString(R.string.previous_sentence) &&
-                        actions.last().title.toString() == app.getString(R.string.next_sentence)
+                        actions[2].title.toString() == app.getString(R.string.next_sentence) &&
+                        actions.last().title.toString() == app.getString(R.string.close_app)
                 } }
-            await("The media notification should show three controls with sentence navigation on either side") {
+            await("The media notification should show sentence navigation and Close app") {
                 sentenceControls() != null
             }
             val actions = requireNotNull(sentenceControls())
-            actions.last().actionIntent.send()
+            actions[2].actionIntent.send()
             expectPausedAt(third)
             actions.first().actionIntent.send()
             expectPausedAt(second)
             open(book).use {
                 assertEquals(moved, control(By.desc("Playback controls")).visibleCenter)
-                it.onActivity { activity -> ReadAloudService.send(activity, book.id, SpeechCommand.STOP) }
-                await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
+                val tasks = app.getSystemService(ActivityManager::class.java)
+                assertTrue(tasks.appTasks.isNotEmpty())
+                device.pressHome()
+                val bookmark = prefs.getString(book.id, null)
+                assertNotNull(bookmark)
+                actions.last().actionIntent.send()
+                await("Close app did not stop read-aloud and remove the notification and app task") {
+                    ReadAloudService.state.value.status == SpeechStatus.IDLE &&
+                        notifications.activeNotifications.isEmpty() && tasks.appTasks.isEmpty()
+                }
+                assertEquals(bookmark, prefs.getString(book.id, null))
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))

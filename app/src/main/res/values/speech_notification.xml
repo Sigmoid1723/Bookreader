@@ -5,5 +5,6 @@
     <string name="next_sentence">Next sentence</string>
     <string name="previous_sentence_caption">Previous\nsentence</string>
     <string name="next_sentence_caption">Next\nsentence</string>
-    <string name="exit_full_screen">Exit full screen</string>
+    <string name="stop_narration">Stop</string>
+    <string name="close_app">Close app</string>
 </resources>

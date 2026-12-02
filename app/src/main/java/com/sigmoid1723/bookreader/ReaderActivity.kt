@@ -691,8 +691,7 @@ class ReaderActivity : FragmentActivity() {
                     if (on) {
                         startNarration(selected)
                     } else {
-                        tapJob?.cancel()
-                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.STOP)
+                        stopNarration(selected)
                     }
                 }.semantics { contentDescription = "Read aloud" }.padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -702,11 +701,6 @@ class ReaderActivity : FragmentActivity() {
                 Switch(checked = enabled, onCheckedChange = null)
             }
             Spacer(Modifier.weight(1f))
-            if (status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED) {
-                IconButton(onClick = { togglePlayback(selected, status) }) {
-                    PlaybackIcon(status)
-                }
-            }
             var speedOpen by remember { mutableStateOf(false) }
             Box {
                 TextButton(
@@ -780,7 +774,7 @@ class ReaderActivity : FragmentActivity() {
                             menuOpen = false
                         },
                     ) {
-                        PlaybackIcon(status, description = null)
+                        PlaybackIcon(status)
                     }
                     PlaybackMenuButton(
                         label = stringResource(R.string.next_sentence),
@@ -823,11 +817,17 @@ class ReaderActivity : FragmentActivity() {
                         ) { Text("Voice") }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        IconButton(onClick = {
-                            menuOpen = false
-                            updateFullScreen(false)
-                        }) {
-                            Icon(painterResource(R.drawable.fullscreen_exit), stringResource(R.string.exit_full_screen))
+                        TextButton(
+                            onClick = {
+                                menuOpen = false
+                                stopNarration(selected)
+                                updateFullScreen(false)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Icon(painterResource(R.drawable.stop), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.stop_narration))
                         }
                     }
                 }
@@ -991,19 +991,23 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun stopNarration(selected: Book) {
+        tapJob?.cancel()
+        ReadAloudService.send(this, selected.id, SpeechCommand.STOP)
+    }
+
     private fun togglePlayback(selected: Book, status: SpeechStatus) {
         tapJob?.cancel()
         val command = if (status == SpeechStatus.PLAYING) SpeechCommand.PAUSE else SpeechCommand.PLAY
-        if (command == SpeechCommand.PLAY && !fullScreen) updateFullScreen(true)
         ReadAloudService.send(this, selected.id, command)
     }
 
     @Composable
-    private fun PlaybackIcon(status: SpeechStatus, description: String? = playbackLabel(status)) {
+    private fun PlaybackIcon(status: SpeechStatus) {
         if (status == SpeechStatus.PLAYING) {
-            Icon(painterResource(R.drawable.pause), description)
+            Icon(painterResource(R.drawable.pause), contentDescription = null)
         } else {
-            Icon(Icons.Filled.PlayArrow, description)
+            Icon(Icons.Filled.PlayArrow, contentDescription = null)
         }
     }
 
