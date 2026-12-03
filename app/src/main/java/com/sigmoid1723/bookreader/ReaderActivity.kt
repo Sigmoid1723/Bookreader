@@ -802,13 +802,13 @@ class ReaderActivity : FragmentActivity() {
                 Row(
                     Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(painterResource(R.drawable.speaker), null, Modifier.size(22.dp))
+                    Icon(painterResource(R.drawable.speaker), null, Modifier.size(28.dp))
                     Icon(
                         if (menuOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         null,
-                        Modifier.size(16.dp),
+                        Modifier.size(20.dp),
                     )
                 }
             }
