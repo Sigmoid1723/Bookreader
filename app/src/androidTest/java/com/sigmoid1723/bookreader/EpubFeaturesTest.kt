@@ -1153,8 +1153,10 @@ class EpubFeaturesTest {
                 instrumentation.runOnMainSync {
                     assertEquals("Resumed media did not use the selected speed", 0.75f, resumedMedia.playbackParameters.speed, .001f)
                 }
-                revealReaderControls(device)
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Exit full screen")).click()
                 control(By.text("Chapters"))
+                assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
                 assertFalse(device.hasObject(By.desc("Pause")))
                 assertFalse(device.hasObject(By.desc("Resume")))

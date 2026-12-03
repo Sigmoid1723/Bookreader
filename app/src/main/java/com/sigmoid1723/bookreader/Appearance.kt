@@ -151,11 +151,12 @@ internal fun AppearanceButton(
     var open by remember { mutableStateOf(false) }
     if (showReadingMode) {
         TextButton(onClick = { open = true }, shape = RoundedCornerShape(4.dp)) { Text("Appearance") }
-    } else OutlinedButton(
-        onClick = { open = true },
-        modifier = Modifier.heightIn(min = 48.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-    ) { Text("Appearance") }
+    } else {
+        OutlinedButton(
+            onClick = { open = true },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) { Text("Appearance") }
+    }
     if (open) {
         val maximumHeight = LocalConfiguration.current.screenHeightDp.dp * .88f
         var choice by remember(appearance) { mutableStateOf(appearance) }

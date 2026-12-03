@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import android.graphics.Paint
 import androidx.lifecycle.repeatOnLifecycle
 import org.readium.r2.navigator.Decoration
@@ -787,9 +788,12 @@ class ReaderActivity : FragmentActivity() {
             Surface(
                 onClick = {
                     choosingSpeed = false
-                    menuOpen = true
+                    menuOpen = !menuOpen
                 },
-                modifier = Modifier.semantics { contentDescription = "Playback controls" },
+                modifier = Modifier.semantics {
+                    contentDescription = "Playback controls"
+                    stateDescription = if (menuOpen) "Expanded" else "Collapsed"
+                },
                 shape = CircleShape,
                 color = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer,
@@ -807,7 +811,11 @@ class ReaderActivity : FragmentActivity() {
                         }
                     }
                     Text(statusLabel, style = MaterialTheme.typography.labelLarge)
-                    Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(16.dp))
+                    Icon(
+                        if (menuOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        null,
+                        Modifier.size(16.dp),
+                    )
                 }
             }
             DropdownMenu(
@@ -823,8 +831,16 @@ class ReaderActivity : FragmentActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Read aloud", style = MaterialTheme.typography.titleMedium)
-                    Text(statusLabel, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text("Read aloud", style = MaterialTheme.typography.titleMedium)
+                        Text(statusLabel, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(onClick = {
+                        menuOpen = false
+                        updateFullScreen(false)
+                    }) {
+                        Icon(painterResource(R.drawable.exit_fullscreen), "Exit full screen")
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
@@ -884,20 +900,19 @@ class ReaderActivity : FragmentActivity() {
                             Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
                         }
                     }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        FilledTonalButton(
-                            onClick = {
-                                menuOpen = false
-                                stopNarration(selected)
-                                updateFullScreen(false)
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) {
-                            Icon(painterResource(R.drawable.stop), null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.stop_narration))
-                        }
+                    PlaybackMenuButton(
+                        label = stringResource(R.string.stop_narration),
+                        enabled = true,
+                        modifier = Modifier.weight(1f),
+                        primary = true,
+                        useTonalColors = true,
+                        onClick = {
+                            menuOpen = false
+                            stopNarration(selected)
+                            updateFullScreen(false)
+                        },
+                    ) {
+                        Icon(painterResource(R.drawable.stop), null)
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         OutlinedButton(
@@ -928,18 +943,19 @@ class ReaderActivity : FragmentActivity() {
         modifier: Modifier,
         caption: String = label,
         primary: Boolean = false,
+        useTonalColors: Boolean = false,
         onClick: () -> Unit,
         icon: @Composable () -> Unit,
     ) {
         val colors = MaterialTheme.colorScheme
         val iconBackground = when {
             !enabled -> colors.onSurface.copy(alpha = .12f)
-            primary -> colors.primary
+            primary && !useTonalColors -> colors.primary
             else -> colors.secondaryContainer
         }
         val iconColor = when {
             !enabled -> colors.onSurface.copy(alpha = .38f)
-            primary -> colors.onPrimary
+            primary && !useTonalColors -> colors.onPrimary
             else -> colors.onSecondaryContainer
         }
         TextButton(
