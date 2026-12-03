@@ -1158,12 +1158,18 @@ class EpubFeaturesTest {
                 control(By.text("Chapters"))
                 assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
                 assertTrue(device.wait(Until.gone(By.desc("Playback controls")), 5_000))
-                assertFalse(device.hasObject(By.desc("Pause")))
-                assertFalse(device.hasObject(By.desc("Resume")))
+                control(By.desc("Pause")).click()
+                await("Reader toolbar did not pause narration") {
+                    ReadAloudService.state.value.status == SpeechStatus.PAUSED
+                }
+                control(By.desc("Resume")).click()
+                await("Reader toolbar did not resume narration") {
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
                 assertTrue(control(By.desc("Read aloud")).isChecked)
                 control(By.desc("Full screen")).click()
                 control(By.desc("Playback controls")).click()
-                tap("Stop")
+                control(By.desc("Stop")).click()
                 await("Floating Stop did not stop narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
                 control(By.desc("Read aloud").checked(false))
                 control(By.text("Chapters"))
@@ -1243,7 +1249,18 @@ class EpubFeaturesTest {
                 expectPausedAt(first)
                 control(By.desc("Next sentence")).click()
                 expectPausedAt(second)
-                center
+
+                device.pressBack()
+                val corners = listOf(1 to 1, device.displayWidth - 2 to device.displayHeight - 2)
+                for ((x, y) in corners) {
+                    val position = control(button).visibleCenter
+                    assertTrue(device.swipe(position.x, position.y, x, y, 35))
+                    control(button).click()
+                    control(By.desc("Speech speed")).click()
+                    control(By.text("0.5×")).click()
+                    assertTrue(device.wait(Until.gone(By.text("0.5×")), 5_000))
+                }
+                control(button).visibleCenter
             }
             val media = MediaController.Builder(app, token).buildAsync().get(15, TimeUnit.SECONDS)
             try {
