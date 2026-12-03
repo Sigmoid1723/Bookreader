@@ -1255,9 +1255,17 @@ class EpubFeaturesTest {
                 for ((x, y) in corners) {
                     val position = control(button).visibleCenter
                     assertTrue(device.swipe(position.x, position.y, x, y, 35))
+                    val anchor = control(button).visibleCenter
                     control(button).click()
+                    val previousSentence = control(By.desc("Previous sentence")).visibleCenter
+                    val nextSentence = control(By.desc("Next sentence")).visibleCenter
+                    val resume = control(By.desc("Resume")).visibleCenter
+                    assertTrue(previousSentence.y < nextSentence.y && nextSentence.y < resume.y)
+                    assertEquals(anchor.x.toDouble(), previousSentence.x.toDouble(), 2.0)
                     control(By.desc("Speech speed")).click()
-                    control(By.text("0.5×")).click()
+                    val speed = control(By.text("0.5×"))
+                    assertEquals(anchor.x.toDouble(), speed.visibleCenter.x.toDouble(), 2.0)
+                    speed.click()
                     assertTrue(device.wait(Until.gone(By.text("0.5×")), 5_000))
                 }
                 control(button).visibleCenter

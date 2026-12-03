@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -51,6 +50,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -729,13 +729,12 @@ class ReaderActivity : FragmentActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(
                     checked = enabled,
                     onCheckedChange = { on -> if (on) startNarration(selected) else stopNarration(selected) },
                     modifier = Modifier.semantics { contentDescription = "Read aloud" },
                 )
-                Text("Read aloud", style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {}.padding(start = 2.dp))
             }
             if (enabled) {
                 IconButton(
@@ -783,13 +782,14 @@ class ReaderActivity : FragmentActivity() {
         var choosingSpeed by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
         val colors = MaterialTheme.colorScheme
-        Box(Modifier.padding(10.dp)) {
+        val controlWidth = 88.dp
+        Box(Modifier.padding(10.dp).width(controlWidth)) {
             Surface(
                 onClick = {
                     choosingSpeed = false
                     menuOpen = !menuOpen
                 },
-                modifier = Modifier.semantics {
+                modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = "Playback controls"
                     stateDescription = if (menuOpen) "Expanded" else "Collapsed"
                 },
@@ -802,7 +802,7 @@ class ReaderActivity : FragmentActivity() {
                 Row(
                     Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                 ) {
                     Icon(painterResource(R.drawable.speaker), null, Modifier.size(22.dp))
                     Icon(
@@ -815,7 +815,7 @@ class ReaderActivity : FragmentActivity() {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.widthIn(min = 80.dp),
+                modifier = Modifier.width(controlWidth),
                 shape = RoundedCornerShape(12.dp),
                 containerColor = colors.surfaceContainer,
                 border = BorderStroke(1.dp, colors.outlineVariant),
@@ -825,7 +825,7 @@ class ReaderActivity : FragmentActivity() {
                         onClick = { choosingSpeed = false },
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls") }
-                    SpeedOptions(selected, status) { menuOpen = false }
+                    SpeedOptions(selected, status, textAlign = TextAlign.Center) { menuOpen = false }
                 } else {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 6.dp),
@@ -835,6 +835,10 @@ class ReaderActivity : FragmentActivity() {
                             enabled = canNavigate,
                             onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
                         ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
+                        IconButton(
+                            enabled = canNavigate,
+                            onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
+                        ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
                         FilledIconButton(
                             enabled = canNavigate,
                             onClick = {
@@ -843,10 +847,6 @@ class ReaderActivity : FragmentActivity() {
                             },
                             modifier = Modifier.semantics { contentDescription = playbackLabel(status) },
                         ) { PlaybackIcon(status) }
-                        IconButton(
-                            enabled = canNavigate,
-                            onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
-                        ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
                         FilledTonalIconButton(onClick = {
                             menuOpen = false
                             stopNarration(selected)
@@ -927,11 +927,16 @@ class ReaderActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun SpeedOptions(selected: Book, status: SpeechStatus, onSelected: () -> Unit) {
+    private fun SpeedOptions(
+        selected: Book,
+        status: SpeechStatus,
+        textAlign: TextAlign = TextAlign.Start,
+        onSelected: () -> Unit,
+    ) {
         for (step in 2..8) {
             val value = step * .25f
             DropdownMenuItem(
-                text = { Text(speedLabel(value)) },
+                text = { Text(speedLabel(value), Modifier.fillMaxWidth(), textAlign = textAlign) },
                 modifier = Modifier.semantics { this.selected = value == speechSpeed },
                 onClick = {
                     setSpeechSpeed(selected, status, value)
