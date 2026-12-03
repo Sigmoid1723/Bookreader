@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -739,7 +740,7 @@ class ReaderActivity : FragmentActivity() {
                 Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(checked = enabled, onCheckedChange = null)
                 Text("Read aloud", style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(start = 2.dp).widthIn(max = 82.dp))
+                    modifier = Modifier.clearAndSetSemantics {}.padding(start = 2.dp).widthIn(max = 82.dp))
             }
             Spacer(Modifier.weight(1f))
             var speedOpen by remember { mutableStateOf(false) }
@@ -888,20 +889,18 @@ class ReaderActivity : FragmentActivity() {
                         }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Button(
+                        FilledTonalButton(
                             onClick = {
                                 menuOpen = false
                                 stopNarration(selected)
                                 updateFullScreen(false)
                             },
-                            modifier = Modifier.size(60.dp),
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp),
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(painterResource(R.drawable.stop), null, Modifier.size(26.dp))
-                                Text(stringResource(R.string.stop_narration), style = MaterialTheme.typography.labelMedium)
-                            }
+                            Icon(painterResource(R.drawable.stop), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.stop_narration))
                         }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
