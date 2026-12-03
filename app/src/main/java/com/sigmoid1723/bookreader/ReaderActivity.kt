@@ -5,9 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -727,18 +725,16 @@ class ReaderActivity : FragmentActivity() {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             .background(panel, shape).padding(horizontal = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.heightIn(min = 48.dp).toggleable(value = enabled, role = Role.Switch) { on ->
-                    if (on) {
-                        startNarration(selected)
-                    } else {
-                        stopNarration(selected)
-                    }
-                }.semantics { contentDescription = "Read aloud" }.padding(horizontal = 2.dp),
+                Modifier.heightIn(min = 48.dp).padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(painterResource(R.drawable.speaker), contentDescription = null)
-                Switch(checked = enabled, onCheckedChange = null)
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { on -> if (on) startNarration(selected) else stopNarration(selected) },
+                    modifier = Modifier.semantics { contentDescription = "Read aloud" },
+                )
                 Text("Read aloud", style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.clearAndSetSemantics {}.padding(start = 2.dp).widthIn(max = 82.dp))
             }
@@ -881,7 +877,7 @@ class ReaderActivity : FragmentActivity() {
                         OutlinedButton(
                             onClick = { choosingSpeed = !choosingSpeed },
                             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Speech speed" },
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 4.dp),
                         ) {
                             Text(speedLabel(speechSpeed))
@@ -911,7 +907,7 @@ class ReaderActivity : FragmentActivity() {
                                 voiceDialogSource = VoiceDialogSource.PLAYBACK
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 4.dp),
                         ) { Text("Voice") }
                     }
