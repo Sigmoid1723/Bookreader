@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
@@ -33,6 +34,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -475,8 +477,8 @@ class EpubFeaturesTest {
     @Test fun appearanceFollowsTheReaderAndLibrary() {
         val original = Appearance.load(app)
         val light = Appearance(125, DisplayMode.LIGHT)
-        val dark = light.copy(theme = DisplayMode.DARK)
-        val sepia = light.copy(accent = Accent.SEPIA)
+        val dark = light.copy(theme = DisplayMode.DARK, accent = Accent.CHARCOAL)
+        val pink = light.copy(accent = Accent.PINK)
         val book = fixture("harbour.epub")
         fun expectLibraryColor(appearance: Appearance) {
             await("Library background did not match ${appearance.theme}") {
@@ -488,6 +490,13 @@ class EpubFeaturesTest {
                 }
             }
         }
+        fun chooseAccent(accent: Accent) {
+            val label = By.desc(accent.label)
+            if (!device.hasObject(label)) {
+                control(By.scrollable(true).hasDescendant(By.text("Theme"))).scroll(Direction.DOWN, 1f)
+            }
+            control(label).click()
+        }
         try {
             light.save(app)
             ActivityScenario.launch(MainActivity::class.java).use { libraryScene ->
@@ -495,6 +504,7 @@ class EpubFeaturesTest {
                 tap("Appearance")
                 assertFalse(device.hasObject(By.text("Font size")))
                 tap("Dark")
+                chooseAccent(Accent.CHARCOAL)
                 tap("Apply")
                 expectLibraryColor(dark)
                 assertEquals(dark, Appearance.load(app))
@@ -510,6 +520,11 @@ class EpubFeaturesTest {
                     val reader = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                         .filterIsInstance<ReaderActivity>().single()
                     navigator = reader.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                    val chrome = views(reader.window.decorView).filterIsInstance<ComposeView>()
+                        .filter { it.isShown }.mapNotNull { (it.background as? ColorDrawable)?.color }.toList()
+                    val expected = dark.colors(reader.resources.configuration).surfaceContainer.toArgb()
+                    assertTrue("Charcoal dark mode should use a raised tone for both reader bars",
+                        chrome.count { it == expected } == 2)
                     assertEquals(Theme.DARK, navigator.settings.value.theme)
                     assertEquals(1.25, navigator.settings.value.fontSize, .001)
                 }
@@ -522,26 +537,60 @@ class EpubFeaturesTest {
                 tap("East wharf")
                 expectPassage()
                 tap("Appearance")
-                tap("Sepia")
+                control(By.text("Reading mode"))
+                control(By.text("Font size"))
+                chooseAccent(Accent.SEPIA)
                 tap("Cancel")
                 assertEquals(dark, Appearance.load(app))
                 tap("Appearance")
                 tap("Light")
-                tap("Sepia")
+                chooseAccent(Accent.PINK)
                 tap("Apply")
                 await("EPUB navigator did not apply Light") { navigator.settings.value.theme == Theme.LIGHT }
                 val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
                 val launchers = app.packageManager.queryIntentActivities(launcherIntent, 0)
-                assertEquals(Accent.SEPIA.launcherComponent(app).className, launchers.single().activityInfo.name)
+                assertEquals(MainActivity::class.java.name, launchers.single().activityInfo.name)
                 val icon = launchers.single().loadIcon(app.packageManager) as AdaptiveIconDrawable
-                assertEquals(Accent.SEPIA.brand.toArgb(), (icon.background as ColorDrawable).color)
+                assertEquals(app.getColor(R.color.launcher_pine), (icon.background as ColorDrawable).color)
                 expectPassage()
                 device.pressBack()
-                expectLibraryColor(sepia)
+                expectLibraryColor(pink)
             }
-            ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(sepia) }
-            assertEquals(sepia, Appearance.load(app))
+            ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(pink) }
+            assertEquals(pink, Appearance.load(app))
         } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun readAloudNotificationKeepsItsIconWhenChangingAccent() {
+        val original = Appearance.load(app)
+        val book = fixture("harbour.epub")
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        fun expectOriginalIcon() {
+            await("Read-aloud notification should keep its original icon") {
+                notifications.activeNotifications.any {
+                    val notification = it.notification
+                    notification.color == android.graphics.Color.TRANSPARENT &&
+                        notification.smallIcon?.resId == R.drawable.bookreader_notification
+                }
+            }
+        }
+        try {
+            original.copy(accent = Accent.PINK).save(app)
+            open(book).use { scene ->
+                revealReaderControls(device)
+                scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START) }
+                await("Read aloud should start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
+                expectOriginalIcon()
+
+                original.copy(accent = Accent.RED).save(app)
+                scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
+                await("Read aloud should pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
+                expectOriginalIcon()
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
             original.save(app)
         }
     }

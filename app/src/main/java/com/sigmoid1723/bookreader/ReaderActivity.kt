@@ -622,9 +622,15 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         appearance = choice
-        val background = choice.colors(resources.configuration).background.toArgb()
-        header.setBackgroundColor(background)
-        footer.setBackgroundColor(background)
+        val configuration = resources.configuration
+        val colors = choice.colors(configuration)
+        val chrome = if (choice.accent == Accent.CHARCOAL && choice.theme.isDark(configuration)) {
+            colors.surfaceContainer
+        } else {
+            colors.background
+        }.toArgb()
+        header.setBackgroundColor(chrome)
+        footer.setBackgroundColor(chrome)
         updateReaderBackground()
         choice.applyWindowAppearance(window)
     }
@@ -701,8 +707,11 @@ class ReaderActivity : FragmentActivity() {
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.IDLE to null)
         val status = state.first
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
+        val colors = MaterialTheme.colorScheme
+        val shape = RoundedCornerShape(16.dp)
+        val panel = if (appearance.accent == Accent.CHARCOAL) colors.surfaceContainerHighest else colors.surfaceContainer
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp))
+            .background(panel, shape)
             .padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.heightIn(min = 48.dp).toggleable(value = enabled, role = Role.Switch) { on ->

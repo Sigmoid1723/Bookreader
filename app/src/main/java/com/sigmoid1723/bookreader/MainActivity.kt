@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -367,7 +368,7 @@ private fun LibraryScreen(
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).background(appearance.accent.brand, RoundedCornerShape(9.dp)),
+                Box(Modifier.size(32.dp).background(colorResource(R.color.launcher_pine), RoundedCornerShape(9.dp)),
                     contentAlignment = Alignment.Center) {
                     androidx.compose.foundation.Image(painterResource(R.drawable.bookreader_logo), null,
                         Modifier.requiredSize(47.dp))
@@ -527,7 +528,7 @@ private fun LibraryScreen(
 
 @Composable
 private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
-    val panel = accent.darkBrand
+    val panel = accent.panelBrand
     val paper = Color(0xFFF8F3E5)
     val foil = Color(0xFFEDC984)
     val illustrationInk = accent.lightBrand

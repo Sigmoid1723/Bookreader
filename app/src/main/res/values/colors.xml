@@ -1,8 +1,4 @@
 <resources>
-    <color name="launcher_green">#205847</color>
+    <color name="launcher_pine">#205847</color>
     <color name="media_cover_paper">#F1EEE4</color>
-    <color name="launcher_blue">#24568A</color>
-    <color name="launcher_purple">#684880</color>
-    <color name="launcher_red">#8B3D49</color>
-    <color name="launcher_sepia">#605027</color>
 </resources>

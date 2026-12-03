@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -92,7 +93,6 @@ internal data class Appearance(
             .putBoolean("invert_pdf_colors", invertPdfColors)
             .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
             .putString(ACCENT_KEY, accent.name).apply()
-        updateLauncherIcon(context, accent)
     }
 
     companion object {
@@ -167,13 +167,11 @@ internal fun AppearanceButton(
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                                 .padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             ThemePicker(choice, appThemeOnly = !showFontSize) {
                                 choice = choice.copy(theme = it)
                             }
-                            HorizontalDivider()
-                            AccentPicker(choice.accent) { choice = choice.copy(accent = it) }
                             if (showReadingMode) {
                                 HorizontalDivider()
                                 ReadingModePicker(if (showPdfInversion) choice.pdfMode else choice.textMode) {
@@ -190,6 +188,8 @@ internal fun AppearanceButton(
                                     choice = choice.copy(invertPdfColors = it)
                                 }
                             }
+                            HorizontalDivider()
+                            AccentPicker(choice.accent) { choice = choice.copy(accent = it) }
                         }
                         HorizontalDivider()
                         Row(
@@ -247,14 +247,17 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
             Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleSmall,
         )
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             for (theme in DisplayMode.entries) {
                 val active = theme == choice.theme
                 val preview = choice.copy(theme = theme)
                 val swatchColors = preview.colors(configuration)
                 val pageTheme = preview.pageTheme(configuration)
                 Column(
-                    Modifier.weight(1f).clip(shape)
+                    Modifier.weight(1f).fillMaxHeight().clip(shape)
                         .background(if (active) colors.primaryContainer else colors.surfaceContainer)
                         .border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant, shape)
                         .selectable(active, role = Role.RadioButton, onClick = { onSelect(theme) })
@@ -274,15 +277,23 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
                             fontSize = 23.sp,
                             color = if (appThemeOnly) swatchColors.onBackground else Color(pageTheme.contentColor),
                         )
+                        if (active) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).size(18.dp)
+                                    .background(colors.primaryContainer, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.onPrimaryContainer)
+                            }
+                        }
                     }
-                    Row(
-                        Modifier.heightIn(min = 30.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().heightIn(min = 30.dp).padding(vertical = 2.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (active) Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.onPrimaryContainer)
                         Text(
                             theme.label,
+                            textAlign = TextAlign.Center,
                             color = if (active) colors.onPrimaryContainer else colors.onSurface,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -295,23 +306,33 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
 
 @Composable
 private fun AccentPicker(selected: Accent, onSelect: (Accent) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val outline = MaterialTheme.colorScheme.outline
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Primary color", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (accent in Accent.entries) {
-                val active = accent == selected
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(accent) })
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Box(Modifier.size(32.dp).background(accent.brand, CircleShape), contentAlignment = Alignment.Center) {
-                        if (active) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Color.White)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = (maxWidth / 48.dp).toInt().coerceIn(2, 5)
+            Column(Modifier.selectableGroup()) {
+                for (row in Accent.entries.chunked(columns)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        for (accent in row) {
+                            val active = accent == selected
+                            Box(
+                                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
+                                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(accent) })
+                                    .semantics { contentDescription = accent.label },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier.size(32.dp).background(accent.brand, CircleShape)
+                                        .border(1.dp, outline.copy(alpha = .6f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = accent.onBrand)
+                                }
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    Text(accent.label, style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
                 }
             }
         }

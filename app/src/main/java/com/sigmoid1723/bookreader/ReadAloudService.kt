@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,7 +16,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.Voice
 import android.text.format.DateUtils
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
@@ -33,7 +31,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,6 +134,13 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(icon)
             .setDisplayName(getString(label)).setSessionCommand(command)
             .setSlots(slot).build()
+
+    override fun onCreate() {
+        super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply {
+            setSmallIcon(R.drawable.bookreader_notification)
+        })
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == closeApp.customAction) {
@@ -254,21 +258,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 val notification = launch {
                     val metadata = controls.mediaMetadata
                     if (metadata.artworkData == null && metadata.artworkUri == null) {
-                        launch {
-                            val appearance = Appearance.preferencesStore(this@ReadAloudService)
-                            callbackFlow {
-                                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                                    if (key == Appearance.ACCENT_KEY) trySend(Unit)
-                                }
-                                appearance.registerOnSharedPreferenceChangeListener(listener)
-                                trySend(Unit)
-                                awaitClose { appearance.unregisterOnSharedPreferenceChangeListener(listener) }
-                            }.map { Appearance.load(this@ReadAloudService).accent }
-                                .distinctUntilChanged()
-                                .collectLatest { accent ->
-                                    notificationArtwork(library, book, accent)?.let(notificationPlayer::setCover)
-                                }
-                        }
+                        launch { notificationArtwork(library, book)?.let(notificationPlayer::setCover) }
                     }
                     updateListeningDetails(player, notificationPlayer)
                 }
@@ -353,31 +343,30 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         }
     }
 
-    private suspend fun notificationArtwork(library: Library, book: Book, accent: Accent): ByteArray? =
-        withContext(Dispatchers.IO) {
-            val cover = library.covers.load(book) ?: return@withContext null
-            val size = maxOf(cover.width, cover.height)
-            val artwork = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            try {
-                // OPlus media tiles display a separate thumbnail. Android can use the same artwork behind its text.
-                val separateThumbnail = packageManager.systemAvailableFeatures.any { feature ->
-                    feature.name?.let { it.startsWith("oplus.software.") || it.startsWith("com.oplus.software.") } == true
-                }
-                val canvas = Canvas(artwork)
-                canvas.drawColor(if (separateThumbnail) getColor(R.color.media_cover_paper) else accent.brand.toArgb())
-                val scale = if (separateThumbnail) .96f else .45f
-                val coverWidth = cover.width * scale
-                val coverHeight = cover.height * scale
-                val left = if (separateThumbnail) (size - coverWidth) / 2f else size * .95f - coverWidth
-                val top = (size - coverHeight) / 2f
-                val bounds = RectF(left, top, left + coverWidth, top + coverHeight)
-                canvas.drawBitmap(cover, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
-                val output = ByteArrayOutputStream()
-                if (artwork.compress(Bitmap.CompressFormat.PNG, 100, output)) output.toByteArray() else null
-            } finally {
-                artwork.recycle()
+    private suspend fun notificationArtwork(library: Library, book: Book): ByteArray? = withContext(Dispatchers.IO) {
+        val cover = library.covers.load(book) ?: return@withContext null
+        val size = maxOf(cover.width, cover.height)
+        val artwork = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        try {
+            // OPlus media tiles display a separate thumbnail. Android can use the same artwork behind its text.
+            val separateThumbnail = packageManager.systemAvailableFeatures.any { feature ->
+                feature.name?.let { it.startsWith("oplus.software.") || it.startsWith("com.oplus.software.") } == true
             }
+            val canvas = Canvas(artwork)
+            canvas.drawColor(getColor(if (separateThumbnail) R.color.media_cover_paper else R.color.launcher_pine))
+            val scale = if (separateThumbnail) .96f else .45f
+            val coverWidth = cover.width * scale
+            val coverHeight = cover.height * scale
+            val left = if (separateThumbnail) (size - coverWidth) / 2f else size * .95f - coverWidth
+            val top = (size - coverHeight) / 2f
+            val bounds = RectF(left, top, left + coverWidth, top + coverHeight)
+            canvas.drawBitmap(cover, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
+            val output = ByteArrayOutputStream()
+            if (artwork.compress(Bitmap.CompressFormat.PNG, 100, output)) output.toByteArray() else null
+        } finally {
+            artwork.recycle()
         }
+    }
 
     private suspend fun updateListeningDetails(speech: AndroidTtsNavigator, notification: SpeechNotificationPlayer) {
         val readingOrder = speech.readingOrder.items
@@ -454,7 +443,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         val closeIntent = PendingIntent.getService(this, 0,
             Intent(this, ReadAloudService::class.java).setAction(closeApp.customAction), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, channel)
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true)
+            .setSmallIcon(R.drawable.bookreader_notification).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true)
             .addAction(R.drawable.close, getString(R.string.close_app), closeIntent)
             .build()
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
