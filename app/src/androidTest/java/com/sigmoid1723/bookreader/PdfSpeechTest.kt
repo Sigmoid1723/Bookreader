@@ -3,7 +3,10 @@ package com.sigmoid1723.bookreader
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.graphics.Color
 import android.graphics.Point
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import android.view.ViewGroup
 import androidx.core.view.descendants
 import com.github.barteksc.pdfviewer.PDFView
@@ -185,7 +188,9 @@ class PdfSpeechTest {
 
     private fun checkPdfSentenceTap(mode: ReadingMode) {
         val original = Appearance.load(app)
-        Appearance(pdfMode = mode).save(app)
+        val settings = Appearance(pdfMode = mode, secondary = Accent.BLUE)
+        settings.save(app)
+        val highlightColor = highlightOnWhite(settings)
         val file = File(app.cacheDir, "Sentence taps.pdf")
         val line = "The first lamp shines. The second lamp lights the path."
         PDFBoxResourceLoader.init(app)
@@ -238,10 +243,7 @@ class PdfSpeechTest {
                     try {
                         (-4..4).any { dy ->
                             (-10..10).any { dx ->
-                                val pixel = screen.getPixel(point.x + dx, point.y + dy)
-                                android.graphics.Color.red(pixel) > 220 &&
-                                    android.graphics.Color.green(pixel) in 160..245 &&
-                                    android.graphics.Color.blue(pixel) in 90..190
+                                matchesHighlight(screen.getPixel(point.x + dx, point.y + dy), highlightColor)
                             }
                         }
                     } finally { screen.recycle() }
@@ -255,9 +257,23 @@ class PdfSpeechTest {
         }
     }
 
+    private fun highlightOnWhite(appearance: Appearance): Int = ColorUtils.compositeColors(
+        ColorUtils.setAlphaComponent(appearance.secondary.highlight.toArgb(), SPEECH_HIGHLIGHT_ALPHA),
+        Color.WHITE,
+    )
+
+    private fun matchesHighlight(pixel: Int, expected: Int): Boolean =
+        kotlin.math.abs(Color.red(pixel) - Color.red(expected)) <= 2 &&
+            kotlin.math.abs(Color.green(pixel) - Color.green(expected)) <= 2 &&
+            kotlin.math.abs(Color.blue(pixel) - Color.blue(expected)) <= 2
+
     @Test fun readFromPdfPageContinuesInBackgroundAndResumesSeparately() {
         val book = fixture("river-survey.pdf")
         val speed = prefs.getFloat("speed", 1f)
+        val original = Appearance.load(app)
+        val settings = original.copy(invertPdfColors = false, secondary = Accent.GREEN)
+        settings.save(app)
+        val highlightColor = highlightOnWhite(settings)
         prefs.edit().remove(book.id).putFloat("speed", .5f).apply()
         runBlocking { app.library.books.savePosition(book.id, "2", 2.0 / 3) }
         fun saved() = prefs.getString(book.id, null)
@@ -275,9 +291,7 @@ class PdfSpeechTest {
                     try {
                         (0 until shot.height step 3).any { y ->
                             (0 until shot.width step 3).count { x ->
-                                val color = shot.getPixel(x, y)
-                                android.graphics.Color.red(color) == 255 &&
-                                    android.graphics.Color.green(color) in 225..230 && android.graphics.Color.blue(color) in 144..150
+                                matchesHighlight(shot.getPixel(x, y), highlightColor)
                             } > 8
                         }
                     } finally { shot.recycle() }
@@ -322,6 +336,7 @@ class PdfSpeechTest {
                 await("Could not stop PDF narration") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
             }
         } finally {
+            original.save(app)
             app.stopService(Intent(app, ReadAloudService::class.java))
             prefs.edit().putFloat("speed", speed).apply()
         }

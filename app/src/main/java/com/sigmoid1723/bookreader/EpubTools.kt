@@ -5,18 +5,10 @@ import android.view.ViewGroup
 import androidx.core.view.descendants
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
-import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.epub.EpubLayout
 import org.readium.r2.shared.publication.presentation.presentation
@@ -48,42 +40,6 @@ internal suspend fun EpubNavigatorFragment.readingAnchor(
         after = quote.getString("after"),
     ))
 }
-
-@OptIn(ExperimentalReadiumApi::class)
-@Composable
-internal fun ChaptersButton(
-    publication: Publication,
-    onGo: (Link) -> Unit,
-) {
-    var chaptersOpen by remember { mutableStateOf(false) }
-    TextButton(onClick = { chaptersOpen = true }) { Text("Chapters") }
-    if (chaptersOpen) {
-        val close = { chaptersOpen = false }
-        val entries = remember(publication) {
-            buildList<Pair<Link, Int>> {
-                fun append(links: List<Link>, depth: Int) {
-                    for (link in links) {
-                        add(link to depth)
-                        append(link.children, depth + 1)
-                    }
-                }
-                append(publication.tableOfContents.ifEmpty { publication.readingOrder }, 0)
-            }
-        }
-        AlertDialog(onDismissRequest = close, title = { Text("Chapters") }, text = {
-            LazyColumn {
-                items(entries.size) { index ->
-                    val (link, depth) = entries[index]
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(link.title ?: "Section ${index + 1}", Modifier.fillMaxWidth()
-                        .clickable { onGo(link); close() }
-                        .heightIn(min = 48.dp).padding(start = (8 + depth.coerceAtMost(5) * 12).dp, top = 12.dp, bottom = 12.dp))
-                }
-            }
-        }, confirmButton = { TextButton(onClick = close) { Text("Close") } })
-    }
-}
-
 
 /** Install into the current document on first use, including after a chapter change. */
 private suspend fun speechScript(script: String, call: String, evaluate: suspend (String) -> String?): String? {

@@ -14,6 +14,7 @@ import android.graphics.Paint
 import androidx.lifecycle.repeatOnLifecycle
 import org.readium.r2.navigator.Decoration
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -36,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -113,17 +116,18 @@ class ReaderActivity : FragmentActivity() {
     private var speechPageSession = 0L
     private var highlightedPage = 0
     private var highlight = emptyList<RectF>()
-    private val highlightPaint = Paint().apply { color = 0x70ffc107 }
+    private val highlightPaint = Paint()
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
     private lateinit var playbackControls: PlaybackOverlay
-    private var playbackPosition = Offset(1f, 0f)
+    private var playbackPosition = Offset(1f, 1f)
     private var playbackInsets = Insets.NONE
     private lateinit var container: FrameLayout
     private lateinit var fullScreenBack: OnBackPressedCallback
     private var title by mutableStateOf("Opening book…")
     private var readingProgress by mutableStateOf<Double?>(null)
+    private var readingLocation by mutableStateOf<Locator?>(null)
     private var error by mutableStateOf<String?>(null)
     private var page by mutableIntStateOf(1)
     private var pages by mutableIntStateOf(0)
@@ -144,7 +148,7 @@ class ReaderActivity : FragmentActivity() {
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val speechSettings = ReadAloudService.settings(this)
         speechSpeed = speechSettings.getFloat("speed", 1f)
-        playbackPosition = Offset(speechSettings.getFloat(PLAYBACK_X, 1f), speechSettings.getFloat(PLAYBACK_Y, 0f))
+        playbackPosition = Offset(speechSettings.getFloat(PLAYBACK_X, 1f), speechSettings.getFloat(PLAYBACK_Y, 1f))
         header = ComposeView(this).apply {
             isClickable = true
             setContent { BookreaderTheme(appearance) { Header() } }
@@ -343,6 +347,7 @@ class ReaderActivity : FragmentActivity() {
                 positionJob = lifecycleScope.launch {
                     reader.currentLocator.collect { locator ->
                         if (locator != null) {
+                            readingLocation = locator
                             readingProgress = locator.locations.totalProgression
                             library.books.savePosition(selected.id, locator.toJSON().toString(), readingProgress)
                         }
@@ -373,6 +378,7 @@ class ReaderActivity : FragmentActivity() {
                     val restoring = first && initial != null && locator == initial
                     first = false
                     val progress = locator.locations.totalProgression
+                    readingLocation = locator
                     readingProgress = progress
                     if (!restoring) {
                         val visible = fragment.readingAnchor(speechScript, locator)
@@ -399,12 +405,15 @@ class ReaderActivity : FragmentActivity() {
 
     private suspend fun followSpeech(selected: Book) {
         var spokenHref: Url? = null
+        var decoratedAccent: Accent? = null
         ReadAloudService.state.map { state ->
             updateListening(state.isListeningTo(selected))
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
                 state.passage to state.wordOffset else null to 0
-        }.distinctUntilChanged().collect { (passage, offset) ->
+        }.distinctUntilChanged().combine(snapshotFlow { appearance.secondary }) { (passage, offset), accent ->
+            Triple(passage, offset, accent)
+        }.collect { (passage, offset, accent) ->
             val changedResource = passage?.href != spokenHref
             val align = changedResource && !skipInitialSpeechAlignment
             skipInitialSpeechAlignment = false
@@ -420,18 +429,15 @@ class ReaderActivity : FragmentActivity() {
                         reader.followSentence(speechScript, passage, offset, speechPageSession, align = align)
                     }
                 }
-                if (decorated != passage) {
-                    reader.applyDecorations(listOfNotNull(passage?.let {
-                        // A new resource needs a new ID so Readium removes the previous chapter's highlight.
-                        Decoration("speech-$speechPageSession", it, Decoration.Style.Highlight(Color.rgb(255, 193, 7)))
-                    }), "speech")
-                }
             }
             fixedScroll?.let { reader ->
                 if (align && passage != null && !passage.href.isEquivalent(reader.currentLocator.value?.href)) {
                     reader.go(passage)
                 }
-                if (decorated != passage) reader.decorate(passage)
+            }
+            if (decorated != passage || decoratedAccent != accent) {
+                updateSpeechDecoration(passage, accent)
+                decoratedAccent = accent
             }
             pdf?.let { viewer ->
                 val spokenPage = passage?.href?.toString()?.removePrefix("page-")?.removeSuffix(".html")?.toIntOrNull()
@@ -449,6 +455,17 @@ class ReaderActivity : FragmentActivity() {
             }
             decorated = passage
         }
+    }
+
+    private suspend fun updateSpeechDecoration(passage: Locator?, accent: Accent) {
+        val color = accent.highlight.toArgb()
+        epub?.applyDecorations(listOfNotNull(passage?.let {
+            // The resource-specific ID lets Readium clear the previous chapter's decoration.
+            Decoration("speech-$speechPageSession", it, Decoration.Style.Highlight(color))
+        }), "speech")
+        fixedScroll?.decorate(passage, color)
+        highlightPaint.color = ColorUtils.setAlphaComponent(color, SPEECH_HIGHLIGHT_ALPHA)
+        pdf?.invalidate()
     }
 
     private fun SpeechState.isListeningTo(selected: Book): Boolean =
@@ -624,11 +641,7 @@ class ReaderActivity : FragmentActivity() {
         appearance = choice
         val configuration = resources.configuration
         val colors = choice.colors(configuration)
-        val chrome = if (choice.accent == Accent.CHARCOAL && choice.theme.isDark(configuration)) {
-            colors.surfaceContainer
-        } else {
-            colors.background
-        }.toArgb()
+        val chrome = colors.surfaceContainer.toArgb()
         header.setBackgroundColor(chrome)
         footer.setBackgroundColor(chrome)
         updateReaderBackground()
@@ -689,7 +702,7 @@ class ReaderActivity : FragmentActivity() {
                     AppearanceButton(appearance, ::changeAppearance,
                         showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
                         showPdfInversion = pdf != null, showReadingMode = true)
-                    IconButton(onClick = { updateFullScreen(true) }) {
+                    FilledTonalIconButton(onClick = { updateFullScreen(true) }) {
                         Icon(painterResource(R.drawable.fullscreen), "Full screen")
                     }
                 }
@@ -709,10 +722,9 @@ class ReaderActivity : FragmentActivity() {
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
         val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(16.dp)
-        val panel = if (appearance.accent == Accent.CHARCOAL) colors.surfaceContainerHighest else colors.surfaceContainer
+        val panel = colors.surfaceContainerLow
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            .background(panel, shape)
-            .padding(horizontal = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            .background(panel, shape).padding(horizontal = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.heightIn(min = 48.dp).toggleable(value = enabled, role = Role.Switch) { on ->
                     if (on) {
@@ -726,25 +738,35 @@ class ReaderActivity : FragmentActivity() {
             ) {
                 Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(checked = enabled, onCheckedChange = null)
+                Text("Read aloud", style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 2.dp).widthIn(max = 82.dp))
             }
             Spacer(Modifier.weight(1f))
             var speedOpen by remember { mutableStateOf(false) }
             Box {
-                TextButton(
+                OutlinedButton(
                     onClick = { speedOpen = true },
-                    modifier = Modifier.semantics { contentDescription = "Speech speed" },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Speech speed" },
                     contentPadding = PaddingValues(horizontal = 8.dp),
-                ) { Text(speedLabel(speechSpeed)) }
+                ) {
+                    Text(speedLabel(speechSpeed))
+                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+                }
                 DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
                     SpeedOptions(selected, status) { speedOpen = false }
                 }
             }
-            TextButton(
+            Spacer(Modifier.width(4.dp))
+            FilledTonalButton(
                 onClick = { voiceDialogSource = VoiceDialogSource.TOOLBAR },
+                modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text("Voice") }
         }
-        if (status == SpeechStatus.ERROR) state.second?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
+        if (status == SpeechStatus.ERROR) state.second?.let {
+            Text(it, Modifier.fillMaxWidth().padding(12.dp).background(colors.errorContainer, shape).padding(12.dp),
+                color = colors.onErrorContainer)
+        }
         if (voiceDialogSource == VoiceDialogSource.TOOLBAR) BookVoiceDialog(selected)
     }
 
@@ -756,27 +778,57 @@ class ReaderActivity : FragmentActivity() {
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
+        val colors = MaterialTheme.colorScheme
+        val statusLabel = when (status) {
+            SpeechStatus.LOADING -> "Starting"
+            SpeechStatus.PLAYING -> "Playing"
+            else -> "Paused"
+        }
         Box(Modifier.padding(10.dp)) {
-            FloatingActionButton(
+            Surface(
                 onClick = {
                     choosingSpeed = false
                     menuOpen = true
                 },
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.semantics { contentDescription = "Playback controls" },
                 shape = CircleShape,
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
+                border = BorderStroke(1.dp, colors.primary),
+                shadowElevation = 5.dp,
             ) {
-                Icon(painterResource(R.drawable.speaker), "Playback controls")
+                Row(
+                    Modifier.heightIn(min = 48.dp).padding(start = 6.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Surface(shape = CircleShape, color = colors.primary, contentColor = colors.onPrimary) {
+                        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(R.drawable.speaker), null, Modifier.size(18.dp))
+                        }
+                    }
+                    Text(statusLabel, style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(16.dp))
+                }
             }
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(280.dp),
+                modifier = Modifier.width(296.dp),
                 shape = RoundedCornerShape(22.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 2.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Read aloud", style = MaterialTheme.typography.titleMedium)
+                    Text(statusLabel, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
                 ) {
                     PlaybackMenuButton(
                         label = stringResource(R.string.previous_sentence),
@@ -834,7 +886,7 @@ class ReaderActivity : FragmentActivity() {
                         }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TextButton(
+                        FilledTonalButton(
                             enabled = status != SpeechStatus.LOADING,
                             onClick = {
                                 menuOpen = false
@@ -844,7 +896,7 @@ class ReaderActivity : FragmentActivity() {
                         ) { Text("Voice") }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TextButton(
+                        OutlinedButton(
                             onClick = {
                                 menuOpen = false
                                 stopNarration(selected)
@@ -1065,21 +1117,29 @@ class ReaderActivity : FragmentActivity() {
         val opened = publication
         val fragment = epub
         val fraction = if (pages > 0) page.toDouble() / pages else readingProgress
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-            if (fraction != null) LinearProgressIndicator(progress = { fraction.toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (pages > 0) {
-                    TextButton(onClick = { jumping = true }) { Text("$page / $pages") }
-                } else if (ready && opened != null) {
-                    ChaptersButton(opened) { link ->
-                        if (fragment != null) fragment.go(link) else fixedScroll?.go(link)
+        val colors = MaterialTheme.colorScheme
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                if (fraction != null) LinearProgressIndicator(progress = { fraction.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), trackColor = colors.surfaceContainerHighest)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (pages > 0) {
+                        OutlinedButton({ jumping = true }, Modifier.heightIn(min = 48.dp)) {
+                            Text("$page / $pages")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
+                        }
+                    } else if (ready && opened != null) {
+                        ChaptersButton(opened, readingLocation) { link ->
+                            if (fragment != null) fragment.go(link) else fixedScroll?.go(link)
+                        }
                     }
-                }
-                Spacer(Modifier.weight(1f))
-                fraction?.let {
-                    Text("${(it * 100).roundToInt()}%", Modifier.padding(horizontal = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.weight(1f))
+                    fraction?.let {
+                        Text("${(it * 100).roundToInt()}% read", Modifier.padding(start = 8.dp),
+                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }

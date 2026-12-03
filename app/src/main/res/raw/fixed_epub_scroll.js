@@ -71,6 +71,7 @@
     function renderSpeech(page) {
         page.highlight.replaceChildren();
         if (page.index !== speech?.page || !page.tools) return;
+        page.highlight.style.setProperty("--speech-color", speech.color);
         const rects = page.tools.sentenceRects(speech.selector, speech.quote, speech.before);
         const scale = width / page.width;
         for (const rect of rects) {

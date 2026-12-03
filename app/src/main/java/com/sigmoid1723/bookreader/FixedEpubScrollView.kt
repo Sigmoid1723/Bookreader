@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
@@ -62,7 +63,7 @@ internal class FixedEpubScrollView(
             section + section { margin-top: 8px; }
             iframe { position: absolute; top: 0; left: 0; transform-origin: top left; border: 0; }
             .speech { position: absolute; inset: 0; pointer-events: none; }
-            .speech > div { position: absolute; background: rgba(255, 193, 7, .38); }
+            .speech > div { position: absolute; background: var(--speech-color); }
         </style>
         <script defer src="/speech.js"></script><script defer src="/reader.js"></script>
         </head><body></body></html>
@@ -118,12 +119,14 @@ internal class FixedEpubScrollView(
         send("go", pendingDestination)
     }
 
-    fun decorate(passage: Locator?) {
+    fun decorate(passage: Locator?, color: Int) {
         pendingSpeech = passage?.let {
             JSONObject().put("page", indexOf(it.href))
                 .put("selector", it.locations["cssSelector"])
                 .put("quote", it.text.highlight)
                 .put("before", it.text.before.orEmpty())
+                .put("color", "rgba(${Color.red(color)}, ${Color.green(color)}, " +
+                    "${Color.blue(color)}, ${SPEECH_HIGHLIGHT_ALPHA / 255f})")
         } ?: JSONObject.NULL
         send("speech", pendingSpeech)
     }

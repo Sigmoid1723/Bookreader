@@ -40,13 +40,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -368,14 +368,9 @@ private fun LibraryScreen(
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).background(colorResource(R.color.launcher_pine), RoundedCornerShape(9.dp)),
-                    contentAlignment = Alignment.Center) {
-                    androidx.compose.foundation.Image(painterResource(R.drawable.bookreader_logo), null,
-                        Modifier.requiredSize(47.dp))
-                }
-                Text("Bookreader", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                Text("Bookreader", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (selection == null) {
-                    if (books.isNotEmpty() || searching) IconButton(onClick = { if (searching) closeSearch() else searching = true }) {
+                    if (books.isNotEmpty() || searching) FilledTonalIconButton(onClick = { if (searching) closeSearch() else searching = true }) {
                         Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search,
                             if (searching) "Close search" else "Search library")
                     }
@@ -398,7 +393,8 @@ private fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
                         if (showRecent && selection == null && visibleBooks.isNotEmpty()) {
-                            TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
+                            OutlinedButton(onClick = { model.selection = emptySet() }, enabled = !model.importing,
+                                modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Select")
                             }
                         }
@@ -414,7 +410,7 @@ private fun LibraryScreen(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else if (selection == null && !showRecent &&
                         (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
-                        ReadingPanel(appearance.accent, recent, model.importing, onImport, onOpen)
+                        ReadingPanel(appearance, recent, model.importing, onImport, onOpen)
                     } else if (showRecent && sectionBooks.isEmpty()) {
                         Text("Files you open from a file manager appear here.",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -428,12 +424,15 @@ private fun LibraryScreen(
                         } else if (!showRecent) {
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") })
-                                    FilterChip(starredOnly, { starredOnly = true }, label = { Text("Starred") })
+                                    FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") },
+                                        leadingIcon = if (!starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) } } else null)
+                                    FilterChip(starredOnly, { starredOnly = true }, label = { Text("Starred") },
+                                        leadingIcon = if (starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) } } else null)
                                 }
-                                Row {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SortMenu(model.sort, model::chooseSort)
-                                    TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
+                                    OutlinedButton(onClick = { model.selection = emptySet() }, enabled = !model.importing,
+                                        modifier = Modifier.heightIn(min = 48.dp)) {
                                         Text("Select")
                                     }
                                 }
@@ -454,6 +453,7 @@ private fun LibraryScreen(
                     val rowAction = if (selection == null) {
                         Modifier.combinedClickable(
                             enabled = !model.importing,
+                            onClickLabel = "Open book",
                             onLongClickLabel = "Select book",
                             onLongClick = { model.toggleSelection(book.id) },
                             onClick = { onOpen(book) },
@@ -475,7 +475,7 @@ private fun LibraryScreen(
                         Box(contentAlignment = Alignment.CenterEnd) {
                             // Keep the title column the same width when the checkbox replaces the row action.
                             if (showRecent) {
-                                TextButton(onClick = {
+                                OutlinedButton(onClick = {
                                     starredOnly = false
                                     model.addToLibrary(book)
                                 }, enabled = selection == null && !model.importing,
@@ -527,22 +527,22 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
-    val panel = accent.panelBrand
-    val paper = Color(0xFFF8F3E5)
-    val foil = Color(0xFFEDC984)
-    val illustrationInk = accent.lightBrand
+private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+    val panel = appearance.accent.darkBrand
+    val paper = androidx.compose.ui.graphics.Color(0xFFFBFAF6)
+    val detail = appearance.secondary.lightBrand
+    val illustrationInk = appearance.accent.lightBrand
     Surface(shape = RoundedCornerShape(18.dp), color = panel, contentColor = paper,
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         if (book == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp)) {
-                Landscape(Modifier.fillMaxWidth().height(150.dp), illustrationInk, panel, foil)
+                Landscape(Modifier.fillMaxWidth().height(150.dp), illustrationInk, panel, detail)
                 Spacer(Modifier.height(22.dp))
                 Text("Your shelf is empty", style = MaterialTheme.typography.headlineSmall)
                 Text("Read EPUB, PDF and TXT books offline.", Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = onImport, enabled = !importing, modifier = Modifier.padding(top = 14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = foil, contentColor = panel)) {
+                    colors = ButtonDefaults.buttonColors(containerColor = detail, contentColor = panel)) {
                     Icon(Icons.Filled.Add, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (importing) "Importing…" else "Import book")
@@ -552,7 +552,7 @@ private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImpo
             Row(Modifier.clickable(enabled = !importing, onClickLabel = "Continue reading") { onOpen(book) }
                 .padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Continue reading", style = MaterialTheme.typography.labelLarge, color = foil)
+                    Text("Continue reading", style = MaterialTheme.typography.labelLarge, color = detail)
                     Text(book.title, Modifier.padding(vertical = 5.dp)
                         .clearAndSetSemantics { contentDescription = book.title },
                         style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -563,7 +563,7 @@ private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImpo
                             modifier = Modifier.padding(top = 8.dp))
                         LinearProgressIndicator(progress = { it.toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.width(100.dp).padding(top = 4.dp),
-                            color = foil, trackColor = illustrationInk.copy(alpha = .3f))
+                            color = detail, trackColor = illustrationInk.copy(alpha = .3f))
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -577,7 +577,12 @@ private fun ReadingPanel(accent: Accent, book: Book?, importing: Boolean, onImpo
 private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("Sort") }
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp)) {
+            Text("Sort")
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             LibrarySort.entries.forEach { order ->
                 DropdownMenuItem(

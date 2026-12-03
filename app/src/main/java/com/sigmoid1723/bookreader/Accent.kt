@@ -5,81 +5,68 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
-import androidx.core.graphics.ColorUtils
 
-internal enum class Accent(val label: String, val brand: Color) {
-    GREEN("Green", Color(0xFF258535)),
-    BLUE("Blue", Color(0xFF1849BE)),
-    PURPLE("Purple", Color(0xFF7426A6)),
-    RED("Red", Color(0xFFC92838)),
-    SEPIA("Sepia", Color(0xFF694222)),
-    PINK("Pink", Color(0xFFF069B4)),
-    SLATE("Slate", Color(0xFF4B5967)),
-    SKY("Sky", Color(0xFF60D1FF)),
-    LIME("Lime", Color(0xFFA8DB38)),
-    CHARCOAL("Charcoal", Color(0xFF17171E));
+internal enum class Accent(val label: String, val darkBrand: Color, val lightBrand: Color) {
+    GREEN("Pine", Color(0xFF225747), Color(0xFF99D4BD)),
+    BLUE("Indigo", Color(0xFF3D4D83), Color(0xFFBAC7F8)),
+    PURPLE("Plum", Color(0xFF5E4063), Color(0xFFDDB9E1)),
+    SEPIA("Walnut", Color(0xFF664731), Color(0xFFE8C0A2)),
+    CHARCOAL("Slate", Color(0xFF454F5B), Color(0xFFBFCADB));
 
-    val onBrand by lazy {
-        if (ColorUtils.calculateContrast(Color.White.toArgb(), brand.toArgb()) >= 4.5) Color.White else Ink
-    }
-    val darkBrand by lazy {
-        generateSequence(brand) { lerp(it, Ink, .12f) }
-            .first { ColorUtils.calculateContrast(it.toArgb(), Paper.toArgb()) >= 4.5 }
-    }
-    val panelBrand get() = if (this == CHARCOAL) Color(0xFF363A46) else darkBrand
-    val lightBrand get() = lerp(brand, Paper, .65f)
+    val highlight get() = lerp(darkBrand, lightBrand, .65f)
 
-    private val light by lazy {
+    fun colors(darkMode: Boolean, secondary: Accent) = if (darkMode) {
+        darkColorScheme(
+            primary = lightBrand, onPrimary = Night,
+            primaryContainer = lerp(Night, darkBrand, .65f), onPrimaryContainer = LightInk,
+            secondary = secondary.lightBrand, onSecondary = Night,
+            secondaryContainer = lerp(Night, secondary.darkBrand, .7f), onSecondaryContainer = LightInk,
+            background = Night, onBackground = LightInk,
+            surface = Night, onSurface = LightInk, onSurfaceVariant = Color(0xFFC6C9C6),
+            surfaceVariant = NightHigh, surfaceTint = lightBrand,
+            surfaceDim = Night, surfaceBright = NightHighest,
+            surfaceContainerLowest = Color(0xFF101412), surfaceContainerLow = Color(0xFF1C221F),
+            surfaceContainer = Color(0xFF232A26), surfaceContainerHigh = NightHigh,
+            surfaceContainerHighest = NightHighest,
+            inversePrimary = darkBrand, inverseSurface = Paper, inverseOnSurface = Ink,
+            outline = Color(0xFF919A94), outlineVariant = Color(0xFF46514B),
+        )
+    } else {
         lightColorScheme(
             primary = darkBrand, onPrimary = Paper,
-            primaryContainer = tintPaper(.17f), onPrimaryContainer = tintInk(.45f),
-            inversePrimary = lightBrand, surfaceTint = darkBrand,
-            secondary = lerp(darkBrand, Ink, .18f), onSecondary = Paper,
-            secondaryContainer = tintPaper(.13f), onSecondaryContainer = tintInk(.5f),
-            background = Paper, onBackground = tintInk(.34f),
-            surface = Paper, onSurface = tintInk(.34f), onSurfaceVariant = lerp(Paper, darkBrand, .82f),
-            surfaceVariant = tintPaper(.16f),
-            surfaceDim = tintPaper(.19f), surfaceBright = Paper,
-            surfaceContainerLowest = Color.White, surfaceContainerLow = tintPaper(.04f),
-            surfaceContainer = tintPaper(.07f), surfaceContainerHigh = tintPaper(.1f),
-            surfaceContainerHighest = tintPaper(.14f),
-            inverseSurface = tintInk(.29f), inverseOnSurface = tintPaper(.04f),
-            outline = tintPaper(.65f), outlineVariant = tintPaper(.22f),
-        )
-    }
-    private val dark by lazy {
-        darkColorScheme(
-            primary = lightBrand, onPrimary = Ink,
-            primaryContainer = tintDarkSurface(.67f), onPrimaryContainer = tintPaper(.15f),
-            inversePrimary = darkBrand, surfaceTint = lightBrand,
-            secondary = tintPaper(.43f), onSecondary = Ink,
-            secondaryContainer = tintDarkSurface(.6f), onSecondaryContainer = tintPaper(.12f),
-            background = tintDarkSurface(.12f), onBackground = tintPaper(.08f),
-            surface = tintDarkSurface(.12f), onSurface = tintPaper(.08f), onSurfaceVariant = tintPaper(.23f),
-            surfaceVariant = tintDarkSurface(.54f),
-            surfaceDim = tintDarkSurface(.12f), surfaceBright = tintDarkSurface(.58f),
-            surfaceContainerLowest = Ink, surfaceContainerLow = tintDarkSurface(.2f),
-            surfaceContainer = tintDarkSurface(.3f), surfaceContainerHigh = tintDarkSurface(.4f),
-            surfaceContainerHighest = tintDarkSurface(.5f),
-            inverseSurface = tintPaper(.08f), inverseOnSurface = tintDarkSurface(.34f),
-            outline = tintPaper(.46f), outlineVariant = tintDarkSurface(.7f),
+            primaryContainer = lerp(Paper, lightBrand, .50f), onPrimaryContainer = Ink,
+            secondary = secondary.darkBrand, onSecondary = Paper,
+            secondaryContainer = lerp(Paper, secondary.lightBrand, .55f), onSecondaryContainer = Ink,
+            background = Paper, onBackground = Ink,
+            surface = Paper, onSurface = Ink, onSurfaceVariant = Color(0xFF505850),
+            surfaceVariant = Color(0xFFE7E8E1), surfaceTint = darkBrand,
+            surfaceDim = Color(0xFFE2E3DB), surfaceBright = Paper,
+            surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F5EF),
+            surfaceContainer = Color(0xFFEEEFE9), surfaceContainerHigh = Color(0xFFE8EBE4),
+            surfaceContainerHighest = Color(0xFFE1E5DE),
+            inversePrimary = lightBrand, inverseSurface = Night, inverseOnSurface = LightInk,
+            outline = Color(0xFF68736B), outlineVariant = Color(0xFFC2CAC1),
         )
     }
 
-    fun colors(darkMode: Boolean) = if (darkMode) dark else light
-
-    private fun tintPaper(amount: Float) = lerp(Paper, brand, amount)
-    private fun tintInk(amount: Float) = lerp(Ink, darkBrand, amount)
-
-    private fun tintDarkSurface(amount: Float): Color = if (this == CHARCOAL) {
-        lerp(Color(0xFF14151A), Color(0xFF646A7B), amount)
-    } else {
-        tintInk(amount)
+    companion object {
+        fun fromPreference(name: String?): Accent? = when (name) {
+            "PINK", "RED" -> PURPLE
+            "SKY" -> BLUE
+            "LIME" -> GREEN
+            "SLATE" -> CHARCOAL
+            else -> entries.firstOrNull { it.name == name }
+        }
     }
 }
 
+internal const val SPEECH_HIGHLIGHT_ALPHA = 76
+
 internal val LocalAccent = staticCompositionLocalOf { Accent.GREEN }
 
-private val Paper = Color(0xFFFBF8F0)
-private val Ink = Color(0xFF171717)
+private val Paper = Color(0xFFFBFAF6)
+private val Ink = Color(0xFF212923)
+private val Night = Color(0xFF171C19)
+private val LightInk = Color(0xFFF0F3ED)
+private val NightHigh = Color(0xFF2D3530)
+private val NightHighest = Color(0xFF363F39)

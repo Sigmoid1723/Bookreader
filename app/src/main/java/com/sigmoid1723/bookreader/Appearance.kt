@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.view.Window
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,8 +26,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -50,7 +53,7 @@ internal enum class ReadingMode(val label: String) {
 }
 
 internal enum class DisplayMode(val label: String) {
-    SYSTEM("System default"),
+    SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark");
 
@@ -69,6 +72,7 @@ internal data class Appearance(
     val textMode: ReadingMode = ReadingMode.PAGED,
     val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
     val accent: Accent = Accent.GREEN,
+    val secondary: Accent = Accent.PURPLE,
 ) {
     fun pageTheme(configuration: Configuration) = if (theme.isDark(configuration)) Theme.DARK else Theme.LIGHT
 
@@ -76,7 +80,7 @@ internal data class Appearance(
         fontSize = percent / 100.0, theme = pageTheme(configuration), scroll = textMode == ReadingMode.CONTINUOUS,
     )
 
-    fun colors(configuration: Configuration): ColorScheme = accent.colors(theme.isDark(configuration))
+    fun colors(configuration: Configuration): ColorScheme = accent.colors(theme.isDark(configuration), secondary)
 
     fun applyWindowAppearance(window: Window) {
         val configuration = window.context.resources.configuration
@@ -92,7 +96,7 @@ internal data class Appearance(
             .putInt("size", percent).putString("theme", theme.name)
             .putBoolean("invert_pdf_colors", invertPdfColors)
             .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
-            .putString(ACCENT_KEY, accent.name).apply()
+            .putString(ACCENT_KEY, accent.name).putString("secondary", secondary.name).apply()
     }
 
     companion object {
@@ -111,8 +115,9 @@ internal data class Appearance(
                     ?: ReadingMode.PAGED,
                 pdfMode = ReadingMode.entries.find { it.name == prefs.getString("pdf_mode", null) }
                     ?: ReadingMode.CONTINUOUS,
-                accent = Accent.entries.find { it.name == prefs.getString(ACCENT_KEY, null) }
+                accent = Accent.fromPreference(prefs.getString(ACCENT_KEY, null))
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
+                secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
             )
         }
     }
@@ -144,8 +149,13 @@ internal fun AppearanceButton(
     showReadingMode: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Appearance") }
+    OutlinedButton(
+        onClick = { open = true },
+        modifier = Modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+    ) { Text("Appearance") }
     if (open) {
+        val maximumHeight = LocalConfiguration.current.screenHeightDp.dp * .88f
         var choice by remember(appearance) { mutableStateOf(appearance) }
         Dialog(
             onDismissRequest = { open = false },
@@ -154,19 +164,23 @@ internal fun AppearanceButton(
             BookreaderTheme(choice) {
                 Surface(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        .widthIn(max = 460.dp).fillMaxWidth(),
+                        .heightIn(max = maximumHeight).widthIn(max = 460.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column {
-                        Text(
-                            "Appearance",
-                            Modifier.padding(start = 22.dp, top = 21.dp, end = 22.dp, bottom = 12.dp)
-                                .semantics { heading() },
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
+                        Column(
+                            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                        ) {
+                            Text("Appearance", Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                                .padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             ThemePicker(choice, appThemeOnly = !showFontSize) {
@@ -189,7 +203,9 @@ internal fun AppearanceButton(
                                 }
                             }
                             HorizontalDivider()
-                            AccentPicker(choice.accent) { choice = choice.copy(accent = it) }
+                            AccentPicker("Primary color", choice.accent) { choice = choice.copy(accent = it) }
+                            AccentPicker("Secondary color", choice.secondary) { choice = choice.copy(secondary = it) }
+                            HighlightPreview(choice)
                         }
                         HorizontalDivider()
                         Row(
@@ -214,16 +230,19 @@ internal fun AppearanceButton(
 
 @Composable
 private fun ReadingModePicker(mode: ReadingMode, onSelect: (ReadingMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Column {
         Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Column(Modifier.selectableGroup().padding(top = 4.dp)) {
+        Column(Modifier.selectableGroup().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (option in ReadingMode.entries) {
                 val selected = option == mode
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) colors.primaryContainer else colors.surface)
+                        .border(1.dp, if (selected) colors.primary else colors.outlineVariant, RoundedCornerShape(10.dp))
                         .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
-                        .padding(end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -305,30 +324,39 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
 }
 
 @Composable
-private fun AccentPicker(selected: Accent, onSelect: (Accent) -> Unit) {
-    val outline = MaterialTheme.colorScheme.outline
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Primary color", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = (maxWidth / 48.dp).toInt().coerceIn(2, 5)
-            Column(Modifier.selectableGroup()) {
+            val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val columns = ((maxWidth + 4.dp) / (54.dp * fontScale + 4.dp)).toInt()
+                .coerceIn(2, Accent.entries.size)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (row in Accent.entries.chunked(columns)) {
-                    Row(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (accent in row) {
                             val active = accent == selected
-                            Box(
-                                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
+                            Column(
+                                Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
+                                    .background(if (active) colors.surfaceContainerHighest else colors.surface)
+                                    .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
                                     .selectable(active, role = Role.RadioButton, onClick = { onSelect(accent) })
-                                    .semantics { contentDescription = accent.label },
-                                contentAlignment = Alignment.Center,
+                                    .semantics { contentDescription = "$title: ${accent.label}" }
+                                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                             ) {
                                 Box(
-                                    Modifier.size(32.dp).background(accent.brand, CircleShape)
-                                        .border(1.dp, outline.copy(alpha = .6f), CircleShape),
+                                    Modifier.size(28.dp).background(accent.darkBrand, CircleShape)
+                                        .border(1.dp, accent.lightBrand, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = accent.onBrand)
+                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(17.dp), tint = Color.White)
                                 }
+                                Text(accent.label, Modifier.clearAndSetSemantics {},
+                                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                             }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -337,6 +365,16 @@ private fun AccentPicker(selected: Accent, onSelect: (Accent) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+@OptIn(ExperimentalReadiumApi::class)
+private fun HighlightPreview(choice: Appearance) {
+    val page = choice.pageTheme(LocalConfiguration.current)
+    val shape = RoundedCornerShape(8.dp)
+    val tint = choice.secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f).compositeOver(Color(page.backgroundColor))
+    Text("Read-aloud highlight", Modifier.background(tint, shape).padding(horizontal = 10.dp, vertical = 5.dp),
+        color = Color(page.contentColor), style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

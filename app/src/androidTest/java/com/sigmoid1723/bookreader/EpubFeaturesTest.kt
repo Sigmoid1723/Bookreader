@@ -63,7 +63,7 @@ class EpubFeaturesTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as BookreaderApp
     private val device = UiDevice.getInstance(instrumentation)
-    private val readingPercentage = By.text(Pattern.compile("[0-9]{1,3}%")).pkg(app.packageName)
+    private val readingPercentage = By.text(Pattern.compile("[0-9]{1,3}% read")).pkg(app.packageName)
 
     private fun fixture(name: String): Book {
         val local = File(app.cacheDir, name)
@@ -215,6 +215,9 @@ class EpubFeaturesTest {
                 tap("Chapters")
                 tap("East wharf")
                 visibleContent(scene, berthVisible(18))
+                tap("Chapters")
+                control(By.text("3 of 3"))
+                device.pressBack()
                 await("Missing saved wharf passage") {
                     val locator = runBlocking { app.library.books.find(book.id)?.locator } ?: return@await false
                     val highlight = JSONObject(locator).optJSONObject("text")?.optString("highlight").orEmpty()
@@ -478,7 +481,7 @@ class EpubFeaturesTest {
         val original = Appearance.load(app)
         val light = Appearance(125, DisplayMode.LIGHT)
         val dark = light.copy(theme = DisplayMode.DARK, accent = Accent.CHARCOAL)
-        val pink = light.copy(accent = Accent.PINK)
+        val plum = light.copy(accent = Accent.PURPLE, secondary = Accent.BLUE)
         val book = fixture("harbour.epub")
         fun expectLibraryColor(appearance: Appearance) {
             await("Library background did not match ${appearance.theme}") {
@@ -490,12 +493,13 @@ class EpubFeaturesTest {
                 }
             }
         }
-        fun chooseAccent(accent: Accent) {
-            val label = By.desc(accent.label)
-            if (!device.hasObject(label)) {
-                control(By.scrollable(true).hasDescendant(By.text("Theme"))).scroll(Direction.DOWN, 1f)
+        fun chooseAccent(accent: Accent, title: String = "Primary color") {
+            val option = By.desc("$title: ${accent.label}")
+            repeat(3) {
+                device.findObject(option)?.let { it.click(); return }
+                control(By.scrollable(true).pkg(app.packageName)).scroll(Direction.DOWN, .65f)
             }
-            control(label).click()
+            control(option).click()
         }
         try {
             light.save(app)
@@ -544,7 +548,8 @@ class EpubFeaturesTest {
                 assertEquals(dark, Appearance.load(app))
                 tap("Appearance")
                 tap("Light")
-                chooseAccent(Accent.PINK)
+                chooseAccent(Accent.PURPLE)
+                chooseAccent(Accent.BLUE, "Secondary color")
                 tap("Apply")
                 await("EPUB navigator did not apply Light") { navigator.settings.value.theme == Theme.LIGHT }
                 val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
@@ -554,10 +559,10 @@ class EpubFeaturesTest {
                 assertEquals(app.getColor(R.color.launcher_pine), (icon.background as ColorDrawable).color)
                 expectPassage()
                 device.pressBack()
-                expectLibraryColor(pink)
+                expectLibraryColor(plum)
             }
-            ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(pink) }
-            assertEquals(pink, Appearance.load(app))
+            ActivityScenario.launch(MainActivity::class.java).use { expectLibraryColor(plum) }
+            assertEquals(plum, Appearance.load(app))
         } finally {
             original.save(app)
         }
@@ -577,14 +582,14 @@ class EpubFeaturesTest {
             }
         }
         try {
-            original.copy(accent = Accent.PINK).save(app)
+            original.copy(accent = Accent.PURPLE).save(app)
             open(book).use { scene ->
                 revealReaderControls(device)
                 scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START) }
                 await("Read aloud should start") { ReadAloudService.state.value.status == SpeechStatus.PLAYING }
                 expectOriginalIcon()
 
-                original.copy(accent = Accent.RED).save(app)
+                original.copy(accent = Accent.GREEN).save(app)
                 scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
                 await("Read aloud should pause") { ReadAloudService.state.value.status == SpeechStatus.PAUSED }
                 expectOriginalIcon()
