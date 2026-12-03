@@ -41,7 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -393,8 +392,7 @@ private fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
                         if (showRecent && selection == null && visibleBooks.isNotEmpty()) {
-                            OutlinedButton(onClick = { model.selection = emptySet() }, enabled = !model.importing,
-                                modifier = Modifier.heightIn(min = 48.dp)) {
+                            TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
                                 Text("Select")
                             }
                         }
@@ -431,8 +429,7 @@ private fun LibraryScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SortMenu(model.sort, model::chooseSort)
-                                    OutlinedButton(onClick = { model.selection = emptySet() }, enabled = !model.importing,
-                                        modifier = Modifier.heightIn(min = 48.dp)) {
+                                    TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
                                         Text("Select")
                                     }
                                 }
@@ -577,12 +574,7 @@ private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean
 private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp)) {
-            Text("Sort")
-            Spacer(Modifier.width(4.dp))
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
-        }
+        TextButton(onClick = { expanded = true }) { Text("Sort") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             LibrarySort.entries.forEach { order ->
                 DropdownMenuItem(

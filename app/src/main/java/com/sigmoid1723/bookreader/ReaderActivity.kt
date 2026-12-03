@@ -702,7 +702,7 @@ class ReaderActivity : FragmentActivity() {
                     AppearanceButton(appearance, ::changeAppearance,
                         showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
                         showPdfInversion = pdf != null, showReadingMode = true)
-                    FilledTonalIconButton(onClick = { updateFullScreen(true) }) {
+                    IconButton(onClick = { updateFullScreen(true) }) {
                         Icon(painterResource(R.drawable.fullscreen), "Full screen")
                     }
                 }
@@ -721,7 +721,7 @@ class ReaderActivity : FragmentActivity() {
         val status = state.first
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
         val colors = MaterialTheme.colorScheme
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(4.dp)
         val panel = colors.surfaceContainerLow
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             .background(panel, shape).padding(horizontal = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -744,7 +744,8 @@ class ReaderActivity : FragmentActivity() {
             Spacer(Modifier.weight(1f))
             var speedOpen by remember { mutableStateOf(false) }
             Box {
-                OutlinedButton(
+                TextButton(
+                    shape = shape,
                     onClick = { speedOpen = true },
                     modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Speech speed" },
                     contentPadding = PaddingValues(horizontal = 8.dp),
@@ -757,7 +758,8 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
             Spacer(Modifier.width(4.dp))
-            FilledTonalButton(
+            TextButton(
+                shape = shape,
                 onClick = { voiceDialogSource = VoiceDialogSource.TOOLBAR },
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp),
@@ -815,7 +817,7 @@ class ReaderActivity : FragmentActivity() {
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
                 modifier = Modifier.width(296.dp),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(10.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -877,37 +879,42 @@ class ReaderActivity : FragmentActivity() {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         OutlinedButton(
                             onClick = { choosingSpeed = !choosingSpeed },
-                            modifier = Modifier.semantics { contentDescription = "Speech speed" },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Speech speed" },
+                            shape = RoundedCornerShape(4.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
                         ) {
                             Text(speedLabel(speechSpeed))
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
                         }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        FilledTonalButton(
-                            enabled = status != SpeechStatus.LOADING,
-                            onClick = {
-                                menuOpen = false
-                                voiceDialogSource = VoiceDialogSource.PLAYBACK
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("Voice") }
-                    }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        OutlinedButton(
+                        Button(
                             onClick = {
                                 menuOpen = false
                                 stopNarration(selected)
                                 updateFullScreen(false)
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.size(60.dp),
+                            shape = RoundedCornerShape(4.dp),
+                            contentPadding = PaddingValues(0.dp),
                         ) {
-                            Icon(painterResource(R.drawable.stop), contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.stop_narration))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(painterResource(R.drawable.stop), null, Modifier.size(26.dp))
+                                Text(stringResource(R.string.stop_narration), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        OutlinedButton(
+                            enabled = status != SpeechStatus.LOADING,
+                            onClick = {
+                                menuOpen = false
+                                voiceDialogSource = VoiceDialogSource.PLAYBACK
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(4.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text("Voice") }
                     }
                 }
                 if (choosingSpeed) {
