@@ -320,6 +320,55 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun reflowableEpubReaches100PercentOnItsFinalScreen() {
+        val original = Appearance.load(app)
+        val book = fixture("harbour.epub")
+        try {
+            for (mode in ReadingMode.entries) {
+                Appearance(textMode = mode).save(app)
+                runBlocking {
+                    val publication = app.library.open(book)
+                    try {
+                        val first = requireNotNull(publication.locatorFromLink(publication.readingOrder.first()))
+                        app.library.books.savePosition(book.id, first.toJSON().toString(), null)
+                    } finally {
+                        publication.close()
+                    }
+                }
+                open(book).use { scene ->
+                    revealReaderControls(device)
+                    tap("Chapters")
+                    tap("The quay")
+                    await("Progress did not update at the start of the last chapter in ${mode.label}") {
+                        val saved = runBlocking { app.library.books.find(book.id) }
+                        val href = saved?.locator?.let { JSONObject(it).getString("href") }
+                        href == "quay.xhtml" && saved?.progress?.let { it < 1.0 } == true
+                    }
+                    if (mode == ReadingMode.PAGED) {
+                        scene.onActivity { activity ->
+                            val reader = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                            val locator = reader.currentLocator.value
+                            assertTrue(reader.go(locator.copy(
+                                locations = Locator.Locations(progression = 1.0), text = Locator.Text(),
+                            ), animated = false))
+                        }
+                    } else {
+                        visibleContent(scene, """(() => {
+                            window.scrollTo(0, document.documentElement.scrollHeight);
+                            return scrollY + innerHeight + 1 >= document.documentElement.scrollHeight;
+                        })()""")
+                    }
+                    control(By.text("100% read"))
+                    await("The library did not save 100% progress in ${mode.label}") {
+                        runBlocking { app.library.books.find(book.id)?.progress == 1.0 }
+                    }
+                }
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
     @Test fun fixedEpubScrollsAcrossPagesAndPreservesThePageWhenSwitchingModes() {
         val original = Appearance.load(app)
         val book = fixedLayoutBook()
@@ -339,10 +388,21 @@ class EpubFeaturesTest {
                 tap("Chapters")
                 tap("Plate 3")
                 visibleContent(scene, fixedPageVisible(3))
+                control(By.text("100% read"))
                 tap("Appearance")
                 tap("Paged")
                 tap("Apply")
                 visibleContent(scene, "document.getElementById('plate3') !== null")
+                control(By.text("100% read"))
+                tap("Chapters")
+                tap("Plate 2")
+                control(By.text("67% read"))
+                tap("Chapters")
+                tap("Plate 3")
+                control(By.text("100% read"))
+                await("The library did not save 100% progress for the final plate") {
+                    runBlocking { app.library.books.find(book.id)?.progress == 1.0 }
+                }
                 assertVerticalSwipesKeepPageStill(scene)
                 tap("Appearance")
                 tap("Continuous scroll")
@@ -350,6 +410,20 @@ class EpubFeaturesTest {
                 visibleContent(scene, fixedPageVisible(3))
             }
             open(book).use { scene -> visibleContent(scene, fixedPageVisible(3)) }
+
+            Appearance().save(app)
+            runBlocking {
+                val saved = requireNotNull(app.library.books.find(book.id))
+                app.library.books.savePosition(book.id, requireNotNull(saved.locator), 2.0 / 3)
+            }
+            open(book).use { scene ->
+                visibleContent(scene, "document.getElementById('plate3') !== null")
+                revealReaderControls(device)
+                control(By.text("100% read"))
+                await("Reopening the last plate did not update the saved percentage") {
+                    runBlocking { app.library.books.find(book.id)?.progress == 1.0 }
+                }
+            }
         } finally {
             original.save(app)
         }

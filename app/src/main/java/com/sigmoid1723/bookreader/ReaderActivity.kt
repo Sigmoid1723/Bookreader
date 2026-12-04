@@ -372,15 +372,24 @@ class ReaderActivity : FragmentActivity() {
             supportFragmentManager.disablePagedOverscroll(fragment)
             supportFragmentManager.commitNow { add(host.id, fragment) }
             readerReady(selected)
+            val fixedLayout = opened.metadata.presentation.layout == EpubLayout.FIXED
             positionJob = lifecycleScope.launch {
                 var first = true
                 fragment.currentLocator.collect { locator ->
                     val restoring = first && initial != null && locator == initial
                     first = false
-                    val progress = locator.locations.totalProgression
                     readingLocation = locator
-                    readingProgress = progress
-                    if (!restoring) {
+                    if (restoring) {
+                        val progress = if (fixedLayout) fragment.readingProgress(opened, locator)
+                            else selected.progress ?: locator.locations.totalProgression
+                        readingProgress = progress
+                        if (fixedLayout && progress != selected.progress) {
+                            library.books.savePosition(selected.id, selected.locator, progress)
+                        }
+                    } else {
+                        val progress = fragment.readingProgress(opened, locator)
+                        if (fragment.currentLocator.value != locator) return@collect
+                        readingProgress = progress
                         val visible = fragment.readingAnchor(speechScript, locator)
                         val saved = visible.toJSON()
                         saved.put("displayLayout", layout)
@@ -611,7 +620,10 @@ class ReaderActivity : FragmentActivity() {
                 positionJob?.cancelAndJoin()
                 val locator = navigator?.readingAnchor(speechScript) ?: epubScroll?.visiblePassage()
                 if (locator != null) {
-                    library.books.savePosition(selected.id, locator.toJSON().toString(), locator.locations.totalProgression)
+                    val progress = navigator?.let { reader ->
+                        publication?.let { reader.readingProgress(it, locator) }
+                    } ?: locator.locations.totalProgression
+                    library.books.savePosition(selected.id, locator.toJSON().toString(), progress)
                 }
                 choice.save(this@ReaderActivity)
                 switchingReadingMode = changeTextMode

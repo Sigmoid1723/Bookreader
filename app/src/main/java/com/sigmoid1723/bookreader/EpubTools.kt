@@ -8,6 +8,7 @@ import android.widget.ScrollView
 import androidx.core.view.descendants
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.viewpager.widget.ViewPager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -28,6 +29,36 @@ internal fun FragmentManager.disablePagedOverscroll(navigator: EpubNavigatorFrag
             }
         }
     }, true)
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.readingProgress(publication: Publication, locator: Locator): Double? {
+    val progression = locator.locations.totalProgression
+    val readingOrder = publication.readingOrder
+    val href = locator.href.removeFragment()
+    if (publication.metadata.presentation.layout == EpubLayout.FIXED) {
+        // In a two-page spread, Readium's locator can point to either side.
+        val pager = view?.findViewById<ViewPager>(org.readium.r2.navigator.R.id.resourcePager)
+        if (pager != null && pager.currentItem == (pager.adapter?.count ?: 0) - 1) return 1.0
+        val index = readingOrder.indexOfFirst { it.url().removeFragment().isEquivalent(href) }
+        return if (index >= 0) (index + 1.0) / readingOrder.size else progression
+    }
+    if (readingOrder.lastOrNull()?.url()?.removeFragment()?.isEquivalent(href) != true) return progression
+
+    // A locator measures from the start of the viewport. Check whether this viewport contains the end.
+    val rtl = overflow.value.readingProgression == ReadingProgression.RTL
+    val atEnd = evaluateJavascript("""(() => {
+        const scroller = document.scrollingElement;
+        if (!scroller || !innerWidth) return false;
+        if (${settings.value.scroll} && scroller.scrollHeight > innerHeight)
+            return scrollY + innerHeight + 1 >= scroller.scrollHeight;
+        const last = Math.max(0, Math.round(scroller.scrollWidth / innerWidth) - 1);
+        const offset = Math.round(scrollX / innerWidth);
+        const fromRight = scrollX < 0 || getComputedStyle(scroller).direction === "rtl";
+        const index = fromRight ? last + offset : offset;
+        return index === ($rtl ? 0 : last);
+    })()""") == "true"
+    return if (atEnd) 1.0 else progression
 }
 
 @OptIn(ExperimentalReadiumApi::class)

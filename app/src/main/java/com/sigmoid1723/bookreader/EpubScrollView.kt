@@ -197,7 +197,8 @@ internal class EpubScrollView(
 
     private fun locatorAt(index: Int): Locator? =
         spine.getOrNull(index)?.let(publication::locatorFromLink)?.let { locator ->
-            locator.copy(locations = locator.locations.copy(totalProgression = (index + 1.0) / spine.size))
+            val progress = (index + if (fixedLayout) 1.0 else 0.0) / spine.size
+            locator.copy(locations = locator.locations.copy(totalProgression = progress))
         }
 
     private fun locatorFromPosition(message: JSONObject): Locator? {
@@ -216,7 +217,7 @@ internal class EpubScrollView(
             locations = base.locations.copy(
                 fragments = listOfNotNull(message.optString("fragment").takeIf(String::isNotEmpty)),
                 progression = progression,
-                totalProgression = (index + progression) / spine.size,
+                totalProgression = if (message.optBoolean("atEnd")) 1.0 else (index + progression) / spine.size,
                 otherLocations = attributes,
             ),
             text = anchor?.let {

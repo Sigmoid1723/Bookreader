@@ -33,7 +33,8 @@
 
     function visiblePosition() {
         if (!pages.length) return null;
-        const fixedEnd = fixed && scrollY > 0 && scrollY + innerHeight + 1 >= document.documentElement.scrollHeight;
+        const atEnd = scrollY + innerHeight + 1 >= document.documentElement.scrollHeight;
+        const fixedEnd = fixed && scrollY > 0 && atEnd;
         const index = jumpY === scrollY ? jumpTarget.page
             : fixedEnd ? pages.length - 1 : pageAt(fixed && scrollY > 0 ? scrollY + innerHeight / 3 : scrollY);
         const page = pages[index];
@@ -44,6 +45,7 @@
             page: index, offset, width, font: style.size,
             fragment: jumpY === scrollY ? jumpTarget.fragment : undefined,
             progression: Math.min(1, offset / page.height),
+            atEnd: atEnd && !!pages[pages.length - 1].tools,
             anchor: page.tools?.visibleAnchor(offset, scrollY + innerHeight - top),
         };
     }

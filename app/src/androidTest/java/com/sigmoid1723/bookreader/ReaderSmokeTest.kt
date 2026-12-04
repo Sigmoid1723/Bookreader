@@ -39,6 +39,16 @@ class ReaderSmokeTest {
     private val library = app.library
 
     @Test fun importAndRenderEpub() {
+        val originalAppearance = Appearance.load(app)
+        try {
+            originalAppearance.copy(textMode = ReadingMode.PAGED).save(app)
+            verifyPagedEpubImport()
+        } finally {
+            originalAppearance.save(app)
+        }
+    }
+
+    private fun verifyPagedEpubImport() {
         val file = File(app.cacheDir, "field-notes.epub")
         instrumentation.context.assets.open(file.name).use { source ->
             file.outputStream().use { source.copyTo(it) }
@@ -78,9 +88,11 @@ class ReaderSmokeTest {
             }
             val device = UiDevice.getInstance(instrumentation)
             eventually {
-                runBlocking { library.books.find(book.id)?.locator }
-                    ?.let { JSONObject(it).getString("href") } == "two.xhtml"
+                val saved = runBlocking { library.books.find(book.id) }
+                saved?.locator?.let { JSONObject(it).getString("href") } == "two.xhtml" && saved.progress == 1.0
             }
+            revealReaderControls(device)
+            assertTrue(device.wait(Until.hasObject(By.text("100% read")), 10_000))
             assertFalse(device.hasObject(By.text("Next")))
         }
         launch(book).use { scene ->
@@ -179,7 +191,12 @@ class ReaderSmokeTest {
             assertEquals(originalViewport, viewport())
 
             scene.onActivity { viewer.jumpTo(2, false) }
-            eventually { runBlocking { library.books.find(book.id)?.locator == "3" } }
+            eventually {
+                val saved = runBlocking { library.books.find(book.id) }
+                saved?.locator == "3" && saved.progress == 1.0
+            }
+            revealReaderControls(device)
+            assertTrue(device.wait(Until.hasObject(By.text("100% read")), 10_000))
         }
         launch(book).use { scene ->
             eventually {
