@@ -277,7 +277,7 @@ class ReaderActivity : FragmentActivity() {
             pdf != null || epub != null || epubScroll != null) return
         updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
-            val viewer = PdfReadingView(this, appearance.pdfMode)
+            val viewer = PdfReadingView(this)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
             pdf = viewer
             container.addView(viewer)
@@ -323,11 +323,12 @@ class ReaderActivity : FragmentActivity() {
                 .load()
         } else {
             val opened = publication ?: return
-            val layout = layoutKey(appearance)
+            val continuous = selected.format == "EPUB" && appearance.textMode == ReadingMode.CONTINUOUS
+            val layout = layoutKey(appearance, continuous)
             val initial = selected.locator?.let { json ->
                 val saved = JSONObject(json)
                 val locator = Locator.fromJSON(saved)
-                if (appearance.textMode == ReadingMode.PAGED && saved.optString("displayLayout") == layout &&
+                if (!continuous && saved.optString("displayLayout") == layout &&
                     locator?.locations?.progression != null
                 ) {
                     // A paragraph that spans two screens can begin on the preceding screen.
@@ -335,7 +336,7 @@ class ReaderActivity : FragmentActivity() {
                     locator.copy(text = Locator.Text(), locations = locator.locations.copy(fragments = emptyList()))
                 } else locator
             }
-            if (appearance.textMode == ReadingMode.CONTINUOUS) {
+            if (continuous) {
                 val reader = EpubScrollView(this, opened, initial, speechScript, appearance,
                     onTap = { locator -> handleTap { locator } },
                     onReady = { if (!isDestroyed) readerReady(selected) },
@@ -540,8 +541,8 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
-    private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
-        val textLayout = if (appearance.textMode == ReadingMode.CONTINUOUS) "scroll" else "overlay"
+    private fun layoutKey(appearance: Appearance, continuous: Boolean): String = resources.configuration.run {
+        val textLayout = if (continuous) "scroll" else "overlay"
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout"
     }
 
@@ -602,20 +603,17 @@ class ReaderActivity : FragmentActivity() {
         if (choice == appearance) return
         val selected = book ?: return
         val navigator = epub
-        val changeTextMode = (navigator != null || epubScroll != null) && choice.textMode != appearance.textMode
+        val changeTextMode = selected.format == "EPUB" && choice.textMode != appearance.textMode
         val reflow = (navigator != null || epubScroll?.fixedLayout == false) && choice.percent != appearance.percent
-        val repagePdf = pdf != null && choice.pdfMode != appearance.pdfMode
-        if (changeTextMode || reflow || repagePdf) {
+        if (changeTextMode || reflow) {
             lifecycleScope.launch {
                 positionJob?.cancelAndJoin()
                 val locator = navigator?.readingAnchor(speechScript) ?: epubScroll?.visiblePassage()
                 if (locator != null) {
                     library.books.savePosition(selected.id, locator.toJSON().toString(), locator.locations.totalProgression)
-                } else if (pages > 0) {
-                    library.books.savePosition(selected.id, page.toString(), page.toDouble() / pages)
                 }
                 choice.save(this@ReaderActivity)
-                switchingReadingMode = repagePdf || changeTextMode
+                switchingReadingMode = changeTextMode
                 recreate()
             }
         } else {
@@ -636,8 +634,8 @@ class ReaderActivity : FragmentActivity() {
                     fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (ready) {
                     AppearanceButton(appearance, ::changeAppearance,
-                        showFontSize = epub != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
-                        showPdfInversion = pdf != null, showReadingMode = true)
+                        showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
+                        showPdfInversion = pdf != null, showReadingMode = book?.format == "EPUB")
                     IconButton(onClick = { updateFullScreen(true) }) {
                         Icon(painterResource(R.drawable.fullscreen), "Full screen")
                     }

@@ -19,7 +19,7 @@ Use **Appearance** in the library or reader to choose **System**, **Light**, or 
 
 In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
 
-In the reader, use **Appearance → Reading mode** to choose **Paged** or **Continuous scroll** for EPUB, TXT, and PDF. Swipe sideways to turn pages or vertically to scroll. Continuous scroll flows vertically through the entire document, including EPUB chapter boundaries and TXT sections. Read-aloud follows and highlights the spoken passage as you move through the book. Fixed-layout EPUB pages retain their published layout. Bookreader keeps your place and remembers your choice separately for PDFs and text-based books.
+EPUB supports **Paged** and **Continuous scroll** under **Appearance → Reading mode**. TXT always opens in Paged mode with sideways page turns. PDF scrolls vertically. Bookreader remembers the EPUB mode and each book’s reading position.
 
 Use **Continue reading** to reopen your most recently read book in **Imported**. Search either tab by title or author, or tap **Starred** in **Imported** to see only starred books. Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
@@ -62,7 +62,7 @@ Items are ordered from quickest to longest by estimated implementation effort.
 3. [x] **Import multiple books.** Select several EPUB, PDF, or TXT files in the system picker. Single imports open the reader. Batches stay on the shelf, add the valid books, and report any files that failed. On an OPPO CPH2423 running Android 15, a batch added a valid PDF and TXT and reported the damaged EPUB by filename.
 4. [x] **Offer recommended read-aloud voices.** The **Voice** control offers a searchable catalog of installed offline voices, short previews, and a manual choice saved per book. English books prioritize US English, and the list appears before duplicate checks run.
 5. [x] **Show book covers on the shelf.** Use the embedded cover when available. Fall back to the opening EPUB page, the first PDF page, or a thumbnail of the opening TXT lines. Cache thumbnails for new imports and books already on the shelf.
-6. [x] **Add paged and continuous reading modes for EPUB, PDF, and TXT.** **Appearance** offers both modes for EPUB, including fixed-layout books, as well as PDF and TXT. Android 15 emulator tests covered position restoration, navigation, word taps, and read-aloud highlights.
+6. [x] **EPUB reading modes.** Reflowable and fixed-layout EPUBs support paged reading and continuous scrolling.
 
 ### Completed feature pass
 

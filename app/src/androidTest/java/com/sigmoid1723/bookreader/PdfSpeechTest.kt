@@ -136,7 +136,7 @@ class PdfSpeechTest {
         }
     }
 
-    @Test fun switchingPdfReadingModeKeepsCurrentPageAndSupportsPageJumps() {
+    @Test fun pdfScrollsVerticallyAndSupportsPageJumps() {
         val original = Appearance.load(app)
         Appearance().save(app)
         val book = fixture("river-survey.pdf")
@@ -151,21 +151,9 @@ class PdfSpeechTest {
                 goToPage(2)
                 assertTrue(device.wait(Until.hasObject(By.text("2 / 3")), 5_000))
                 tap("Appearance")
-                tap("Paged")
-                tap("Apply")
-                await("Paged PDF did not restore page two") {
-                    var restored = false
-                    scene.onActivity { activity ->
-                        val viewer = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().firstOrNull()
-                        restored = viewer != null && !viewer.isSwipeVertical && viewer.currentPage == 1
-                    }
-                    restored
-                }
+                assertFalse(device.hasObject(By.text("Reading mode")))
+                tap("Cancel")
                 goToPage(3)
-                assertTrue(device.wait(Until.hasObject(By.text("3 / 3")), 5_000))
-                tap("Appearance")
-                tap("Continuous scroll")
-                tap("Apply")
                 await("Continuous PDF did not restore page three") {
                     var restored = false
                     scene.onActivity { activity ->
@@ -180,15 +168,9 @@ class PdfSpeechTest {
         }
     }
 
-    @Test fun tapInsideSecondPdfSentenceStartsAtItsBeginning() =
-        checkPdfSentenceTap(ReadingMode.CONTINUOUS)
-
-    @Test fun tapInsideSecondPdfSentenceInPagedModeStartsAtItsBeginning() =
-        checkPdfSentenceTap(ReadingMode.PAGED)
-
-    private fun checkPdfSentenceTap(mode: ReadingMode) {
+    @Test fun tapInsideSecondPdfSentenceStartsAtItsBeginning() {
         val original = Appearance.load(app)
-        val settings = Appearance(pdfMode = mode, secondary = Accent.BLUE)
+        val settings = Appearance(secondary = Accent.BLUE)
         settings.save(app)
         val highlightColor = highlightOnWhite(settings)
         val file = File(app.cacheDir, "Sentence taps.pdf")
@@ -228,8 +210,7 @@ class PdfSpeechTest {
                     val view = (activity.window.decorView as ViewGroup).descendants.filterIsInstance<PDFView>().single()
                     val origin = IntArray(2).also(view::getLocationOnScreen)
                     val size = view.getPageSize(0)
-                    val left = if (mode == ReadingMode.PAGED) (view.width - size.width) / 2 else 0f
-                    point.set((origin[0] + view.currentXOffset + (left + relativeX * size.width) * view.zoom).toInt(),
+                    point.set((origin[0] + view.currentXOffset + (relativeX * size.width) * view.zoom).toInt(),
                         (origin[1] + view.currentYOffset + relativeY * size.height * view.zoom).toInt())
                 }
                 device.click(point.x, point.y)
@@ -238,7 +219,7 @@ class PdfSpeechTest {
                     assertTrue("Tapped PDF sentence was not spoken: ${ReadAloudService.state.value}", SystemClock.elapsedRealtime() < deadline)
                     SystemClock.sleep(50)
                 }
-                await("The tapped sentence was not highlighted in ${mode.label}") {
+                await("The tapped sentence was not highlighted") {
                     val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
                     try {
                         (-4..4).any { dy ->
