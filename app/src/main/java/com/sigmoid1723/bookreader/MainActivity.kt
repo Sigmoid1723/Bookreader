@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +47,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -467,6 +469,7 @@ private fun LibraryScreen(
                             Text(book.title, fontFamily = FontFamily.Serif, fontSize = 22.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (book.author.isNotBlank()) Text(book.author, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            BookFileDetails(book, color = colors.onSurfaceVariant)
                             book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
                         }
                         Box(contentAlignment = Alignment.CenterEnd) {
@@ -555,6 +558,7 @@ private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean
                         style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (book.author.isNotBlank()) Text(book.author, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BookFileDetails(book)
                     book.progress?.let {
                         Text("${(it * 100).roundToInt()}% read", style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(top = 8.dp))
@@ -568,6 +572,22 @@ private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean
             }
         }
     }
+}
+
+@Composable
+private fun BookFileDetails(book: Book, color: androidx.compose.ui.graphics.Color = LocalContentColor.current) {
+    val context = LocalContext.current
+    val library = (context.applicationContext as BookreaderApp).library
+    var sizeBytes by remember(library, book.id, book.format) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(library, book.id, book.format) {
+        sizeBytes = withContext(Dispatchers.IO) {
+            val file = library.file(book)
+            file.length().takeIf { it > 0L || file.isFile }
+        }
+    }
+    val size = sizeBytes?.let { Formatter.formatShortFileSize(context, it) }
+    Text(if (size == null) book.format else "${book.format}, $size",
+        color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Context
+import android.text.format.Formatter
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -102,6 +103,11 @@ class LibrarySortTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 filterShelf("Shelf")
                 assertAbove(pdf, epub)
+                for (book in fixtures.keys) {
+                    val size = Formatter.formatShortFileSize(app, app.library.file(book).length())
+                    val details = control(By.text("${book.format}, $size"))
+                    assertTrue(details.visibleBounds.top >= control(By.text(book.title)).visibleBounds.bottom)
+                }
                 for ((next, previous) in listOf(epub to pdf, pdf to epub)) {
                     control(By.text(next.title)).click()
                     assertTrue("Reader did not record ${next.title}", device.wait({ _: UiDevice ->
