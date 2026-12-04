@@ -1,8 +1,13 @@
 package com.sigmoid1723.bookreader
 
-import android.webkit.WebView
+import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.ScrollView
 import androidx.core.view.descendants
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -12,6 +17,18 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.epub.EpubLayout
 import org.readium.r2.shared.publication.presentation.presentation
+
+internal fun FragmentManager.disablePagedOverscroll(navigator: EpubNavigatorFragment) {
+    // Readium creates new page views as the reader moves through the book.
+    registerFragmentLifecycleCallbacks(object : FragmentManager.FragmentLifecycleCallbacks() {
+        override fun onFragmentViewCreated(fm: FragmentManager, fragment: Fragment, view: View, state: Bundle?) {
+            if (fragment.parentFragment != navigator) return
+            (view as? ViewGroup)?.descendants?.forEach { child ->
+                if (child is WebView || child is ScrollView) child.overScrollMode = View.OVER_SCROLL_NEVER
+            }
+        }
+    }, true)
+}
 
 @OptIn(ExperimentalReadiumApi::class)
 internal suspend fun EpubNavigatorFragment.visiblePassage(page: Locator = currentLocator.value): Locator {

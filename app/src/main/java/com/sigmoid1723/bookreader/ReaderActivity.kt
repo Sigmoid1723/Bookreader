@@ -369,6 +369,7 @@ class ReaderActivity : FragmentActivity() {
                 }
             })
             epub = fragment
+            supportFragmentManager.disablePagedOverscroll(fragment)
             supportFragmentManager.commitNow { add(host.id, fragment) }
             readerReady(selected)
             positionJob = lifecycleScope.launch {

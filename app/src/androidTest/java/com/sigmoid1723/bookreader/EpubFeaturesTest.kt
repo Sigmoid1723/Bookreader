@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioAttributes
@@ -105,6 +106,32 @@ class EpubFeaturesTest {
             }
             result.get()
         }
+    }
+
+    private fun assertVerticalSwipesKeepPageStill(scene: ActivityScenario<ReaderActivity>) {
+        fun verticalOffsets(): List<Int> {
+            var offsets = emptyList<Int>()
+            scene.onActivity { activity ->
+                val bounds = Rect()
+                offsets = views(activity.window.decorView).filterIsInstance<WebView>()
+                    .filter { it.isShown && it.getGlobalVisibleRect(bounds) }
+                    .map {
+                        assertEquals(View.OVER_SCROLL_NEVER, it.overScrollMode)
+                        it.scrollY
+                    }.toList()
+            }
+            assertTrue(offsets.isNotEmpty())
+            return offsets
+        }
+
+        val before = verticalOffsets()
+        val x = device.displayWidth / 2
+        val top = device.displayHeight / 3
+        val bottom = device.displayHeight * 2 / 3
+        assertTrue(device.swipe(x, bottom, x, top, 25))
+        assertEquals(before, verticalOffsets())
+        assertTrue(device.swipe(x, top, x, bottom, 25))
+        assertEquals(before, verticalOffsets())
     }
 
     private fun readerContent(mode: ReadingMode, script: String) = if (mode == ReadingMode.PAGED) {
@@ -316,6 +343,7 @@ class EpubFeaturesTest {
                 tap("Paged")
                 tap("Apply")
                 visibleContent(scene, "document.getElementById('plate3') !== null")
+                assertVerticalSwipesKeepPageStill(scene)
                 tap("Appearance")
                 tap("Continuous scroll")
                 tap("Apply")
@@ -661,8 +689,10 @@ class EpubFeaturesTest {
                 visibleContent(scene, """
                     (() => {
                         const chapter = document.querySelectorAll('section')[1];
-                        window.scrollTo(0, chapter.offsetTop);
-                        return window.scrollY === chapter.offsetTop;
+                        // Rounding to device pixels can leave an exact boundary in the previous chapter.
+                        window.scrollTo(0, chapter.offsetTop + 2);
+                        const offset = window.scrollY - chapter.offsetTop;
+                        return offset >= 0 && offset < 3 && window.bookreaderPosition?.().page === 1;
                     })()
                 """)
                 revealReaderControls(device)
@@ -670,8 +700,17 @@ class EpubFeaturesTest {
                 tap("Paged")
                 tap("Apply")
                 visibleContent(scene, berthVisible(1, ReadingMode.PAGED))
+                assertVerticalSwipesKeepPageStill(scene)
+                visibleContent(scene, berthVisible(1, ReadingMode.PAGED))
             }
-            open(book).use { scene -> visibleContent(scene, berthVisible(1, ReadingMode.PAGED)) }
+            open(book).use { scene ->
+                visibleContent(scene, berthVisible(1, ReadingMode.PAGED))
+                scene.onActivity { activity ->
+                    val navigator = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
+                    assertTrue(navigator.goForward(animated = false))
+                }
+                visibleContent(scene, "document.getElementById('berth1') !== null && window.scrollX > innerWidth / 2")
+            }
         } finally {
             original.save(app)
         }
@@ -705,6 +744,8 @@ class EpubFeaturesTest {
                 tap("Cancel")
                 assertTrue(device.hasObject(By.text(book.title)))
                 assertFalse(device.hasObject(By.text("Library")))
+                visibleContent(scene, "document.body.innerText.includes('The lighthouse keeper')")
+                assertVerticalSwipesKeepPageStill(scene)
                 control(By.desc("Read aloud")).click()
                 assertTrue("Read aloud should immediately enter full screen",
                     device.wait(Until.gone(By.desc("Read aloud")), 2_000))
