@@ -22,10 +22,12 @@ import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -60,10 +62,11 @@ internal data class SpeechState(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     companion object {
+        internal const val ACTION_CLOSE_APP = "com.sigmoid1723.bookreader.CLOSE_APP"
         private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
         private val previousSentence = SessionCommand(SpeechCommand.PREVIOUS_SENTENCE.name, Bundle.EMPTY)
         private val nextSentence = SessionCommand(SpeechCommand.NEXT_SENTENCE.name, Bundle.EMPTY)
-        private val closeApp = SessionCommand("com.sigmoid1723.bookreader.CLOSE_APP", Bundle.EMPTY)
+        private val closeApp = SessionCommand(ACTION_CLOSE_APP, Bundle.EMPTY)
         private val mutableState = MutableStateFlow(SpeechState())
         internal val state = mutableState.asStateFlow()
         internal fun settings(context: Context) = context.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
@@ -115,7 +118,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             args: Bundle,
         ) = Futures.immediateFuture(SessionResult(when (customCommand) {
             closeApp -> {
-                closeFromNotification()
+                scope.launch { closeFromNotification() }
                 SessionResult.RESULT_SUCCESS
             }
             previousSentence, nextSentence -> {
@@ -137,13 +140,28 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply {
+        setMediaNotificationProvider(object : DefaultMediaNotificationProvider(this) {
+            override fun addNotificationActions(
+                session: MediaSession,
+                buttons: ImmutableList<CommandButton>,
+                builder: NotificationCompat.Builder,
+                actionFactory: MediaNotification.ActionFactory,
+            ): IntArray = super.addNotificationActions(session, buttons, builder,
+                object : MediaNotification.ActionFactory by actionFactory {
+                    override fun createCustomActionFromCustomCommandButton(
+                        session: MediaSession,
+                        button: CommandButton,
+                    ): NotificationCompat.Action =
+                        if (button.sessionCommand == closeApp) closeNotificationAction()
+                        else actionFactory.createCustomActionFromCustomCommandButton(session, button)
+                })
+        }.apply {
             setSmallIcon(R.drawable.bookreader_notification)
         })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == closeApp.customAction) {
+        if (intent?.action == ACTION_CLOSE_APP) {
             closeFromNotification()
             return START_NOT_STICKY
         }
@@ -411,8 +429,12 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     }
 
     private fun releaseMediaSession() {
-        session?.let { removeSession(it); it.release() }
+        val media = session ?: return
         session = null
+        removeSession(media)
+        // Clear the posted notification and invalidate pending artwork updates.
+        onUpdateNotification(media, false)
+        media.release()
     }
 
     private fun speechSpeed() = settings(this).getFloat("speed", 1f)
@@ -440,14 +462,19 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(channel, "Read aloud", NotificationManager.IMPORTANCE_LOW))
-        val closeIntent = PendingIntent.getService(this, 0,
-            Intent(this, ReadAloudService::class.java).setAction(closeApp.customAction), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.bookreader_notification).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true)
-            .addAction(R.drawable.close, getString(R.string.close_app), closeIntent)
+            .addAction(closeNotificationAction())
             .build()
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
             notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+    }
+
+    private fun closeNotificationAction(): NotificationCompat.Action {
+        val intent = Intent(this, CloseFromNotificationActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Action(R.drawable.close, getString(R.string.close_app), pendingIntent)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -458,9 +485,14 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     }
 
     override fun onStopRequested() {
+        currentRequest = 0
+        updateVoice = null
         mutableState.value = SpeechState()
-        playbackJob?.cancel()
+        val player = session?.player
+        releaseMediaSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        player?.pause()
+        playbackJob?.cancel()
         stopSelf()
     }
 

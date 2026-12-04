@@ -26,6 +26,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +38,7 @@ import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1294,13 +1296,30 @@ class EpubFeaturesTest {
                 assertEquals(moved, control(By.desc("Playback controls")).visibleCenter)
                 val tasks = app.getSystemService(ActivityManager::class.java)
                 assertTrue(tasks.appTasks.isNotEmpty())
-                device.pressHome()
                 val bookmark = prefs.getString(book.id, null)
                 assertNotNull(bookmark)
-                actions.last().actionIntent.send()
-                await("Close app did not stop read-aloud and remove the notification and app task") {
-                    ReadAloudService.state.value.status == SpeechStatus.IDLE &&
-                        notifications.activeNotifications.isEmpty() && tasks.appTasks.isEmpty()
+                val disconnected = AtomicBoolean()
+                val close = MediaController.Builder(app, token)
+                    .setListener(object : MediaController.Listener {
+                        override fun onDisconnected(controller: MediaController) {
+                            disconnected.set(true)
+                        }
+                    })
+                    .buildAsync().get(15, TimeUnit.SECONDS)
+                try {
+                    device.pressHome()
+                    val result = AtomicReference<ListenableFuture<SessionResult>>()
+                    val command = SessionCommand(ReadAloudService.ACTION_CLOSE_APP, Bundle.EMPTY)
+                    instrumentation.runOnMainSync {
+                        result.set(close.sendCustomCommand(command, Bundle.EMPTY))
+                    }
+                    assertEquals(SessionResult.RESULT_SUCCESS, result.get().get(5, TimeUnit.SECONDS).resultCode)
+                    await("Close app did not clear the media session, notification, and app task") {
+                        disconnected.get() && ReadAloudService.state.value.status == SpeechStatus.IDLE &&
+                            notifications.activeNotifications.isEmpty() && tasks.appTasks.isEmpty()
+                    }
+                } finally {
+                    instrumentation.runOnMainSync { close.release() }
                 }
                 assertEquals(bookmark, prefs.getString(book.id, null))
             }
@@ -1314,6 +1333,33 @@ class EpubFeaturesTest {
                 val bookmark = original[book.id] as? String
                 if (bookmark == null) remove(book.id) else putString(book.id, bookmark)
             }.apply()
+        }
+    }
+
+    @Test fun closeNotificationActionLaunchesActivityAndStopsReadAloud() {
+        val book = fixture("harbour.epub")
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        val tasks = app.getSystemService(ActivityManager::class.java)
+        fun closeAction() = notifications.activeNotifications.firstNotNullOfOrNull {
+            it.notification.actions?.takeIf { actions -> actions.size > 1 }
+                ?.firstOrNull { action -> action.title.toString() == app.getString(R.string.close_app) }
+        }
+        try {
+            open(book).use { reader ->
+                reader.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START) }
+                await("Read aloud should start with a Close app action") {
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING && closeAction() != null
+                }
+                val pendingIntent = requireNotNull(closeAction()).actionIntent
+                if (Build.VERSION.SDK_INT >= 31) assertTrue(pendingIntent.isActivity)
+                pendingIntent.send()
+                await("Close app did not stop read-aloud and remove the notification and app task") {
+                    ReadAloudService.state.value.status == SpeechStatus.IDLE &&
+                        notifications.activeNotifications.isEmpty() && tasks.appTasks.isEmpty()
+                }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
         }
     }
 
