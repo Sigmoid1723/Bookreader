@@ -1,0 +1,344 @@
+(() => {
+    const pages = [];
+    let channel;
+    let speech;
+    let fixed;
+    let style;
+    let ready = false;
+    let positionTimer;
+    let spoken;
+    let jumpTarget;
+    let renderPending = false;
+    let destination;
+    let width;
+    let jumpY;
+
+    function send(type, details = {}) {
+        channel.postMessage(JSON.stringify({type, ...details}));
+    }
+
+    function topOf(page) {
+        return page.section.getBoundingClientRect().top + scrollY;
+    }
+
+    function pageAt(y) {
+        let first = 0, last = pages.length - 1;
+        while (first < last) {
+            const middle = Math.ceil((first + last) / 2);
+            if (topOf(pages[middle]) <= y) first = middle;
+            else last = middle - 1;
+        }
+        return first;
+    }
+
+    function visiblePosition() {
+        if (!pages.length) return null;
+        const fixedEnd = fixed && scrollY > 0 && scrollY + innerHeight + 1 >= document.documentElement.scrollHeight;
+        const index = jumpY === scrollY ? jumpTarget.page
+            : fixedEnd ? pages.length - 1 : pageAt(fixed && scrollY > 0 ? scrollY + innerHeight / 3 : scrollY);
+        const page = pages[index];
+        if (fixed) return {page: index};
+        const top = topOf(page);
+        const offset = Math.max(0, scrollY - top);
+        return {
+            page: index, offset, width, font: style.size,
+            fragment: jumpY === scrollY ? jumpTarget.fragment : undefined,
+            progression: Math.min(1, offset / page.height),
+            anchor: page.tools?.visibleAnchor(offset, scrollY + innerHeight - top),
+        };
+    }
+
+    function report() {
+        clearTimeout(positionTimer);
+        if (!ready || destination) return;
+        positionTimer = setTimeout(() => {
+            const position = visiblePosition();
+            if (position) send("position", position);
+        }, fixed ? 0 : 120);
+    }
+
+    function size(page) {
+        const scale = fixed ? width / page.width : 1;
+        page.section.style.height = (page.height * scale) + "px";
+        if (page.frame) {
+            page.frame.style.width = (fixed ? page.width : width) + "px";
+            page.frame.style.height = page.height + "px";
+            page.frame.style.transform = fixed ? "scale(" + scale + ")" : "";
+        }
+    }
+
+    function setViewport(page, w, h) {
+        if (!(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0)) return;
+        if (w === page.width && h === page.height) return;
+        const anchor = pages[pageAt(scrollY)];
+        const offset = scrollY - topOf(anchor);
+        const keepJump = scrollY === jumpY;
+        page.width = w;
+        page.height = h;
+        size(page);
+        if (page.index < anchor.index) scrollTo(0, topOf(anchor) + offset);
+        if (keepJump) jumpY = scrollY;
+    }
+
+    function applyStyle(page) {
+        page.style.textContent = `
+            html, body {
+                background: ${style.background} !important;
+                color: ${style.foreground} !important;
+                overflow-x: clip !important;
+                touch-action: pan-y;
+            }
+            html { font-size: ${style.size}% !important; text-size-adjust: none; }
+            img, svg, video { max-width: 100%; }
+            img, video { object-fit: contain; }
+        `;
+    }
+
+    function measure(page) {
+        const frame = page.frame;
+        const doc = frame.contentDocument;
+        // Measure the chapter itself, without a viewport-height minimum or a nested scroll area.
+        frame.style.height = "1px";
+        const height = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight || 0, 1);
+        setViewport(page, width, height);
+        frame.style.height = page.height + "px";
+    }
+
+    function readViewport(page, doc) {
+        const svg = doc.documentElement.viewBox?.baseVal;
+        const image = doc.images?.[0];
+        const viewport = doc.querySelector('meta[name="viewport" i]')?.content || "";
+        const value = key => Number(viewport.match(new RegExp("(?:^|[,;\\s])" + key + "\\s*=\\s*([0-9.]+)", "i"))?.[1]);
+        if (svg?.width > 0 && svg?.height > 0) setViewport(page, svg.width, svg.height);
+        else if (image?.src === page.frame.src) setViewport(page, image.naturalWidth, image.naturalHeight);
+        else setViewport(page, value("width"), value("height"));
+    }
+
+    function renderSpeech(page, force = false) {
+        const details = page.index === speech?.page ? speech : null;
+        const key = details && JSON.stringify([details.selector, details.quote, details.before, details.color]);
+        if (!force && page.speechKey === key) return;
+        page.speechKey = key;
+        page.highlight.replaceChildren();
+        if (!details || !page.tools) return;
+        page.highlight.style.setProperty("--speech-color", details.color);
+        const rects = page.tools.sentenceRects(details.selector, details.quote, details.before);
+        const scale = fixed ? width / page.width : 1;
+        for (const rect of rects) {
+            const box = document.createElement("div");
+            Object.assign(box.style, {left: rect.left * scale + "px", top: rect.top * scale + "px",
+                width: rect.width * scale + "px", height: rect.height * scale + "px"});
+            page.highlight.append(box);
+        }
+    }
+
+    function align(page, target) {
+        const doc = page.frame?.contentDocument;
+        const fragment = target.fragment &&
+            (doc?.getElementById(target.fragment) || doc?.getElementsByName?.(target.fragment)?.[0]);
+        const quote = target.quote && page.tools?.sentenceRange(target.selector, target.quote, target.before);
+        const element = !fragment && target.selector && queryAnchor(doc, target.selector);
+        const scale = fixed ? width / page.width : 1;
+        let offset = 0;
+        if (fragment) offset = fragment.getBoundingClientRect().top * scale;
+        else if (!fixed && target.width === width && target.font === style.size) offset = target.offset;
+        else if (quote) offset = quote.getBoundingClientRect().top * scale;
+        else if (element) offset = element.getBoundingClientRect().top * scale;
+        else if (!fixed) offset = (target.progression || 0) * page.height;
+        scrollTo(0, topOf(page) + (Number.isFinite(offset) ? offset : 0));
+        jumpY = scrollY;
+        jumpTarget = target;
+    }
+
+    function queryAnchor(doc, selector) {
+        try { return doc?.querySelector(selector); } catch (_) { return null; }
+    }
+
+    function followSpeech(alignSpeech) {
+        if (!speech) {
+            spoken = null;
+            return;
+        }
+        const page = pages[speech.page];
+        if (!page) return;
+        if (!page.tools) {
+            if (alignSpeech) go({...speech, narration: true});
+            return;
+        }
+        const range = page.tools.sentenceRange(speech.selector, speech.quote, speech.before, speech.offset);
+        const rect = range?.getBoundingClientRect();
+        const y = topOf(page) + (rect ? rect.top * (fixed ? width / page.width : 1) : 0);
+        const visible = y >= scrollY && y < scrollY + innerHeight;
+        if (!visible && (alignSpeech || (!fixed && spoken?.visible && spoken.scrollY === scrollY))) {
+            scrollTo(0, Math.max(0, y - (fixed ? 0 : innerHeight * 0.15)));
+            jumpY = undefined;
+            schedule();
+        }
+        spoken = {visible: y >= scrollY && y < scrollY + innerHeight, scrollY};
+    }
+
+    function finishNavigation(page) {
+        if (destination?.page !== page.index) return;
+        const target = destination;
+        destination = null;
+        align(page, target);
+        if (target.narration && speech?.page === page.index) followSpeech(true);
+        if (!ready) {
+            ready = true;
+            send("position", visiblePosition());
+            send("ready");
+        }
+    }
+
+    function load(page) {
+        if (page.frame) return;
+        const frame = document.createElement("iframe");
+        frame.title = page.title || "Page " + (page.index + 1);
+        frame.sandbox = "allow-same-origin";
+        frame.scrolling = "no";
+        frame.src = page.url;
+        page.frame = frame;
+        frame.addEventListener("load", () => {
+            const doc = frame.contentDocument;
+            if (page.frame !== frame || !doc?.documentElement) return;
+            if (fixed) {
+                readViewport(page, doc);
+            } else {
+                page.style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+                (doc.head || doc.documentElement).append(page.style);
+                applyStyle(page);
+                measure(page);
+                if (doc.body) {
+                    page.observer = new ResizeObserver(() => {
+                        if (page.frame !== frame) return;
+                        measure(page);
+                        renderSpeech(page, true);
+                        schedule();
+                    });
+                    page.observer.observe(doc.body);
+                }
+            }
+            page.tools = createBookreaderSpeech(frame.contentWindow, doc);
+            doc.addEventListener("click", event => {
+                const link = event.target.closest?.("a[href], a[*|href]");
+                if (link) {
+                    event.preventDefault();
+                    const href = link.getAttribute("href") || link.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+                    try { send("link", {href: new URL(href, doc.baseURI).href}); } catch (_) { /* Invalid link */ }
+                } else if (doc.getSelection()?.isCollapsed !== false) {
+                    send("tap", {page: page.index, hit: page.tools.hit(event.clientX, event.clientY)});
+                }
+            });
+            renderSpeech(page, true);
+            finishNavigation(page);
+            schedule();
+        });
+        size(page);
+        page.section.prepend(frame);
+    }
+
+    function render() {
+        renderPending = false;
+        if (!pages.length) return;
+        // Keep the views near the viewport and keep the measured space for unloaded pages.
+        const first = pageAt(Math.max(0, scrollY - innerHeight));
+        const last = pageAt(scrollY + 2 * innerHeight);
+        for (let index = first; index <= last; index++) {
+            load(pages[index]);
+            loaded.add(pages[index]);
+        }
+        for (const page of loaded) {
+            if (page.index >= first && page.index <= last) continue;
+            if (destination?.page === page.index) continue;
+            page.observer?.disconnect();
+            page.observer = null;
+            page.style = null;
+            page.frame.remove();
+            page.frame = null;
+            page.tools = null;
+            page.highlight.replaceChildren();
+            loaded.delete(page);
+        }
+        if (scrollY !== jumpY) jumpY = undefined;
+        report();
+    }
+
+    const loaded = new Set();
+    function schedule() {
+        if (!renderPending) {
+            renderPending = true;
+            requestAnimationFrame(render);
+        }
+    }
+
+    function go(target) {
+        const page = pages[target.page];
+        if (!page) return;
+        destination = target;
+        if (page.tools) finishNavigation(page);
+        else {
+            align(page, target);
+            load(page);
+            loaded.add(page);
+        }
+        schedule();
+    }
+
+    addEventListener("message", event => {
+        if (channel || !event.ports[0]) return;
+        channel = event.ports[0];
+        const config = JSON.parse(event.data);
+        width = document.documentElement.clientWidth;
+        speech = config.speech;
+        fixed = config.fixed;
+        style = config.style;
+        document.documentElement.classList.toggle("fixed", fixed);
+        if (!fixed) document.documentElement.style.background = style.background;
+        window.bookreaderPosition = visiblePosition;
+        for (const [index, entry] of config.pages.entries()) {
+            const section = document.createElement("section");
+            const highlight = document.createElement("div");
+            highlight.className = "speech";
+            highlight.setAttribute("aria-hidden", "true");
+            section.append(highlight);
+            const page = {...entry, index, section, highlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight};
+            size(page);
+            pages.push(page);
+            document.body.append(section);
+        }
+        channel.onmessage = event => {
+            const {type, value} = JSON.parse(event.data);
+            if (type === "go") go(value);
+            if (type === "speech") {
+                const previous = speech?.page;
+                speech = value;
+                const affected = new Set([pages[previous], pages[speech?.page]]);
+                for (const page of affected) if (page) renderSpeech(page);
+                followSpeech(Boolean(speech?.align));
+            }
+            if (type === "style" && !fixed) {
+                style = value;
+                document.documentElement.style.background = style.background;
+                for (const page of loaded) if (page.style) applyStyle(page);
+            }
+        };
+        if (pages.length) go(config.destination);
+        else send("ready");
+    });
+
+    addEventListener("click", () => { if (ready) send("tap"); });
+    addEventListener("scroll", schedule, {passive: true});
+    addEventListener("resize", () => {
+        if (!pages.length) return;
+        const anchor = pages[pageAt(scrollY)];
+        const relativeOffset = (scrollY - topOf(anchor)) / width;
+        const keepJump = scrollY === jumpY;
+        width = document.documentElement.clientWidth;
+        for (const page of pages) size(page);
+        if (!fixed) for (const page of loaded) if (page.tools) measure(page);
+        scrollTo(0, topOf(anchor) + relativeOffset * width);
+        if (keepJump) jumpY = scrollY;
+        for (const page of loaded) renderSpeech(page, true);
+        schedule();
+    });
+})();

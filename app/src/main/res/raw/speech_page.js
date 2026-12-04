@@ -25,8 +25,14 @@ function createBookreaderSpeech(window, document) {
         return {nodes, offsets, text: chars.join("")};
     }
 
+    function caretAt(x, y) {
+        if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
+        const caret = document.caretPositionFromPoint?.(x, y);
+        return caret && {startContainer: caret.offsetNode, startOffset: caret.offset};
+    }
+
     function hit(x, y) {
-        const caret = document.caretRangeFromPoint(x, y);
+        const caret = caretAt(x, y);
         if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return null;
         const node = caret.startContainer;
         const ink = document.createRange();
@@ -35,10 +41,6 @@ function createBookreaderSpeech(window, document) {
         let block = node.parentElement;
         while (block.parentElement && block !== document.body &&
             window.getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
-        const path = [];
-        for (let el = block; el && el !== document.documentElement; el = el.parentElement) {
-            path.unshift(el.localName + ":nth-child(" + (Array.from(el.parentNode.children).indexOf(el) + 1) + ")");
-        }
         const index = indexText(block);
         const entry = index.nodes.find(n => n.node === node);
         if (!entry) return null;
@@ -52,9 +54,46 @@ function createBookreaderSpeech(window, document) {
         const raw = entry.start + char;
         const next = index.offsets.findIndex(offset => offset > raw);
         const lang = node.parentElement.closest("[lang], [xml\\:lang]");
-        return {selector: path.join(" > ") || ":root", text: index.text,
+        return {selector: selectorFor(block), text: index.text,
             offset: (next < 0 ? index.offsets.length : next) - 1,
             language: lang && (lang.lang || lang.getAttribute("xml:lang"))};
+    }
+
+    function selectorFor(block) {
+        const path = [];
+        for (let el = block; el && el !== document.documentElement; el = el.parentElement) {
+            path.unshift(el.localName + ":nth-child(" + (Array.from(el.parentNode.children).indexOf(el) + 1) + ")");
+        }
+        return path.join(" > ") || ":root";
+    }
+
+    function visibleAnchor(top, bottom) {
+        if (!document.body) return null;
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.data.trim() || node.parentElement.closest("script,style")) continue;
+            range.selectNodeContents(node);
+            const bounds = range.getBoundingClientRect();
+            if (bounds.bottom <= top || bounds.top >= bottom) continue;
+            for (const rect of range.getClientRects()) {
+                const y = (Math.max(top, rect.top) + Math.min(bottom, rect.bottom)) / 2;
+                if (rect.bottom <= top || rect.top >= bottom || rect.width <= 0) continue;
+                const rtl = window.getComputedStyle(node.parentElement).direction === "rtl";
+                const inset = Math.min(1, rect.width / 2);
+                const match = hit(rtl ? rect.right - inset : rect.left + inset, y);
+                if (!match) continue;
+                const start = Math.max(0, match.offset);
+                const highlight = match.text.slice(start).match(/^\s*\S{1,12}/u)?.[0];
+                if (!highlight) continue;
+                const end = start + highlight.length;
+                return {selector: match.selector, highlight,
+                    before: match.text.slice(Math.max(0, start - 32), start),
+                    after: match.text.slice(end, end + 32)};
+            }
+        }
+        return null;
     }
 
     // A visible paragraph can start several screens earlier. Locate text on its first visible line.
@@ -76,7 +115,7 @@ function createBookreaderSpeech(window, document) {
                 if (right <= left || bottom <= top) continue;
                 const rtl = window.getComputedStyle(node.parentElement).direction === "rtl";
                 const inset = Math.min(1, (right - left) / 2);
-                const caret = document.caretRangeFromPoint(rtl ? right - inset : left + inset, (top + bottom) / 2);
+                const caret = caretAt(rtl ? right - inset : left + inset, (top + bottom) / 2);
                 if (caret?.startContainer !== node) continue;
                 const text = block.textContent;
                 const offset = start + caret.startOffset;
@@ -93,7 +132,12 @@ function createBookreaderSpeech(window, document) {
     }
 
     function sentenceRange(selector, quote, before, word) {
-        const block = selector ? document.querySelector(selector) : document.body || document.documentElement;
+        let block;
+        try {
+            block = selector ? document.querySelector(selector) : document.body || document.documentElement;
+        } catch (_) {
+            return null;
+        }
         if (!block || !quote) return null;
         if (!cached || cached.block !== block || cached.quote !== quote || cached.before !== before) {
             const index = cached && cached.block === block && cached.index.nodes[0]?.node.isConnected
@@ -146,5 +190,5 @@ function createBookreaderSpeech(window, document) {
         return (rtl ? count - 1 - index : index) / count;
     }
 
-    return {hit, follow, anchor, sentenceRects};
+    return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects};
 }

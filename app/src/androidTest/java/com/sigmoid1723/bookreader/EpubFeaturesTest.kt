@@ -105,6 +105,30 @@ class EpubFeaturesTest {
         }
     }
 
+    private fun readerContent(mode: ReadingMode, script: String) = if (mode == ReadingMode.PAGED) {
+        "(() => { const frameLeft = 0, frameTop = 0; $script })()"
+    } else {
+        """(() => {
+            for (const frame of window.document.querySelectorAll('section iframe')) {
+                const document = frame.contentDocument;
+                if (!document?.body) continue;
+                const frameRect = frame.getBoundingClientRect();
+                const frameLeft = frameRect.left, frameTop = frameRect.top;
+                const result = (() => { $script })();
+                if (result) return result;
+            }
+            return null;
+        })()"""
+    }
+
+    private fun speechHighlightVisible(mode: ReadingMode): String {
+        val selector = if (mode == ReadingMode.PAGED) "[data-group=speech] [data-writing-mode]" else ".speech div"
+        return """Array.from(document.querySelectorAll('$selector')).some(el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+        })"""
+    }
+
     @Test fun fullScreenSafeAreaMatchesPageInEveryTheme() {
         val original = Appearance.load(app)
         try {
@@ -346,7 +370,7 @@ class EpubFeaturesTest {
         val point = AtomicReference<android.graphics.Point>()
         await("Missing $selector on fixed-layout page $page") {
             scene.onActivity { activity ->
-                val web = views(activity.window.decorView).filterIsInstance<FixedEpubScrollView>().single()
+                val web = views(activity.window.decorView).filterIsInstance<EpubScrollView>().single()
                 val origin = IntArray(2).also(web::getLocationOnScreen)
                 web.evaluateJavascript("""(() => {
                     const frame = document.querySelectorAll('section')[$page - 1]?.querySelector('iframe');
@@ -604,12 +628,10 @@ class EpubFeaturesTest {
         val original = Appearance.load(app)
         Appearance().save(app)
         val book = fixture("harbour.epub")
-        val scrolling = "document.documentElement.style.getPropertyValue('--USER__view').trim() === 'readium-scroll-on'"
-        fun berthVisible(number: Int, mode: ReadingMode) = """(() => {
-            const rects = Array.from(document.getElementById('berth$number')?.getClientRects() || []);
-            return ($scrolling) === ${mode == ReadingMode.CONTINUOUS} &&
-                rects.some(r => r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
-        })()"""
+        fun berthVisible(number: Int, mode: ReadingMode) = readerContent(mode, """
+            const r = document.getElementById('berth$number')?.getBoundingClientRect();
+            return r && r.right > 0 && r.left < innerWidth && r.bottom + frameTop > 0 && r.top + frameTop < innerHeight;
+        """)
         try {
             open(book).use { scene ->
                 revealReaderControls(device)
@@ -622,11 +644,25 @@ class EpubFeaturesTest {
                 visibleContent(scene, berthVisible(18, ReadingMode.CONTINUOUS))
                 tap("Chapters")
                 tap("Departure")
-                visibleContent(scene, "location.pathname.endsWith('/start.xhtml') && ($scrolling)")
+                visibleContent(scene, readerContent(ReadingMode.CONTINUOUS, """
+                    return document.location.pathname.endsWith('/start.xhtml') && frameTop === 0;
+                """))
+                visibleContent(scene, berthVisible(1, ReadingMode.CONTINUOUS))
                 control(By.desc("Full screen")).click()
                 val x = device.displayWidth / 2
-                device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight / 4, 25)
-                visibleContent(scene, berthVisible(1, ReadingMode.CONTINUOUS))
+                val y = device.displayHeight / 2
+                assertTrue(device.swipe(x / 2, y, 3 * x / 2, y, 20))
+                assertTrue(device.swipe(3 * x / 2, y, x / 2, y, 20))
+                visibleContent(scene, "window.scrollY === 0 && window.bookreaderPosition?.().page === 0")
+                assertTrue(device.swipe(x, y, x, y - device.displayHeight / 4, 35))
+                visibleContent(scene, "window.scrollY > 0 && window.bookreaderPosition?.().page === 1")
+                visibleContent(scene, """
+                    (() => {
+                        const chapter = document.querySelectorAll('section')[1];
+                        window.scrollTo(0, chapter.offsetTop);
+                        return window.scrollY === chapter.offsetTop;
+                    })()
+                """)
                 revealReaderControls(device)
                 tap("Appearance")
                 tap("Paged")
@@ -663,22 +699,22 @@ class EpubFeaturesTest {
         try {
             open(book).use { scene ->
                 revealReaderControls(device)
-                val reader = AtomicReference<EpubNavigatorFragment>()
-                scene.onActivity {
-                    reader.set(it.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single())
-                }
-                runBlocking(Dispatchers.Main) {
-                    reader.get().evaluateJavascript("window.scrollTo(0, scrollY + ($marker).top)")
-                }
-                val visible = """(() => {
+                val visible = """
                     const r = $marker;
-                    return r && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
-                })()"""
-                visibleContent(scene, visible)
+                    return r && r.right > 0 && r.left < innerWidth && r.bottom + frameTop > 0 && r.top + frameTop < innerHeight;
+                """
+                visibleContent(scene, readerContent(ReadingMode.CONTINUOUS, """
+                    const markerRect = $marker;
+                    if (!markerRect) return false;
+                    const target = markerRect.top + frameTop + 2;
+                    if (Math.abs(target) < 1) return true;
+                    window.scrollBy(0, target);
+                    return false;
+                """))
                 tap("Appearance")
                 tap("Paged")
                 tap("Apply")
-                visibleContent(scene, "scrollX > 0 && ($visible)")
+                visibleContent(scene, readerContent(ReadingMode.PAGED, "if (scrollX <= 0) return false; $visible"))
             }
         } finally {
             original.save(app)
@@ -720,13 +756,13 @@ class EpubFeaturesTest {
                     scene.onActivity { activity ->
                         views(activity.window.decorView).filterIsInstance<WebView>().filter { it.isShown }.forEach { web ->
                             val origin = IntArray(2).also(web::getLocationOnScreen)
-                            web.evaluateJavascript("""(() => {
+                            web.evaluateJavascript(readerContent(mode, """
                                 const p = Array.from(document.querySelectorAll('p')).find(p => p.textContent.startsWith('Skip this'));
                                 if (!p) return null;
                                 const range = document.createRange(); range.setStart(p.firstChild, p.textContent.indexOf('with')); range.setEnd(p.firstChild, p.textContent.indexOf('with')+4);
                                 const r = range.getClientRects()[0];
-                                return [(r.left+8)*devicePixelRatio,(r.top+r.height/2)*devicePixelRatio];
-                            })()""") { raw ->
+                                return [(frameLeft+r.left+8)*devicePixelRatio,(frameTop+r.top+r.height/2)*devicePixelRatio];
+                            """)) { raw ->
                                 if (raw.startsWith("[")) {
                                     val xy = org.json.JSONArray(raw)
                                     point.set(android.graphics.Point(origin[0]+xy.getDouble(0).toInt(), origin[1]+xy.getDouble(1).toInt()))
@@ -746,12 +782,12 @@ class EpubFeaturesTest {
                     ReadAloudService.state.value.passage?.text?.highlight?.startsWith("Another beacon") == true
                 }
                 ReadAloudService.send(app, book.id, SpeechCommand.PAUSE)
-                visibleContent(scene, """(() => {
+                visibleContent(scene, readerContent(mode, """
                     const p = Array.from(document.querySelectorAll('p')).find(p => p.textContent.startsWith('Another beacon'));
-                    const visible = el => Array.from(el.getClientRects()).some(r =>
-                        r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight);
-                    return p && visible(p) && Array.from(document.querySelectorAll('[data-group="speech"] [data-writing-mode]')).some(visible);
-                })()""")
+                    const r = p?.getBoundingClientRect();
+                    return r && r.right > 0 && r.left < innerWidth && r.bottom + frameTop > 0 && r.top + frameTop < innerHeight;
+                """))
+                visibleContent(scene, speechHighlightVisible(mode))
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
@@ -1428,21 +1464,29 @@ class EpubFeaturesTest {
             runBlocking {
                 val publication = app.library.open(book)
                 try {
-                    val start = requireNotNull(publication.locatorFromLink(publication.readingOrder[1]))
+                    val start = requireNotNull(publication.locatorFromLink(
+                        publication.readingOrder[if (mode == ReadingMode.CONTINUOUS) 0 else 1]
+                    ))
                     app.library.books.savePosition(book.id, start.toJSON().toString(), null)
                 } finally {
                     publication.close()
                 }
             }
             open(book).use { scene ->
-                visibleContent(scene, "document.getElementById('berth1')?.getBoundingClientRect().left >= 0")
+                visibleContent(scene, readerContent(mode, "return document.getElementById('berth1')?.getBoundingClientRect().left >= 0;"))
                 assertFalse(device.hasObject(By.desc("Playback controls")))
                 revealReaderControls(device)
                 control(By.desc("Read aloud")).click()
+                if (mode == ReadingMode.CONTINUOUS) {
+                    await("Narration did not start in the visible opening chapter") {
+                        ReadAloudService.state.value.passage?.href?.toString() == "start.xhtml"
+                    }
+                }
                 await("Narration did not start at berth 1") {
                     ReadAloudService.state.value.passage?.text?.highlight?.startsWith("At berth 1,") == true
                 }
                 control(By.desc("Playback controls"))
+                visibleContent(scene, speechHighlightVisible(mode))
                 for ((word, sentence) in listOf("lantern" to "She set a lantern", "stood" to "A gull stood")) {
                     val point = AtomicReference<android.graphics.Point>()
                     await("The word $word was not visible") {
@@ -1450,7 +1494,7 @@ class EpubFeaturesTest {
                             val webViews = views(activity.window.decorView).filterIsInstance<WebView>().filter { it.isShown }
                             for (web in webViews) {
                                 val origin = IntArray(2).also(web::getLocationOnScreen)
-                                web.evaluateJavascript("""(() => {
+                                web.evaluateJavascript(readerContent(mode, """
                                     const text = document.getElementById('berth1')?.firstChild;
                                     if (!text) return null;
                                     const start = text.data.indexOf('$word');
@@ -1458,9 +1502,9 @@ class EpubFeaturesTest {
                                     range.setStart(text, start);
                                     range.setEnd(text, start + 2);
                                     const r = range.getBoundingClientRect();
-                                    if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) return null;
-                                    return [(r.left + r.width / 2) * devicePixelRatio, (r.top + r.height / 2) * devicePixelRatio];
-                                })()""") { raw ->
+                                    if (r.left < 0 || r.right > innerWidth || r.top + frameTop < 0 || r.bottom + frameTop > innerHeight) return null;
+                                    return [(frameLeft + r.left + r.width / 2) * devicePixelRatio, (frameTop + r.top + r.height / 2) * devicePixelRatio];
+                                """)) { raw ->
                                     if (raw.startsWith("[")) {
                                         val xy = org.json.JSONArray(raw)
                                         point.set(android.graphics.Point(origin[0] + xy.getDouble(0).toInt(), origin[1] + xy.getDouble(1).toInt()))
@@ -1480,9 +1524,7 @@ class EpubFeaturesTest {
                         assertTrue("Tapping $word did not start $sentence: $state", android.os.SystemClock.elapsedRealtime() < deadline)
                         Thread.sleep(50)
                     }
-                    visibleContent(scene, """Array.from(document.querySelectorAll('[data-group="speech"] [data-writing-mode]'))
-                        .some(el => { const r = el.getBoundingClientRect(); return r.width > 0 &&
-                            r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; })""")
+                    visibleContent(scene, speechHighlightVisible(mode))
                 }
                 revealReaderControls(device)
                 control(By.desc("Read aloud")).click()
@@ -1491,14 +1533,9 @@ class EpubFeaturesTest {
                 val bookmark = requireNotNull(Locator.fromJSON(JSONObject(requireNotNull(prefs.getString(book.id, null)))))
                 tap("Chapters")
                 tap("Departure")
-                await("The reader did not move away from the listening bookmark") {
-                    var departure = false
-                    scene.onActivity { activity ->
-                        val reader = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
-                        departure = reader.currentLocator.value.href.toString() == "start.xhtml"
-                    }
-                    departure
-                }
+                visibleContent(scene, readerContent(mode, """
+                    return document.location.pathname.endsWith('/start.xhtml') && frameTop === 0;
+                """))
                 control(By.desc("Read aloud")).click()
                 await("The switch did not resume the saved sentence from a different chapter") {
                     val passage = ReadAloudService.state.value.passage

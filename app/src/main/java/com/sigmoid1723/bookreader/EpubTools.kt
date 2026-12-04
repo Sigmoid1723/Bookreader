@@ -77,7 +77,7 @@ internal suspend fun EpubNavigatorFragment.followSentence(
     go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
 }
 
-private suspend fun WebView.evaluateSpeechJavascript(script: String): String? =
+internal suspend fun WebView.evaluateSpeechJavascript(script: String): String? =
     suspendCancellableCoroutine { continuation ->
         evaluateJavascript(script) { if (continuation.isActive) continuation.resume(it) }
     }

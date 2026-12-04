@@ -21,10 +21,8 @@ import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.webkit.WebView
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.core.view.isVisible
-import androidx.core.view.descendants
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
@@ -79,7 +77,6 @@ import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
-import org.readium.r2.navigator.preferences.Axis
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -106,7 +103,7 @@ class ReaderActivity : FragmentActivity() {
     private val speechScript by lazy { resources.openRawResource(R.raw.speech_page).bufferedReader().use { it.readText() } }
     private var positionJob: Job? = null
     private var epub: EpubNavigatorFragment? = null
-    private var fixedScroll: FixedEpubScrollView? = null
+    private var epubScroll: EpubScrollView? = null
     private var pdf: PdfReadingView? = null
     private var tapJob: Job? = null
     private var pdfLayout: Pair<Int, PdfPageText>? = null
@@ -143,7 +140,7 @@ class ReaderActivity : FragmentActivity() {
         super.onCreate(null)
         enableEdgeToEdge()
         root = FrameLayout(this)
-        container = ReadingSurface()
+        container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val speechSettings = ReadAloudService.settings(this)
         speechSpeed = speechSettings.getFloat("speed", 1f)
@@ -277,7 +274,7 @@ class ReaderActivity : FragmentActivity() {
     private fun attachReader() {
         val selected = book ?: return
         if (supportFragmentManager.isStateSaved || isFinishing || isDestroyed ||
-            pdf != null || epub != null || fixedScroll != null) return
+            pdf != null || epub != null || epubScroll != null) return
         updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
             val viewer = PdfReadingView(this, appearance.pdfMode)
@@ -330,18 +327,20 @@ class ReaderActivity : FragmentActivity() {
             val initial = selected.locator?.let { json ->
                 val saved = JSONObject(json)
                 val locator = Locator.fromJSON(saved)
-                if (saved.optString("displayLayout") == layout && locator?.locations?.progression != null) {
+                if (appearance.textMode == ReadingMode.PAGED && saved.optString("displayLayout") == layout &&
+                    locator?.locations?.progression != null
+                ) {
                     // A paragraph that spans two screens can begin on the preceding screen.
                     // Within the same layout, Readium's page progression restores the exact screen.
                     locator.copy(text = Locator.Text(), locations = locator.locations.copy(fragments = emptyList()))
                 } else locator
             }
-            if (opened.metadata.presentation.layout == EpubLayout.FIXED && appearance.textMode == ReadingMode.CONTINUOUS) {
-                val reader = FixedEpubScrollView(this, opened, initial, speechScript,
+            if (appearance.textMode == ReadingMode.CONTINUOUS) {
+                val reader = EpubScrollView(this, opened, initial, speechScript, appearance,
                     onTap = { locator -> handleTap { locator } },
                     onReady = { if (!isDestroyed) readerReady(selected) },
                 )
-                fixedScroll = reader
+                epubScroll = reader
                 container.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 positionJob = lifecycleScope.launch {
                     reader.currentLocator.collect { locator ->
@@ -429,11 +428,7 @@ class ReaderActivity : FragmentActivity() {
                     }
                 }
             }
-            fixedScroll?.let { reader ->
-                if (align && passage != null && !passage.href.isEquivalent(reader.currentLocator.value?.href)) {
-                    reader.go(passage)
-                }
-            }
+            epubScroll?.follow(passage, offset, align, accent.highlight.toArgb())
             if (decorated != passage || decoratedAccent != accent) {
                 updateSpeechDecoration(passage, accent)
                 decoratedAccent = accent
@@ -462,7 +457,6 @@ class ReaderActivity : FragmentActivity() {
             // The resource-specific ID lets Readium clear the previous chapter's decoration.
             Decoration("speech-$speechPageSession", it, Decoration.Style.Highlight(color))
         }), "speech")
-        fixedScroll?.decorate(passage, color)
         highlightPaint.color = ColorUtils.setAlphaComponent(color, SPEECH_HIGHLIGHT_ALPHA)
         pdf?.invalidate()
     }
@@ -546,64 +540,6 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
-    private inner class ReadingSurface : FrameLayout(this@ReaderActivity) {
-        private val swipeDistance = ViewConfiguration.get(context).scaledTouchSlop * 4
-        private var origin = Offset.Zero
-        private var edgeWebView: WebView? = null
-        private var atStart = false
-        private var atEnd = false
-
-        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            val navigator = epub ?: return super.dispatchTouchEvent(event)
-            val overflow = navigator.overflow.value
-            if (!overflow.scroll || overflow.axis != Axis.VERTICAL) {
-                return super.dispatchTouchEvent(event)
-            }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    origin = Offset(event.x, event.y)
-                    val screen = IntArray(2).also(::getLocationOnScreen)
-                    val bounds = Rect()
-                    edgeWebView = descendants.filterIsInstance<WebView>().firstOrNull {
-                        it.isShown && it.getGlobalVisibleRect(bounds) &&
-                            bounds.contains(screen[0] + event.x.toInt(), screen[1] + event.y.toInt())
-                    }
-                    atStart = edgeWebView?.canScrollVertically(-1) == false
-                    atEnd = edgeWebView?.canScrollVertically(1) == false
-                }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> edgeWebView = null
-                MotionEvent.ACTION_UP -> {
-                    val web = edgeWebView
-                    edgeWebView = null
-                    val dx = kotlin.math.abs(event.x - origin.x)
-                    val dy = event.y - origin.y
-                    val distance = maxOf(dx, swipeDistance.toFloat())
-                    val direction = when {
-                        dy < -distance && atEnd && web?.canScrollVertically(1) == false -> 1
-                        dy > distance && atStart && web?.canScrollVertically(-1) == false -> -1
-                        else -> 0
-                    }
-                    val handled = super.dispatchTouchEvent(event)
-                    if (direction != 0) {
-                        val opened = publication ?: return handled
-                        val index = opened.readingOrder.indexOfFirst { it.url() == navigator.currentLocator.value.href }
-                        val link = opened.readingOrder.getOrNull(index + direction)
-                        if (index >= 0 && link != null) {
-                            val target = opened.locatorFromLink(link)
-                            if (target != null) {
-                                return navigator.go(target.copy(locations = Locator.Locations(
-                                    progression = if (direction > 0) 0.0 else 1.0,
-                                )), animated = false)
-                            }
-                        }
-                    }
-                    return handled
-                }
-            }
-            return super.dispatchTouchEvent(event)
-        }
-    }
-
     private fun layoutKey(appearance: Appearance): String = resources.configuration.run {
         val textLayout = if (appearance.textMode == ReadingMode.CONTINUOUS) "scroll" else "overlay"
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout"
@@ -622,8 +558,9 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun submitPageAppearance() {
-        val navigator = epub ?: return
         if (publication?.metadata?.presentation?.layout == EpubLayout.FIXED) return
+        epubScroll?.setAppearance(appearance)
+        val navigator = epub ?: return
         val preferences = appearance.preferences(resources.configuration)
         if (navigator.settings.value.theme != preferences.theme) {
             navigator.submitPreferences(preferences)
@@ -652,7 +589,7 @@ class ReaderActivity : FragmentActivity() {
         val color = when {
             !fullScreen -> appearance.colors(resources.configuration).background.toArgb()
             pdf != null -> if (appearance.invertPdfColors) Color.BLACK else Color.WHITE
-            fixedScroll != null -> Color.WHITE
+            epubScroll?.fixedLayout == true -> Color.WHITE
             publication?.metadata?.presentation?.layout == EpubLayout.FIXED ->
                 epub?.settings?.value?.theme?.backgroundColor ?: Color.WHITE
             else -> appearance.pageTheme(resources.configuration).backgroundColor
@@ -665,13 +602,13 @@ class ReaderActivity : FragmentActivity() {
         if (choice == appearance) return
         val selected = book ?: return
         val navigator = epub
-        val changeTextMode = (navigator != null || fixedScroll != null) && choice.textMode != appearance.textMode
-        val reflow = navigator != null && choice.percent != appearance.percent
+        val changeTextMode = (navigator != null || epubScroll != null) && choice.textMode != appearance.textMode
+        val reflow = (navigator != null || epubScroll?.fixedLayout == false) && choice.percent != appearance.percent
         val repagePdf = pdf != null && choice.pdfMode != appearance.pdfMode
         if (changeTextMode || reflow || repagePdf) {
             lifecycleScope.launch {
                 positionJob?.cancelAndJoin()
-                val locator = navigator?.readingAnchor(speechScript) ?: fixedScroll?.currentLocator?.value
+                val locator = navigator?.readingAnchor(speechScript) ?: epubScroll?.visiblePassage()
                 if (locator != null) {
                     library.books.savePosition(selected.id, locator.toJSON().toString(), locator.locations.totalProgression)
                 } else if (pages > 0) {
@@ -960,7 +897,7 @@ class ReaderActivity : FragmentActivity() {
         tapJob = lifecycleScope.launch {
             val prefs = ReadAloudService.settings(this@ReaderActivity)
             val start = if (prefs.contains(selected.id)) null else
-                epub?.visiblePassage() ?: fixedScroll?.currentLocator?.value ?: PdfSpeech.locator(page)
+                epub?.visiblePassage() ?: epubScroll?.visiblePassage() ?: PdfSpeech.locator(page)
             ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
         }
     }
@@ -1027,7 +964,7 @@ class ReaderActivity : FragmentActivity() {
                         }
                     } else if (ready && opened != null) {
                         ChaptersButton(opened, readingLocation) { link ->
-                            if (fragment != null) fragment.go(link) else fixedScroll?.go(link)
+                            if (fragment != null) fragment.go(link) else epubScroll?.go(link)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -1042,7 +979,7 @@ class ReaderActivity : FragmentActivity() {
 
     override fun onDestroy() {
         pdf?.recycle()
-        fixedScroll?.let {
+        epubScroll?.let {
             container.removeView(it)
             it.release()
         }

@@ -24,17 +24,20 @@ import org.readium.r2.shared.InternalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.epub.EpubLayout
+import org.readium.r2.shared.publication.presentation.presentation
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.data.asInputStream
 import org.readium.r2.shared.util.http.HttpHeaders
 
 @OptIn(ExperimentalReadiumApi::class)
 @SuppressLint("SetJavaScriptEnabled")
-internal class FixedEpubScrollView(
+internal class EpubScrollView(
     context: Context,
     private val publication: Publication,
     initial: Locator?,
     private val speechScript: String,
+    appearance: Appearance,
     private val onTap: (Locator?) -> Unit,
     private val onReady: () -> Unit,
 ) : WebView(context) {
@@ -47,20 +50,22 @@ internal class FixedEpubScrollView(
     }
 
     private val spine = publication.readingOrder
+    val fixedLayout = publication.metadata.presentation.layout == EpubLayout.FIXED
     private val initialPage = indexOf(initial?.href).coerceAtLeast(0)
-    private val position = MutableStateFlow(locatorAt(initialPage))
+    private val position = MutableStateFlow(initial?.takeIf { indexOf(it.href) >= 0 } ?: locatorAt(initialPage))
     val currentLocator = position.asStateFlow()
     private var channel: WebMessagePort? = null
-    private var pendingDestination = destination(initialPage, initial?.locations?.fragments?.firstOrNull())
+    private var pendingDestination = destination(initialPage, initial)
+    private var pageStyle = pageStyle(appearance)
     private var pendingSpeech: Any = JSONObject.NULL
     private val document = """<!doctype html>
         <html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
-            html { background: #fff; overflow-anchor: none; }
+            html { background: #fff; overflow-anchor: none; overflow-x: hidden; touch-action: pan-y; }
             body { margin: 0; }
             section { position: relative; overflow: hidden; }
-            section + section { margin-top: 8px; }
+            .fixed section + section { margin-top: 8px; }
             iframe { position: absolute; top: 0; left: 0; transform-origin: top left; border: 0; }
             .speech { position: absolute; inset: 0; pointer-events: none; }
             .speech > div { position: absolute; background: var(--speech-color); }
@@ -95,6 +100,8 @@ internal class FixedEpubScrollView(
                         JSONObject().put("url", BOOK_PATH + link.url().toString().trimStart('/'))
                             .put("title", link.title.orEmpty())
                     }))
+                    .put("fixed", fixedLayout)
+                    .put("style", pageStyle)
                     .put("destination", pendingDestination)
                     .put("speech", pendingSpeech)
                 postWebMessage(WebMessage(config.toString(), arrayOf(ports[1])), Uri.parse(ORIGIN))
@@ -110,25 +117,42 @@ internal class FixedEpubScrollView(
 
     fun go(locator: Locator) {
         val index = indexOf(locator.href)
-        if (index >= 0) go(index, locator.locations.fragments.firstOrNull())
+        if (index >= 0) go(index, destination(index, locator))
     }
 
-    private fun go(index: Int, fragment: String?) {
+    private fun go(index: Int, target: JSONObject) {
         position.value = locatorAt(index)
-        pendingDestination = destination(index, fragment)
+        pendingDestination = target
         send("go", pendingDestination)
     }
 
-    fun decorate(passage: Locator?, color: Int) {
+    fun follow(passage: Locator?, offset: Int, align: Boolean, color: Int) {
+        if (passage == null && pendingSpeech == JSONObject.NULL) return
         pendingSpeech = passage?.let {
             JSONObject().put("page", indexOf(it.href))
                 .put("selector", it.locations["cssSelector"])
                 .put("quote", it.text.highlight)
                 .put("before", it.text.before.orEmpty())
+                .put("offset", offset)
+                .put("align", align)
                 .put("color", "rgba(${Color.red(color)}, ${Color.green(color)}, " +
                     "${Color.blue(color)}, ${SPEECH_HIGHLIGHT_ALPHA / 255f})")
         } ?: JSONObject.NULL
         send("speech", pendingSpeech)
+    }
+
+    fun setAppearance(appearance: Appearance) {
+        val style = pageStyle(appearance)
+        if (style.toString() == pageStyle.toString()) return
+        pageStyle = style
+        send("style", style)
+    }
+
+    suspend fun visiblePassage(): Locator? {
+        if (fixedLayout) return position.value
+        val raw = evaluateSpeechJavascript("window.bookreaderPosition?.()")
+        val message = raw?.takeIf { it.startsWith("{") }?.let(::JSONObject) ?: return position.value
+        return locatorFromPosition(message) ?: position.value
     }
 
     fun release() {
@@ -147,7 +171,7 @@ internal class FixedEpubScrollView(
         val page = message.optInt("page", -1)
         when (message.optString("type")) {
             "ready" -> onReady()
-            "position" -> if (page in spine.indices) position.value = locatorAt(page)
+            "position" -> locatorFromPosition(message)?.let { position.value = it }
             "tap" -> onTap(locatorAt(page)?.let { locator ->
                 sentenceAtHit(publication, locator, message.optJSONObject("hit"))
             })
@@ -158,7 +182,7 @@ internal class FixedEpubScrollView(
     private fun openLink(uri: Uri) {
         val index = indexOf(bookHref(uri))
         if (index >= 0) {
-            go(index, uri.fragment)
+            go(index, JSONObject().put("page", index).put("fragment", uri.fragment))
         } else if (uri.scheme in listOf("https", "http") && uri.host != Uri.parse(ORIGIN).host) {
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -176,8 +200,53 @@ internal class FixedEpubScrollView(
             locator.copy(locations = locator.locations.copy(totalProgression = (index + 1.0) / spine.size))
         }
 
-    private fun destination(index: Int, fragment: String?) =
-        JSONObject().put("page", index).put("fragment", fragment)
+    private fun locatorFromPosition(message: JSONObject): Locator? {
+        val index = message.optInt("page", -1)
+        val base = locatorAt(index) ?: return null
+        if (fixedLayout) return base
+        val progression = message.optDouble("progression", 0.0).coerceIn(0.0, 1.0)
+        val anchor = message.optJSONObject("anchor")
+        val attributes = buildMap {
+            anchor?.optString("selector")?.takeIf(String::isNotEmpty)?.let { put("cssSelector", it) }
+            put("scrollOffset", message.optDouble("offset", 0.0))
+            put("scrollWidth", message.optDouble("width", 0.0))
+            put("scrollFont", message.optInt("font", 0))
+        }
+        return base.copy(
+            locations = base.locations.copy(
+                fragments = listOfNotNull(message.optString("fragment").takeIf(String::isNotEmpty)),
+                progression = progression,
+                totalProgression = (index + progression) / spine.size,
+                otherLocations = attributes,
+            ),
+            text = anchor?.let {
+                Locator.Text(
+                    before = it.optString("before"),
+                    highlight = it.optString("highlight"),
+                    after = it.optString("after"),
+                )
+            } ?: Locator.Text(),
+        )
+    }
+
+    private fun destination(index: Int, locator: Locator?) = JSONObject()
+        .put("page", index)
+        .put("fragment", locator?.locations?.fragments?.firstOrNull())
+        .put("progression", locator?.locations?.progression)
+        .put("selector", locator?.locations?.get("cssSelector"))
+        .put("quote", locator?.text?.highlight)
+        .put("before", locator?.text?.before)
+        .put("offset", locator?.locations?.get("scrollOffset"))
+        .put("width", locator?.locations?.get("scrollWidth"))
+        .put("font", locator?.locations?.get("scrollFont"))
+
+    private fun pageStyle(appearance: Appearance): JSONObject {
+        val theme = appearance.pageTheme(resources.configuration)
+        fun cssColor(color: Int) = "#%06x".format(color and 0xffffff)
+        return JSONObject().put("size", appearance.percent)
+            .put("background", cssColor(theme.backgroundColor))
+            .put("foreground", cssColor(theme.contentColor))
+    }
 
     private fun bookHref(uri: Uri): Url? {
         if (uri.scheme != "https" || uri.host != "bookreader.invalid" || uri.port != -1) return null
@@ -191,7 +260,7 @@ internal class FixedEpubScrollView(
         when (uri.toString()) {
             READER -> return response("text/html", document.byteInputStream(), "UTF-8")
             "$ORIGIN/speech.js" -> return response("application/javascript", speechScript.byteInputStream(), "UTF-8")
-            "$ORIGIN/reader.js" -> return response("application/javascript", resources.openRawResource(R.raw.fixed_epub_scroll), "UTF-8")
+            "$ORIGIN/reader.js" -> return response("application/javascript", resources.openRawResource(R.raw.epub_scroll), "UTF-8")
         }
         val href = bookHref(uri)
         val type = href?.let { publication.linkWithHref(it)?.mediaType }?.toString()
