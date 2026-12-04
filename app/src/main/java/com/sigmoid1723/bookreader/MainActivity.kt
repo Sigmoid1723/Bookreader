@@ -415,13 +415,25 @@ private fun LibraryScreen(
                         Text("Files you open from a file manager appear here.",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
+                    if (selection != null) {
+                        val hasUnselectedBooks = visibleBooks.any { it.id !in selection }
+                        val deselectAll = !hasUnselectedBooks && selection.isNotEmpty()
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Select books", Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    model.selection = if (deselectAll) emptySet() else visibleBooks.map { it.id }.toSet()
+                                },
+                                enabled = !model.importing && !model.removing && (hasUnselectedBooks || deselectAll),
+                            ) { Text(if (deselectAll) "Deselect All" else "Select All") }
+                        }
+                        HorizontalDivider(color = colors.outlineVariant)
+                    }
                     if (sectionBooks.isNotEmpty()) {
-                        if (selection != null && !showRecent) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                Text("Select books")
-                            }
-                            HorizontalDivider(color = colors.outlineVariant)
-                        } else if (!showRecent) {
+                        if (selection == null && !showRecent) {
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") },

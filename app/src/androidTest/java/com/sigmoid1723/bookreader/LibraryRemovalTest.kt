@@ -54,6 +54,14 @@ class LibraryRemovalTest {
             ActivityScenario.launch(MainActivity::class.java).use { scene ->
                 control("Select").click()
                 control("0 selected")
+                val shelfCount = runBlocking { library.books.observeBooks().first().count { it.imported } }
+                assertFalse(device.hasObject(By.text("Deselect All")))
+                control("Select All").click()
+                control("$shelfCount selected")
+                assertTrue(device.wait(Until.gone(By.text("Select All")), 10_000))
+                control("Deselect All").click()
+                control("0 selected")
+                control("Select All")
                 device.pressBack()
                 control("Select")
 
