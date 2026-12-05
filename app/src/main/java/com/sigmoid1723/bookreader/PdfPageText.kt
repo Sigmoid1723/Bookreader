@@ -31,11 +31,11 @@ internal class PdfPageText(
         return SpeechPassage.sentenceAt(block, text, offset, language)
     }
 
-    fun matchBounds(position: PdfSearchPosition): RectF? {
-        val paragraph = blocks.getOrNull(position.paragraph) ?: return null
+    fun matchBounds(position: PdfSearchPosition): List<RectF> {
+        val paragraph = blocks.getOrNull(position.paragraph) ?: return emptyList()
         val start = paragraph.range.first + paragraph.value.indexOfFirst { !it.isWhitespace() }
         val range = (start + position.range.first)..(start + position.range.last)
-        return bounds.firstOrNull { (glyph, _) -> glyph.first <= range.last && glyph.last >= range.first }?.second
+        return bounds.filter { (glyph, _) -> glyph.first <= range.last && glyph.last >= range.first }.map { it.second }
     }
 
     fun rectangles(locator: Locator): List<RectF> {

@@ -98,12 +98,49 @@ private suspend fun speechScript(script: String, call: String, evaluate: suspend
 }
 
 @OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.goToSearchMatch(
+    script: String, match: Locator, isSelected: () -> Boolean,
+): Locator? {
+    if (currentLocator.value.href != match.href) go(match, animated = false)
+    val target = org.json.JSONObject().put("quote", match.text.highlight).put("before", match.text.before)
+        .put("after", match.text.after).put("occurrence", match.locations["searchOccurrence"])
+    val rtl = overflow.value.readingProgression == ReadingProgression.RTL
+    val path = org.json.JSONObject.quote("/" + android.net.Uri.decode(match.href.toString()).trimStart('/'))
+    val page = kotlinx.coroutines.withTimeoutOrNull(2500) {
+        var result: org.json.JSONObject? = null
+        while (result == null) {
+            if (evaluateJavascript("decodeURI(location.pathname).endsWith($path)") == "true") {
+                result = speechScript(script, "searchPage($target,$rtl)", ::evaluateJavascript)
+                    ?.takeIf { it.startsWith("{") }?.let { org.json.JSONObject(it) }
+            }
+            if (result == null) kotlinx.coroutines.delay(32)
+        }
+        result
+    }
+    if (!isSelected()) return null
+    if (page == null) {
+        go(match, animated = false)
+        return match
+    }
+    go(match.copy(locations = Locator.Locations(progression = page.getDouble("progression")),
+        text = Locator.Text()), animated = false)
+    val text = page.getJSONObject("text")
+    return match.copyWithLocations(otherLocations = match.locations.otherLocations +
+        ("cssSelector" to page.getString("selector"))).copy(text = Locator.Text(
+        before = text.getString("before"),
+        highlight = text.getString("highlight"),
+        after = text.getString("after"),
+    ))
+}
+
+@OptIn(ExperimentalReadiumApi::class)
 internal suspend fun EpubNavigatorFragment.followSentence(
     script: String,
     passage: Locator,
     offset: Int,
     session: Long,
     align: Boolean,
+    canTurnPage: () -> Boolean,
 ) {
     val visible = passage.href == currentLocator.value.href
     val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
@@ -122,7 +159,7 @@ internal suspend fun EpubNavigatorFragment.followSentence(
         speechScript(script, call, web::evaluateSpeechJavascript)
     }
     val progression = result?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: return
-    go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
+    if (canTurnPage()) go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
 }
 
 internal suspend fun WebView.evaluateSpeechJavascript(script: String): String? =

@@ -49,13 +49,15 @@ internal class PdfReadingView(context: Context) : PDFView(context, null) {
         return index + 1 to PointF((docX - page.left) / page.width(), (docY - page.top) / page.height())
     }
 
-    fun jumpToMatch(page: Int, match: RectF) {
+    fun jumpToMatch(page: Int, match: RectF, topInset: Int, bottomInset: Int) {
         val bounds = bounds().getOrNull(page - 1) ?: return
         val x = (bounds.left + match.centerX() * bounds.width()) * zoom
         val y = (bounds.top + match.centerY() * bounds.height()) * zoom
         jumpTo(page - 1, false)
         val targetX = if (x + currentXOffset in 0f..width.toFloat()) currentXOffset else width / 2f - x
-        val targetY = if (y + currentYOffset in 0f..height.toFloat()) currentYOffset else height / 2f - y
+        val bottom = (height - bottomInset).coerceAtLeast(topInset)
+        val targetY = if (y + currentYOffset in topInset.toFloat()..bottom.toFloat()) currentYOffset
+            else (topInset + bottom) / 2f - y
         moveTo(targetX, targetY)
         loadPages()
     }

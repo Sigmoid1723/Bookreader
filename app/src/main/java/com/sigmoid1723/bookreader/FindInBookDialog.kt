@@ -2,14 +2,23 @@ package com.sigmoid1723.bookreader
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,7 +43,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
 @Composable
-internal fun FindInBookDialog(
+internal fun FindInBookControls(
+    showingResults: Boolean,
+    showResults: () -> Unit,
     pdf: Boolean,
     search: (String) -> Flow<List<BookSearchMatch>>,
     openMatch: (BookSearchMatch) -> Unit,
@@ -44,6 +55,45 @@ internal fun FindInBookDialog(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
+    val query = input.trim()
+    var index by remember(query) { mutableIntStateOf(-1) }
+    val matches = remember(query) { mutableStateListOf<BookSearchMatch>() }
+    var searching by remember(query) { mutableStateOf(true) }
+    var failed by remember(query) { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        if (query.isEmpty()) return@LaunchedEffect
+        delay(300)
+        try {
+            search(query).collect { matches.addAll(it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+        searching = false
+    }
+
+    fun select(next: Int) {
+        index = next
+        openMatch(matches[next])
+    }
+
+    if (!showingResults) {
+        BackHandler(onBack = dismiss)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { select(index - 1) }, enabled = index > 0) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous match")
+            }
+            Text("${index + 1} of ${matches.size}")
+            IconButton(onClick = { select(index + 1) }, enabled = index + 1 < matches.size) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next match")
+            }
+            TextButton(onClick = showResults) { Text("Results") }
+            IconButton(onClick = dismiss) { Icon(Icons.Default.Close, "Close search") }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Find in book") },
@@ -58,10 +108,9 @@ internal fun FindInBookDialog(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                 )
-                LaunchedEffect(focus) { focus.requestFocus() }
-                val query = input.trim()
-                if (query.isNotEmpty()) key(query) {
-                    SearchResults(query, pdf, search, openMatch)
+                LaunchedEffect(focus) { if (index < 0) focus.requestFocus() }
+                if (query.isNotEmpty()) {
+                    SearchResults(pdf, matches, searching, failed, index, ::select)
                 }
             }
         },
@@ -71,26 +120,13 @@ internal fun FindInBookDialog(
 
 @Composable
 private fun SearchResults(
-    query: String,
     pdf: Boolean,
-    search: (String) -> Flow<List<BookSearchMatch>>,
-    openMatch: (BookSearchMatch) -> Unit,
+    matches: List<BookSearchMatch>,
+    searching: Boolean,
+    failed: Boolean,
+    selectedIndex: Int,
+    select: (Int) -> Unit,
 ) {
-    val matches = remember { mutableStateListOf<BookSearchMatch>() }
-    var searching by remember { mutableStateOf(true) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(query) {
-        delay(300)
-        try {
-            search(query).collect { matches.addAll(it) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-        }
-        searching = false
-    }
-
     when {
         searching -> {
             Text("Searching…")
@@ -100,9 +136,11 @@ private fun SearchResults(
         matches.isEmpty() -> Text(if (pdf) "No matches in selectable text." else "No matches.")
     }
     if (matches.isNotEmpty()) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-            items(matches) { match ->
-                Column(Modifier.fillMaxWidth().clickable { openMatch(match) }.padding(vertical = 12.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(selectedIndex.coerceAtLeast(0))) {
+            itemsIndexed(matches) { index, match ->
+                Column(Modifier.fillMaxWidth().clickable { select(index) }.padding(vertical = 12.dp)) {
+                    if (index == selectedIndex) Text("Current match", style = MaterialTheme.typography.labelMedium)
                     match.locator.title?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.labelMedium)
                     }

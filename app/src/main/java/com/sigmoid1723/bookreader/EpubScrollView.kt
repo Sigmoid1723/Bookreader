@@ -67,8 +67,8 @@ internal class EpubScrollView(
             section { position: relative; overflow: hidden; }
             .fixed section + section { margin-top: 8px; }
             iframe { position: absolute; top: 0; left: 0; transform-origin: top left; border: 0; }
-            .speech { position: absolute; inset: 0; pointer-events: none; }
-            .speech > div { position: absolute; background: var(--speech-color); }
+            .speech, .search-match { position: absolute; inset: 0; pointer-events: none; }
+            .speech > div, .search-match > div { position: absolute; background: var(--speech-color); }
         </style>
         <script defer src="/speech.js"></script><script defer src="/reader.js"></script>
         </head><body></body></html>
@@ -124,6 +124,12 @@ internal class EpubScrollView(
         position.value = locatorAt(index)
         pendingDestination = target
         send("go", pendingDestination)
+    }
+
+    fun showSearch(active: Boolean, locator: Locator?) {
+        val value = JSONObject().put("active", active)
+        locator?.let { value.put("match", destination(indexOf(it.href), it)) }
+        send("search", value)
     }
 
     fun follow(passage: Locator?, offset: Int, align: Boolean, color: Int) {
@@ -235,8 +241,10 @@ internal class EpubScrollView(
         .put("fragment", locator?.locations?.fragments?.firstOrNull())
         .put("progression", locator?.locations?.progression)
         .put("selector", locator?.locations?.get("cssSelector"))
+        .put("occurrence", locator?.locations?.get("searchOccurrence"))
         .put("quote", locator?.text?.highlight)
         .put("before", locator?.text?.before)
+        .put("after", locator?.text?.after)
         .put("offset", locator?.locations?.get("scrollOffset"))
         .put("width", locator?.locations?.get("scrollWidth"))
         .put("font", locator?.locations?.get("scrollFont"))

@@ -9,6 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.SearchService
@@ -21,17 +22,31 @@ internal data class BookSearchMatch(
 
 internal data class PdfSearchPosition(val page: Int, val paragraph: Int, val range: IntRange)
 
+private fun Link.flattenForSearch(): List<Link> =
+    listOf(this) + children.flatMap { it.flattenForSearch() }
+
 @OptIn(ExperimentalReadiumApi::class)
 internal fun searchPublication(publication: Publication, query: String) = flow {
+    val sectionNames = publication.tableOfContents.flatMap { it.flattenForSearch() }
+        .asReversed().associate { it.url().removeFragment() to it.title }
+    val spine = publication.readingOrder.mapIndexed { index, link -> link.url().removeFragment() to "Section ${index + 1}" }.toMap()
     val iterator = publication.search(query, SearchService.Options(caseSensitive = false))
         ?: throw IOException("Search is unavailable for this book.")
+    val occurrences = mutableMapOf<Pair<org.readium.r2.shared.util.Url, String>, Int>()
     try {
         while (true) {
             currentCoroutineContext().ensureActive()
             val next = iterator.next()
             if (next.isFailure) throw IOException("Could not search this book.")
             val matches = next.getOrNull() ?: break
-            if (matches.locators.isNotEmpty()) emit(matches.locators.map { BookSearchMatch(it) })
+            if (matches.locators.isNotEmpty()) emit(matches.locators.map { locator ->
+                val href = locator.href.removeFragment()
+                val key = href to locator.text.highlight.orEmpty()
+                val occurrence = occurrences.getOrDefault(key, 0)
+                occurrences[key] = occurrence + 1
+                BookSearchMatch(locator.copyWithLocations(otherLocations = locator.locations.otherLocations +
+                    ("searchOccurrence" to occurrence)).copy(title = sectionNames[href] ?: locator.title ?: spine[href]))
+            })
         }
     } finally {
         iterator.close()

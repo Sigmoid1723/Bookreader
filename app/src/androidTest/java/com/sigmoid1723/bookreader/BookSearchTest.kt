@@ -16,6 +16,8 @@ import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,18 +36,28 @@ class BookSearchTest {
             val start = runBlocking {
                 val publication = app.library.open(book)
                 try {
-                    requireNotNull(publication.locatorFromLink(publication.readingOrder.first())).toJSON().toString()
+                    requireNotNull(publication.locatorFromLink(publication.readingOrder.first()))
                 } finally {
                     publication.close()
                 }
             }
             for (mode in ReadingMode.entries) {
                 Appearance(textMode = mode).save(app)
-                runBlocking { app.library.books.savePosition(book.id, start, 0.0) }
+                runBlocking { app.library.books.savePosition(book.id, start.toJSON().toString(), 0.0) }
                 open(book).use { reader ->
-                    find("berth 29,")
-                    clickSnippet("At berth 29, the tide")
-                    assertTrue("Matching paragraph is visible in $mode", awaitVisibleBerth(reader))
+                    try {
+                        revealReaderControls(device)
+                        reader.onActivity {
+                            ReadAloudService.send(it, book.id, SpeechCommand.START, start)
+                        }
+                        awaitSpeech(book, SpeechStatus.PLAYING)
+                        find("berth 29,")
+                        clickSnippet("At berth 29, the tide")
+                        assertTrue("Matching paragraph and highlight are visible in $mode", awaitVisibleBerth(reader))
+                        assertTrue(ReadAloudService.state.value.status == SpeechStatus.PLAYING)
+                    } finally {
+                        reader.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.STOP) }
+                    }
                 }
             }
         } finally {
@@ -73,15 +85,116 @@ class BookSearchTest {
     }
 
     @Test fun pdfResultOpensItsPageAndScansHaveNoSelectableMatches() {
-        open(fixture("river-survey.pdf")).use {
-            find("final marker")
-            clickSnippet("The final marker")
-            assertTrue(device.wait(Until.hasObject(By.text("3 / 3")), 15_000))
+        val pdf = fixture("river-survey.pdf")
+        runBlocking { app.library.books.savePosition(pdf.id, "1", 1.0 / 3) }
+        open(pdf).use { reader ->
+            try {
+                revealReaderControls(device)
+                reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.START, PdfSpeech.locator(1)) }
+                awaitSpeech(pdf, SpeechStatus.PLAYING)
+                control(By.desc("Pause")).click()
+                val passage = awaitSpeech(pdf, SpeechStatus.PAUSED).passage
+                find("final marker")
+                clickSnippet("The final marker")
+                control(By.text("3 / 3"))
+                control(By.desc("Close search")).click()
+                control(By.text("1 / 3"))
+                assertTrue(ReadAloudService.state.value.status == SpeechStatus.PAUSED)
+                assertTrue(ReadAloudService.state.value.passage == passage)
+            } finally {
+                reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.STOP) }
+            }
         }
         open(fixture("scan.pdf")).use {
             find("river")
             assertTrue(device.wait(Until.hasObject(By.text("No matches in selectable text.")), 15_000))
         }
+    }
+
+    @Test fun searchBrowsingKeepsPlayingAndPausedNarrationAtItsPassage() {
+        val file = File(app.cacheDir, "search-and-listen.txt")
+        file.writeText((1..80).joinToString("") { "Listen to the river outside station $it.\n" } +
+            "Listen to the river and the wind. ".repeat(1000) +
+            "\nFirst amber lantern.\n" + "An intervening page of field notes.\n".repeat(180) + "Second amber lantern.")
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        val first = runBlocking {
+            val publication = app.library.open(book)
+            try { requireNotNull(publication.locatorFromLink(publication.readingOrder.first())) }
+            finally { publication.close() }
+        }
+        open(book).use { reader ->
+            try {
+                revealReaderControls(device)
+                reader.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START, first) }
+                awaitSpeech(book, SpeechStatus.PLAYING)
+                find("amber lantern")
+                clickSnippet("First amber lantern")
+                control(By.text("1 of 2"))
+                assertTxtMatchVisible(reader, "First amber lantern.")
+                control(By.desc("Next match")).click()
+                control(By.text("2 of 2"))
+                assertTxtMatchVisible(reader, "Second amber lantern.")
+                val playing = awaitSpeech(book, SpeechStatus.PLAYING)
+                assertTrue(playing.passage?.href == first.href)
+                val advanced = runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(18_000) {
+                        ReadAloudService.state.first {
+                            it.bookId == book.id && it.status == SpeechStatus.PLAYING &&
+                                it.passage?.href == first.href &&
+                                (it.passage != playing.passage || it.wordOffset != playing.wordOffset)
+                        }
+                    }
+                }
+                assertTrue("Narration advances with the second search match open", advanced != null)
+                assertTxtMatchVisible(reader, "Second amber lantern.")
+                control(By.desc("Close search")).click()
+                awaitSavedHref(book, first.href.toString())
+                assertTrue(ReadAloudService.state.value.status == SpeechStatus.PLAYING)
+                control(By.desc("Pause")).click()
+                val paused = awaitSpeech(book, SpeechStatus.PAUSED)
+                find("amber lantern")
+                clickSnippet("Second amber lantern")
+                control(By.desc("Previous match")).click()
+                control(By.text("1 of 2"))
+                assertTxtMatchVisible(reader, "First amber lantern.")
+                control(By.text("Results")).click()
+                control(By.text("Current match"))
+                assertTrue(control(By.clazz("android.widget.EditText")).text.contains("amber lantern"))
+                clickSnippet("Second amber lantern")
+                assertTxtMatchVisible(reader, "Second amber lantern.")
+                control(By.desc("Close search")).click()
+                assertTrue(ReadAloudService.state.value.status == SpeechStatus.PAUSED)
+                assertTrue(ReadAloudService.state.value.passage == paused.passage)
+                awaitSavedHref(book, first.href.toString())
+            } finally {
+                reader.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.STOP) }
+            }
+        }
+    }
+
+    @Test fun tappingResultHighlightsTheChosenOccurrenceWithinOneParagraph() {
+        val text = "The watchman lit an amber lantern. The sailor doused an amber lantern."
+        val file = File(app.cacheDir, "adjacent-search-results.txt").apply { writeText(text) }
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        open(book).use { reader ->
+            find("amber lantern")
+            val snippets = By.text(Pattern.compile(".*amber lantern.*", Pattern.DOTALL)).clazz("android.widget.TextView")
+            assertTrue(device.wait(Until.hasObject(snippets), 15_000))
+            val results = device.findObjects(snippets)
+            assertTrue("Both result snippets are visible", results.size == 2)
+            results.first().click()
+            control(By.text("1 of 2"))
+            assertTxtMatchVisible(reader, text, text.indexOf("amber lantern"))
+            control(By.text("Results")).click()
+            control(By.text("Current match"))
+            device.findObjects(snippets).last().click()
+            control(By.text("2 of 2"))
+            assertTxtMatchVisible(reader, text, text.lastIndexOf("amber lantern"))
+        }
+    }
+
+    private fun awaitSpeech(book: Book, status: SpeechStatus) = runBlocking {
+        withTimeout(20_000) { ReadAloudService.state.first { it.bookId == book.id && it.status == status && it.passage != null } }
     }
 
     private fun fixture(name: String): Book {
@@ -105,6 +218,51 @@ class BookSearchTest {
     private fun clickSnippet(quote: String) =
         control(By.text(Pattern.compile(".*${Pattern.quote(quote)}.*", Pattern.DOTALL))).click()
 
+    private fun awaitSavedHref(book: Book, href: String) {
+        val returned = runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(12_000) {
+                while (app.library.books.find(book.id)?.locator?.contains(href) != true)
+                    kotlinx.coroutines.delay(100)
+                true
+            }
+        }
+        assertTrue("Closing search returns to $href", returned == true)
+    }
+
+    private fun assertTxtMatchVisible(
+        reader: ActivityScenario<ReaderActivity>, phrase: String, offset: Int = phrase.indexOf("amber lantern"),
+    ) {
+        val script = """
+            (() => {
+                const p = [...document.querySelectorAll('p')].find(el => el.textContent === ${org.json.JSONObject.quote(phrase)});
+                if (!p) return false;
+                const range = document.createRange();
+                range.setStart(p.firstChild, $offset);
+                range.setEnd(p.firstChild, $offset + 'amber lantern'.length);
+                const r = range.getClientRects()[0];
+                if (!r || r.width <= 0 || r.left < 0 || r.left >= innerWidth || r.top < 0 || r.top >= innerHeight) return false;
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                return !document.querySelector('[data-group=speech] [data-writing-mode]') &&
+                    [...document.querySelectorAll('[data-group=search] [data-writing-mode]')].some(el => {
+                        const highlight = el.getBoundingClientRect();
+                        return x >= highlight.left && x <= highlight.right && y >= highlight.top && y <= highlight.bottom;
+                    });
+            })()
+        """.trimIndent()
+        val shown = AtomicBoolean(false)
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (!shown.get() && SystemClock.elapsedRealtime() < deadline) {
+            reader.onActivity { activity ->
+                val host = activity.findViewById<ViewGroup>(android.R.id.content)
+                host.descendants.filterIsInstance<WebView>().filter { it.isShown }.forEach { view ->
+                    view.evaluateJavascript(script) { if (it == "true") shown.set(true) }
+                }
+            }
+            if (!shown.get()) SystemClock.sleep(100)
+        }
+        assertTrue("Highlighted occurrence at offset $offset in $phrase", shown.get())
+    }
+
     private fun awaitVisibleBerth(reader: ActivityScenario<ReaderActivity>): Boolean {
         val found = AtomicBoolean(false)
         val deadline = SystemClock.elapsedRealtime() + 15_000
@@ -122,7 +280,9 @@ class BookSearchTest {
                     const y = rect.top + (frame?.top || 0);
                     return rect.width > 0 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
                 };
-                return inView(document) || frames.some(frame => inView(frame.contentDocument, frame.getBoundingClientRect()));
+                return (inView(document) && !!document.querySelector('[data-group=search] [data-writing-mode]')) ||
+                    frames.some(frame => inView(frame.contentDocument, frame.getBoundingClientRect()) &&
+                        !!frame.parentElement.querySelector('.search-match div'));
             })()
         """.trimIndent()
         while (SystemClock.elapsedRealtime() < deadline && !found.get()) {

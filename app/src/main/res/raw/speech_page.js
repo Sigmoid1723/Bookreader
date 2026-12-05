@@ -147,9 +147,12 @@ function createBookreaderSpeech(window, document) {
             if (start < 0) return null;
             cached = {block, quote, before, index, start};
         }
-        const {nodes, offsets} = cached.index;
         const start = word == null ? cached.start : cached.start + Math.min(Math.max(word, 0), quote.length - 1);
-        const rawStart = offsets[start], rawEnd = offsets[word == null ? start + quote.length - 1 : start];
+        return indexedRange(cached.index, start, word == null ? quote.length : 1);
+    }
+
+    function indexedRange({nodes, offsets}, start, length) {
+        const rawStart = offsets[start], rawEnd = offsets[start + length - 1];
         const first = nodes.find(n => rawStart >= n.start && rawStart < n.start + n.node.length);
         const last = nodes.find(n => rawEnd >= n.start && rawEnd < n.start + n.node.length);
         if (!first || !last) return null;
@@ -157,6 +160,68 @@ function createBookreaderSpeech(window, document) {
         range.setStart(first.node, rawStart - first.start);
         range.setEnd(last.node, rawEnd - last.start + 1);
         return range;
+    }
+
+    function searchRange(target) {
+        const body = document.body || document.documentElement;
+        if (!target.quote || !body) return null;
+        const index = indexText(body);
+        const quote = target.quote;
+        const before = target.before?.trimEnd();
+        const after = target.after?.trimStart();
+        let occurrence = 0;
+        let orderedStart = -1;
+        let contextStart = -1;
+        let contextScore = 0;
+        let tied = false;
+        for (let start = index.text.indexOf(quote); start >= 0;
+            start = index.text.indexOf(quote, start + quote.length)) {
+            if (occurrence++ === target.occurrence) orderedStart = start;
+            const matchesBefore = before && index.text.slice(Math.max(0, start - before.length - 1), start).trimEnd().endsWith(before);
+            const matchesAfter = after && index.text.slice(start + quote.length, start + quote.length + after.length + 1).trimStart().startsWith(after);
+            const score = Number(Boolean(matchesBefore)) + Number(Boolean(matchesAfter));
+            if (score > contextScore) {
+                contextStart = start;
+                contextScore = score;
+                tied = false;
+            } else if (score === contextScore) {
+                tied = true;
+            }
+        }
+        const start = contextScore > 0 && !tied ? contextStart : orderedStart;
+        return start < 0 ? null : indexedRange(index, start, quote.length);
+    }
+
+    function searchPage(target, rtl) {
+        const range = searchRange(target);
+        const rect = range?.getClientRects()[0];
+        if (!rect || !innerWidth) return null;
+        const node = range.commonAncestorContainer;
+        const block = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        const scroller = document.scrollingElement;
+        const count = Math.max(1, Math.round(scroller.scrollWidth / innerWidth));
+        const column = Math.floor((scrollX + rect.left + rect.width / 2) / innerWidth);
+        const fromRight = scrollX < 0 || window.getComputedStyle(scroller).direction === "rtl";
+        const index = fromRight ? count - 1 + column : column;
+        // The search snippet spans the chapter. Readium resolves a decoration inside
+        // this element, so supply context from the exact DOM range within that element.
+        const prefix = range.cloneRange();
+        prefix.selectNodeContents(block);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        const suffix = range.cloneRange();
+        suffix.selectNodeContents(block);
+        suffix.setStart(range.endContainer, range.endOffset);
+        const quote = range.toString();
+        const before = prefix.toString();
+        return {
+            selector: selectorFor(block),
+            text: {
+                highlight: quote,
+                before: before.includes(quote) ? before : before.slice(-80),
+                after: suffix.toString().slice(0, 80),
+            },
+            progression: Math.max(0, Math.min(1, (rtl ? count - 1 - index : index) / count)),
+        };
     }
 
     function sentenceRects(selector, quote, before) {
@@ -190,5 +255,5 @@ function createBookreaderSpeech(window, document) {
         return (rtl ? count - 1 - index : index) / count;
     }
 
-    return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects};
+    return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects, searchRange, searchPage};
 }

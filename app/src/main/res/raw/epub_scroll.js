@@ -2,6 +2,7 @@
     const pages = [];
     let channel;
     let speech;
+    let search = {};
     let fixed;
     let style;
     let ready = false;
@@ -117,20 +118,31 @@
     }
 
     function renderSpeech(page, force = false) {
-        const details = page.index === speech?.page ? speech : null;
+        const details = !search.active && page.index === speech?.page ? speech : null;
         const key = details && JSON.stringify([details.selector, details.quote, details.before, details.color]);
         if (!force && page.speechKey === key) return;
         page.speechKey = key;
         page.highlight.replaceChildren();
         if (!details || !page.tools) return;
         page.highlight.style.setProperty("--speech-color", details.color);
-        const rects = page.tools.sentenceRects(details.selector, details.quote, details.before);
+        drawQuote(page, page.highlight, details);
+    }
+
+    function renderSearch(page) {
+        page.searchHighlight.replaceChildren();
+        if (page.tools && search.match?.page === page.index)
+            drawQuote(page, page.searchHighlight, search.match);
+    }
+
+    function drawQuote(page, layer, details) {
+        const rects = details.occurrence != null ? page.tools.searchRange(details)?.getClientRects() || []
+            : page.tools.sentenceRects(details.selector, details.quote, details.before);
         const scale = fixed ? width / page.width : 1;
         for (const rect of rects) {
             const box = document.createElement("div");
             Object.assign(box.style, {left: rect.left * scale + "px", top: rect.top * scale + "px",
                 width: rect.width * scale + "px", height: rect.height * scale + "px"});
-            page.highlight.append(box);
+            layer.append(box);
         }
     }
 
@@ -138,13 +150,14 @@
         const doc = page.frame?.contentDocument;
         const fragment = target.fragment &&
             (doc?.getElementById(target.fragment) || doc?.getElementsByName?.(target.fragment)?.[0]);
-        const quote = target.quote && page.tools?.sentenceRange(target.selector, target.quote, target.before);
+        const quote = target.occurrence != null ? page.tools?.searchRange(target)
+            : target.quote && page.tools?.sentenceRange(target.selector, target.quote, target.before);
         const element = !fragment && target.selector && queryAnchor(doc, target.selector);
         const scale = fixed ? width / page.width : 1;
         let offset = 0;
         if (fragment) offset = fragment.getBoundingClientRect().top * scale;
         else if (!fixed && target.width === width && target.font === style.size) offset = target.offset;
-        else if (quote) offset = quote.getBoundingClientRect().top * scale;
+        else if (quote) offset = quote.getBoundingClientRect().top * scale - (search.active ? innerHeight * 0.4 : 0);
         else if (element) offset = element.getBoundingClientRect().top * scale;
         else if (!fixed) offset = (target.progression || 0) * page.height;
         scrollTo(0, topOf(page) + (Number.isFinite(offset) ? offset : 0));
@@ -157,7 +170,7 @@
     }
 
     function followSpeech(alignSpeech) {
-        if (!speech) {
+        if (search.active || !speech) {
             spoken = null;
             return;
         }
@@ -215,6 +228,7 @@
                         if (page.frame !== frame) return;
                         measure(page);
                         renderSpeech(page, true);
+                        renderSearch(page);
                         schedule();
                     });
                     page.observer.observe(doc.body);
@@ -232,6 +246,7 @@
                 }
             });
             renderSpeech(page, true);
+            renderSearch(page);
             finishNavigation(page);
             schedule();
         });
@@ -259,6 +274,7 @@
             page.frame = null;
             page.tools = null;
             page.highlight.replaceChildren();
+            page.searchHighlight.replaceChildren();
             loaded.delete(page);
         }
         if (scrollY !== jumpY) jumpY = undefined;
@@ -302,8 +318,11 @@
             const highlight = document.createElement("div");
             highlight.className = "speech";
             highlight.setAttribute("aria-hidden", "true");
-            section.append(highlight);
-            const page = {...entry, index, section, highlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight};
+            const searchHighlight = highlight.cloneNode();
+            searchHighlight.className = "search-match";
+            searchHighlight.style.setProperty("--speech-color", "rgba(255,179,0,.53)");
+            section.append(highlight, searchHighlight);
+            const page = {...entry, index, section, highlight, searchHighlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight};
             size(page);
             pages.push(page);
             document.body.append(section);
@@ -311,6 +330,15 @@
         channel.onmessage = event => {
             const {type, value} = JSON.parse(event.data);
             if (type === "go") go(value);
+            if (type === "search") {
+                search = value;
+                if (search.active && destination?.narration) destination = null;
+                spoken = null;
+                for (const page of loaded) {
+                    renderSpeech(page);
+                    renderSearch(page);
+                }
+            }
             if (type === "speech") {
                 const previous = speech?.page;
                 speech = value;
@@ -341,6 +369,7 @@
         scrollTo(0, topOf(anchor) + relativeOffset * width);
         if (keepJump) jumpY = scrollY;
         for (const page of loaded) renderSpeech(page, true);
+            renderSearch(page);
         schedule();
     });
 })();

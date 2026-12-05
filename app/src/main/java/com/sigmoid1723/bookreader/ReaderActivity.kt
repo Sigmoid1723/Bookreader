@@ -134,6 +134,11 @@ class ReaderActivity : FragmentActivity() {
     private var switchingReadingMode = false
     private var skipInitialSpeechAlignment = false
     private var speechSpeed by mutableFloatStateOf(1f)
+    private var searchActive by mutableStateOf(false)
+    private var searchSelection by mutableIntStateOf(0)
+    private var searchMatch by mutableStateOf<BookSearchMatch?>(null)
+    private var pdfMatchRects = emptyList<RectF>()
+    private val searchPaint = Paint().apply { color = 0x88ffb300.toInt() }
     private var finding by mutableStateOf(false)
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
@@ -225,6 +230,7 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun updateFullScreen(enabled: Boolean) {
+        if (enabled && searchActive) closeSearch()
         fullScreen = enabled
         updateReaderBackground()
         if (!enabled && !header.isVisible && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -249,6 +255,7 @@ class ReaderActivity : FragmentActivity() {
 
     private fun handleTap(target: suspend () -> Locator?) {
         tapJob?.cancel()
+        if (searchActive) return
         if (!listening) { onPageTap(); return }
         val selected = book ?: return
         tapJob = lifecycleScope.launch {
@@ -294,7 +301,14 @@ class ReaderActivity : FragmentActivity() {
                 .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
                 .nightMode(appearance.invertPdfColors)
                 .onDrawAll { canvas, width, height, index ->
-                    if (index + 1 == highlightedPage) {
+                    if (index + 1 == searchMatch?.pdfMatch?.page) {
+                        val offset = viewer.highlightOffset(index)
+                        for (rect in pdfMatchRects) canvas.drawRect(
+                            offset.x + rect.left * width, rect.top * height,
+                            offset.x + rect.right * width, rect.bottom * height, searchPaint,
+                        )
+                    }
+                    if (!searchActive && index + 1 == highlightedPage) {
                         val offset = viewer.highlightOffset(index)
                         for (rect in highlight) canvas.drawRect(
                             offset.x + rect.left * width, offset.y + rect.top * height,
@@ -434,11 +448,11 @@ class ReaderActivity : FragmentActivity() {
                 speechPageSession++
             }
             epub?.let { reader ->
-                if (passage != null) {
+                if (passage != null && !searchActive) {
                     if (align && passage.href != reader.currentLocator.value.href) {
                         reader.go(passage, animated = false)
                     } else if (publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
-                        reader.followSentence(speechScript, passage, offset, speechPageSession, align = align)
+                        reader.followSentence(speechScript, passage, offset, speechPageSession, align = align) { !searchActive }
                     }
                 }
             }
@@ -450,7 +464,7 @@ class ReaderActivity : FragmentActivity() {
             pdf?.let { viewer ->
                 val spokenPage = passage?.href?.toString()?.removePrefix("page-")?.removeSuffix(".html")?.toIntOrNull()
                 if (spokenPage != null && spokenPage in 1..pages) {
-                    if (align && page != spokenPage) viewer.jumpTo(spokenPage - 1, false)
+                    if (!searchActive && align && page != spokenPage) viewer.jumpTo(spokenPage - 1, false)
                     if (decorated != passage) {
                         highlightedPage = spokenPage
                         highlight = pdfText(selected, spokenPage)?.rectangles(requireNotNull(passage)).orEmpty()
@@ -467,7 +481,7 @@ class ReaderActivity : FragmentActivity() {
 
     private suspend fun updateSpeechDecoration(passage: Locator?, accent: Accent) {
         val color = accent.highlight.toArgb()
-        epub?.applyDecorations(listOfNotNull(passage?.let {
+        epub?.applyDecorations(listOfNotNull(passage?.takeUnless { searchActive }?.let {
             // The resource-specific ID lets Readium clear the previous chapter's decoration.
             Decoration("speech-$speechPageSession", it, Decoration.Style.Highlight(color))
         }), "speech")
@@ -639,6 +653,34 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun closeSearch() {
+        speechPageSession++
+        pdfSearchJump?.cancel()
+        searchMatch = null
+        pdfMatchRects = emptyList()
+        pdf?.invalidate()
+        finding = false
+        searchActive = false
+        val state = ReadAloudService.state.value
+        val selected = book ?: return
+        val passage = state.passage ?: return
+        if (!state.isListeningTo(selected)) return
+        epubScroll?.showSearch(false, null)
+        epubScroll?.go(passage)
+        epubScroll?.follow(passage, state.wordOffset, true, appearance.secondary.highlight.toArgb())
+        epub?.let { reader ->
+            val offset = state.wordOffset.coerceIn(0, (passage.text.highlight.orEmpty().length - 1).coerceAtLeast(0))
+            val quote = passage.text.highlight.orEmpty()
+            val target = if (quote.isEmpty()) passage else passage.copy(text = Locator.Text(
+                before = passage.text.before.orEmpty() + quote.take(offset),
+                highlight = quote.drop(offset).take(32), after = quote.drop(offset + 32) + passage.text.after.orEmpty()))
+            reader.go(target, animated = false)
+        }
+        passage.href.toString().removePrefix("page-").removeSuffix(".html").toIntOrNull()?.let { number ->
+            pdf?.jumpTo(number - 1, false)
+        }
+    }
+
     private fun jumpToPdfMatch(selected: Book, position: PdfSearchPosition) {
         val viewer = pdf ?: return
         pdfSearchJump?.cancel()
@@ -647,11 +689,13 @@ class ReaderActivity : FragmentActivity() {
                 try {
                     PdfSpeech.matchBounds(this@ReaderActivity, library.file(selected), position)
                 } catch (_: java.io.IOException) {
-                    null
+                    emptyList()
                 }
             }
-            if (bounds == null) viewer.jumpTo(position.page - 1, false)
-            else viewer.jumpToMatch(position.page, bounds)
+            pdfMatchRects = bounds
+            if (bounds.isEmpty()) viewer.jumpTo(position.page - 1, false)
+            else viewer.jumpToMatch(position.page, bounds.first(), header.height, footer.height)
+            viewer.invalidate()
         }
     }
 
@@ -659,45 +703,73 @@ class ReaderActivity : FragmentActivity() {
     private fun Header() {
         val selected = book
         val opened = publication
-        if (finding && selected != null) {
-            FindInBookDialog(
-                pdf = selected.format == "PDF",
-                search = { query ->
-                    if (opened != null) searchPublication(opened, query)
-                    else searchPdf(this, library.file(selected), query)
-                },
-                openMatch = { match ->
-                    finding = false
-                    if (match.pdfMatch != null) jumpToPdfMatch(selected, match.pdfMatch)
-                    else if (epub != null) epub?.go(match.locator, animated = false)
-                    else epubScroll?.go(match.locator)
-                },
-                dismiss = { finding = false },
-            )
+        LaunchedEffect(searchActive) {
+            updateSpeechDecoration(ReadAloudService.state.value.takeIf {
+                selected != null && it.isListeningTo(selected)
+            }?.passage, appearance.secondary)
+        }
+        LaunchedEffect(searchSelection, searchActive) {
+            val selection = searchSelection
+            val locator = searchMatch?.locator
+            epub?.let { reader ->
+                val anchor = locator?.let {
+                    if (opened?.metadata?.presentation?.layout == EpubLayout.FIXED) {
+                        reader.go(it, animated = false)
+                        it
+                    } else reader.goToSearchMatch(speechScript, it) { searchActive && selection == searchSelection }
+                }
+                reader.applyDecorations(listOfNotNull(anchor?.let {
+                    Decoration("search-${it.href}-${it.locations.progression}", it, Decoration.Style.Highlight(Color.rgb(255, 179, 0)))
+                }), "search")
+            }
+            epubScroll?.showSearch(searchActive, locator)
         }
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { finish() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to library")
-                }
-                Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
-                    fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (ready) {
-                    IconButton(onClick = {
-                        pdfSearchJump?.cancel()
-                        finding = true
-                    }) {
-                        Icon(Icons.Default.Search, "Find in book")
+            if (!searchActive || finding) {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { finish() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to library")
                     }
-                    AppearanceButton(appearance, ::changeAppearance,
-                        showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
-                        showPdfInversion = pdf != null, showReadingMode = book?.format == "EPUB")
-                    IconButton(onClick = { updateFullScreen(true) }) {
-                        Icon(painterResource(R.drawable.fullscreen), "Full screen")
+                    Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
+                        fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ready) {
+                        IconButton(onClick = {
+                            tapJob?.cancel()
+                            searchActive = true
+                            finding = true
+                        }) {
+                            Icon(Icons.Default.Search, "Find in book")
+                        }
+                        AppearanceButton(appearance, ::changeAppearance,
+                            showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
+                            showPdfInversion = pdf != null, showReadingMode = book?.format == "EPUB")
+                        IconButton(onClick = { updateFullScreen(true) }) {
+                            Icon(painterResource(R.drawable.fullscreen), "Full screen")
+                        }
                     }
                 }
             }
-            if (ready) book?.let { SpeechControls(it) }
+            if (searchActive && selected != null) {
+                FindInBookControls(
+                    showingResults = finding,
+                    showResults = { finding = true },
+                    pdf = selected.format == "PDF",
+                    search = { query ->
+                        if (opened != null) searchPublication(opened, query)
+                        else searchPdf(this@ReaderActivity, library.file(selected), query)
+                    },
+                    openMatch = { match ->
+                        searchSelection++
+                        searchMatch = match
+                        pdfMatchRects = emptyList()
+                        finding = false
+                        if (match.pdfMatch != null) jumpToPdfMatch(selected, match.pdfMatch)
+                        else epubScroll?.go(match.locator)
+                    },
+                    dismiss = ::closeSearch,
+                )
+            }
+            if (ready && (!searchActive || finding || listening)) book?.let { SpeechControls(it) }
             HorizontalDivider()
             error?.let { Text(it, Modifier.padding(16.dp)) }
         }

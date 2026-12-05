@@ -49,7 +49,7 @@ internal object PdfSpeech {
         }
     }
 
-    fun matchBounds(context: Context, file: File, position: PdfSearchPosition): RectF? =
+    fun matchBounds(context: Context, file: File, position: PdfSearchPosition): List<RectF> =
         document(context, file).use { pdf ->
             checkSearchPermissions(pdf)
             PdfPageTextStripper(collectBounds = true).extract(pdf, position.page - 1).matchBounds(position)
