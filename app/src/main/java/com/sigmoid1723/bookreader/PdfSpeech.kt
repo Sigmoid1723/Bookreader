@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Context
+import android.graphics.RectF
 import android.text.TextUtils
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
@@ -8,6 +9,8 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.*
@@ -33,6 +36,29 @@ internal object PdfSpeech {
     fun layout(context: Context, file: File, page: Int): PdfPageText = document(context, file).use { pdf ->
         checkPermissions(pdf)
         pageText(file, pdf, page - 1, collectBounds = true)
+    }
+
+    suspend fun forEachEmbeddedPage(context: Context, file: File, visit: suspend (Int, List<String>) -> Unit) {
+        document(context, file).use { pdf ->
+            checkSearchPermissions(pdf)
+            for (index in 0 until pdf.numberOfPages) {
+                currentCoroutineContext().ensureActive()
+                val text = PdfPageTextStripper(collectBounds = false).extract(pdf, index)
+                visit(index + 1, text.paragraphs)
+            }
+        }
+    }
+
+    fun matchBounds(context: Context, file: File, position: PdfSearchPosition): RectF? =
+        document(context, file).use { pdf ->
+            checkSearchPermissions(pdf)
+            PdfPageTextStripper(collectBounds = true).extract(pdf, position.page - 1).matchBounds(position)
+        }
+
+    private fun checkSearchPermissions(pdf: PDDocument) {
+        if (!pdf.currentAccessPermission.canExtractContent()) {
+            throw IOException("This PDF restricts text extraction.")
+        }
     }
 
     private fun pageText(file: File, pdf: PDDocument, index: Int, collectBounds: Boolean): PdfPageText {

@@ -9,6 +9,8 @@ Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text book
 3. Use Android Back while the reader controls are visible to return to the library and see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
 4. Reveal the top controls and use the **Read aloud** switch beside the speaker icon to enter full screen and resume your last spoken sentence. If the book has no listening bookmark, narration starts from the visible page. Tap any word on the book page to hear its sentence from the beginning. The reader highlights the spoken sentence. You can browse ahead or back while listening. The reader follows again when narration reaches its next page. Tap the floating **Playback controls** button to pause, resume, jump to the previous or next sentence, or choose a speed from 0.5× to 2×. Drag the button anywhere in the reader to move it. Bookreader remembers where you drop it. Tap **Stop** in the floating menu to stop narration and leave full screen. Android Back reveals the reader controls while narration continues. Use **Full screen** in the toolbar to return to the floating controls. Expand Android’s media notification and tap **Close app** to stop narration, dismiss the notification, and remove Bookreader from Recents. An installed Android speech engine and a voice for the book's language are required.
 
+To search the open book, reveal the reader controls and tap **Find in book**. Enter a word or phrase, then tap a result snippet to jump to the match. Search works offline in EPUB, TXT, and PDFs with selectable text.
+
 TXT books use the filename as the shelf title. Save text as UTF-8 or as UTF-16 with a byte-order mark. Long files are divided into sections for navigation.
 
 Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls** to browse and preview all installed offline voices from your active Android speech engine. Voices have numbered labels and show their language and region. Search by voice number or language. US English voices come first for English books. The list opens before background checks look for voices that produce identical sample audio. The top match for the book is marked **Recommended**. Bookreader remembers a manual choice for that book. Previewing pauses narration. Tap **Resume** to continue.
@@ -53,7 +55,18 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 - [x] **Cloud-backed import.** A PDF selected through Google Drive in the system picker opened on the OPPO. Its app-private copy matched the import digest. With no active network, Bookreader restarted and opened the same PDF from the shelf. The original network settings were restored.
 - [x] **PDF read-aloud.** Extracts one page at a time on-device, uses the EPUB background playback controls, and saves a listening position separately from the visual page. Tests cover single-column text, two-column reading order, skipped illustrations, an image-only document, and resuming playback from the shelf.
 
-### Next feature pass
+### Next features for the Play Store launch
+
+1. [x] **Find in book.** Search EPUB, TXT, and PDFs with selectable text. Tap a result snippet to jump to the match. Revisit search in scanned PDFs after measuring OCR performance on large files.
+2. [ ] **Saved bookmarks.** Save and reopen multiple places in a book. Keep EPUB and TXT bookmarks anchored to the same passage after font-size or layout changes. Save PDF bookmarks by page.
+3. [ ] **Read-aloud sleep timer.** Offer 15, 30, and 60 minutes, plus an end-of-chapter option where chapter boundaries are available. Pause playback with the screen off and save the listening position.
+4. [ ] **Sample book and voice setup.** Include a short public-domain sample so new users can try reading and listening before importing a file. If a compatible offline voice is missing, explain how to install one and offer a shortcut to Android's speech settings.
+
+After these features, review first-time import, search, listening, and resume. Check TalkBack, large files, and screen-off playback performance before preparing the Play Store release.
+
+Candidates for later updates include highlights and notes, more typography controls, collections, backup and restore, and additional formats.
+
+### Completed reader and library features
 
 Items are ordered from quickest to longest by estimated implementation effort.
 
@@ -77,6 +90,8 @@ Items are ordered from quickest to longest by estimated implementation effort.
 9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+With networking disabled on an Android 15 emulator, all three in-book search tests passed. They covered jumping to an EPUB passage in paged and continuous modes, case-insensitive TXT search across sections, and searching selectable PDF text while skipping an image-only scan.
 
 On the physical OPPO CPH2423 running Android 15 with Google's speech engine, three instrumentation tests passed. They verified that floating **Stop** ends narration and leaves full screen, the notification's **Close app** action stops background playback and removes Bookreader from Recents, and narration follows the updated page boundary after a font-size change.
 

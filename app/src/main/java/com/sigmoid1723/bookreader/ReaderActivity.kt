@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -106,6 +107,7 @@ class ReaderActivity : FragmentActivity() {
     private var epubScroll: EpubScrollView? = null
     private var pdf: PdfReadingView? = null
     private var tapJob: Job? = null
+    private var pdfSearchJump: Job? = null
     private var pdfLayout: Pair<Int, PdfPageText>? = null
     private var listening by mutableStateOf(false)
     private var decorated: Locator? = null
@@ -132,6 +134,7 @@ class ReaderActivity : FragmentActivity() {
     private var switchingReadingMode = false
     private var skipInitialSpeechAlignment = false
     private var speechSpeed by mutableFloatStateOf(1f)
+    private var finding by mutableStateOf(false)
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
 
@@ -636,8 +639,42 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun jumpToPdfMatch(selected: Book, position: PdfSearchPosition) {
+        val viewer = pdf ?: return
+        pdfSearchJump?.cancel()
+        pdfSearchJump = lifecycleScope.launch {
+            val bounds = withContext(Dispatchers.IO) {
+                try {
+                    PdfSpeech.matchBounds(this@ReaderActivity, library.file(selected), position)
+                } catch (_: java.io.IOException) {
+                    null
+                }
+            }
+            if (bounds == null) viewer.jumpTo(position.page - 1, false)
+            else viewer.jumpToMatch(position.page, bounds)
+        }
+    }
+
     @Composable
     private fun Header() {
+        val selected = book
+        val opened = publication
+        if (finding && selected != null) {
+            FindInBookDialog(
+                pdf = selected.format == "PDF",
+                search = { query ->
+                    if (opened != null) searchPublication(opened, query)
+                    else searchPdf(this, library.file(selected), query)
+                },
+                openMatch = { match ->
+                    finding = false
+                    if (match.pdfMatch != null) jumpToPdfMatch(selected, match.pdfMatch)
+                    else if (epub != null) epub?.go(match.locator, animated = false)
+                    else epubScroll?.go(match.locator)
+                },
+                dismiss = { finding = false },
+            )
+        }
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { finish() }) {
@@ -646,6 +683,12 @@ class ReaderActivity : FragmentActivity() {
                 Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
                     fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (ready) {
+                    IconButton(onClick = {
+                        pdfSearchJump?.cancel()
+                        finding = true
+                    }) {
+                        Icon(Icons.Default.Search, "Find in book")
+                    }
                     AppearanceButton(appearance, ::changeAppearance,
                         showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
                         showPdfInversion = pdf != null, showReadingMode = book?.format == "EPUB")

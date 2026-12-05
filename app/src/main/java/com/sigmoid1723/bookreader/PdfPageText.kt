@@ -31,6 +31,13 @@ internal class PdfPageText(
         return SpeechPassage.sentenceAt(block, text, offset, language)
     }
 
+    fun matchBounds(position: PdfSearchPosition): RectF? {
+        val paragraph = blocks.getOrNull(position.paragraph) ?: return null
+        val start = paragraph.range.first + paragraph.value.indexOfFirst { !it.isWhitespace() }
+        val range = (start + position.range.first)..(start + position.range.last)
+        return bounds.firstOrNull { (glyph, _) -> glyph.first <= range.last && glyph.last >= range.first }?.second
+    }
+
     fun rectangles(locator: Locator): List<RectF> {
         val selector = locator.locations["cssSelector"] as? String ?: return emptyList()
         val index = selector.substringAfterLast("#p").toIntOrNull() ?: return emptyList()
