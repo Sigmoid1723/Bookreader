@@ -196,12 +196,13 @@ class ReaderActivity : FragmentActivity() {
         setContentView(root)
         applyAppearance(Appearance.load(this))
         skipInitialSpeechAlignment = savedInstanceState?.getBoolean(SWITCHING_READING_MODE) == true
-        updateFullScreen(savedInstanceState?.getBoolean(FULL_SCREEN, true) ?: true)
+        val bookId = intent.getStringExtra(BOOK_ID)
+        updateFullScreen(savedInstanceState?.getBoolean(FULL_SCREEN, true) ?: (bookId != SAMPLE_BOOK_ID))
 
         lifecycleScope.launch {
             var opening: Publication? = null
             try {
-                val selected = intent.getStringExtra(BOOK_ID)?.let { library.books.find(it) }
+                val selected = if (bookId == SAMPLE_BOOK_ID) library.openSample() else bookId?.let { library.books.find(it) }
                     ?: throw IllegalStateException("This book is unavailable.")
                 book = selected
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ReadAloudService.selectBook(this@ReaderActivity, selected)
@@ -215,7 +216,8 @@ class ReaderActivity : FragmentActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = "Could not open this book. Return to the library and import it again."
+                error = if (bookId == SAMPLE_BOOK_ID) "Could not open the sample. Return to the library and try again."
+                    else "Could not open this book. Return to the library and import it again."
                 if (fullScreen) updateFullScreen(false)
             } finally {
                 opening?.close()
@@ -867,10 +869,8 @@ class ReaderActivity : FragmentActivity() {
 
     @Composable
     private fun SpeechControls(selected: Book) {
-        val state by remember(selected.id) { ReadAloudService.state.map {
-            if (it.bookId == selected.id) it.status to it.message else SpeechStatus.IDLE to null
-        }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.IDLE to null)
-        val status = state.first
+        val speech by ReadAloudService.state.collectAsState()
+        val status = if (speech.bookId == selected.id) speech.status else SpeechStatus.IDLE
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
         val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(4.dp)
@@ -882,7 +882,8 @@ class ReaderActivity : FragmentActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(painterResource(R.drawable.speaker), contentDescription = null)
+                if (selected.id == SAMPLE_BOOK_ID && !enabled) Text("Read aloud")
+                else Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(
                     checked = enabled,
                     onCheckedChange = { on -> if (on) startNarration(selected) else stopNarration(selected) },
@@ -920,9 +921,13 @@ class ReaderActivity : FragmentActivity() {
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text("Voice") }
         }
-        if (status == SpeechStatus.ERROR) state.second?.let {
-            Text(it, Modifier.fillMaxWidth().padding(12.dp).background(colors.errorContainer, shape).padding(12.dp),
-                color = colors.onErrorContainer)
+        if (status == SpeechStatus.ERROR) speech.message?.let {
+            Column(Modifier.fillMaxWidth().padding(12.dp).background(colors.errorContainer, shape).padding(12.dp)) {
+                Text(it, color = colors.onErrorContainer)
+                if (speech.needsVoiceSetup) {
+                    TextButton(onClick = { openSpeechSettings() }) { Text("Speech settings") }
+                }
+            }
         }
         if (voiceDialogSource == VoiceDialogSource.TOOLBAR) BookVoiceDialog(selected)
     }

@@ -4,6 +4,8 @@ Bookreader is an Android app for reading DRM-free EPUB, PDF, and plain-text book
 
 ## Read a book
 
+On an empty shelf, tap **Try a sample book** to open *The Lion and the Mouse* offline. The reader opens with **Read aloud** visible. The sample saves your position and stays off both library tabs. Bookreader’s retelling credits Aesop and the public-domain 1919 edition of *The Aesop for Children*, illustrated by Milo Winter. [Library of Congress source](https://read.gov/aesop/007)
+
 1. Tap **Import book** and pick an EPUB, PDF, or TXT file to add it to **Imported** and open the reader. To import several books, touch and hold a file in the system picker, select the other files, then confirm the selection. Bookreader stays on the shelf, adds the valid files, and lists any files it could not import. To go straight to the reader from your Android file manager, select a PDF or EPUB and choose **Open with → Bookreader**. New files opened this way appear in **Recently opened**. Tap **Add to library** there to move a book to **Imported** with its reading progress. Bookreader keeps a private copy and resumes your saved position when you reopen the file.
 2. For EPUB and TXT, open the **Chapters** dropdown to see your current section and jump to another. For PDF, pinch to zoom or tap the page counter to jump.
 3. Use Android Back while the reader controls are visible to return to the library and see your reading progress. Reopening a book restores its EPUB or TXT passage, or its PDF page.
@@ -14,6 +16,8 @@ To search the open book, reveal the reader controls and tap **Find in book**. En
 TXT books use the filename as the shelf title. Save text as UTF-8 or as UTF-16 with a byte-order mark. Long files are divided into sections for navigation.
 
 Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls** to browse and preview all installed offline voices from your active Android speech engine. Voices have numbered labels and show their language and region. Search by voice number or language. US English voices come first for English books. The list opens before background checks look for voices that produce identical sample audio. The top match for the book is marked **Recommended**. Bookreader remembers a manual choice for that book. Previewing pauses narration. Tap **Resume** to continue.
+
+If Android has no compatible offline voice, tap **Speech settings** in the reader. In Android’s **Text-to-speech output** settings, choose a speech engine and use **Install voice data** to download a voice for the book’s language. Return to the reader and try **Read aloud** again.
 
 Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
@@ -64,7 +68,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 1. [x] **Find in book.** Search EPUB, TXT, and PDFs with selectable text. Tap a result snippet to jump to the match. Revisit search in scanned PDFs after measuring OCR performance on large files.
 2. [x] **Saved bookmarks.** Save and reopen multiple places in a book. Keep EPUB and TXT bookmarks anchored to the same passage after font-size or layout changes. Save PDF bookmarks by page.
 3. [x] **Read-aloud sleep timer.** Offer 15, 30, and 60 minutes, plus an end-of-chapter option where chapter boundaries are available. Pause playback with the screen off and save the listening position.
-4. [ ] **Sample book and voice setup.** Include a short public-domain sample so new users can try reading and listening before importing a file. If a compatible offline voice is missing, explain how to install one and offer a shortcut to Android's speech settings.
+4. [x] **Sample book and voice setup.** The empty shelf opens a bundled fable for offline reading and listening. The reader explains how to install a compatible offline voice and links to Android’s speech settings.
 
 After these features, review first-time import, search, listening, and resume. Check TalkBack, large files, and screen-off playback performance before preparing the Play Store release.
 
@@ -96,6 +100,10 @@ Items are ordered from quickest to longest by estimated implementation effort.
 9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+The sample and voice setup passed 12 instrumentation checks on an offline Android 15 emulator. Three checks covered opening and narrating the sample from an empty shelf with eSpeak NG, opening speech settings with speech engines disabled, and opening speech settings when the installed engine had no voice for the book’s language. Nine regressions covered shelf migration, voice selection and preview, EPUB and PDF background playback, and the chapter sleep timer.
+
+The same debug APK passed 11 instrumentation checks on an OPPO CPH2423 running Android 15 with Google’s speech engine. The APK was installed with `adb install -r` and the original install timestamp was preserved. On the existing library, the sample narrated and saved its reading position without changing the shelf rows. An incompatible voice opened Android’s speech settings and the book was still readable on return. Nine regressions covered voice ranking and synthesis, call interruption, library migration, and changing and cancelling the sleep timer.
 
 On an OPPO CPH2423 running Android 15, all three bookmark tests and five search regression tests passed. The bookmark tests covered returning to the same EPUB and TXT passage after font-size and reading-mode changes, and saving, opening, and removing PDF page bookmarks. The database upgrade preserved the existing library.
 

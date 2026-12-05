@@ -249,7 +249,10 @@ class MainActivity : ComponentActivity() {
                         applyAppearance(it)
                     }, onImport = {
                         picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
-                    }, onOpen = ::open)
+                    }, onOpen = ::open, onOpenSample = {
+                        startActivity(Intent(this@MainActivity, ReaderActivity::class.java)
+                            .putExtra(ReaderActivity.BOOK_ID, SAMPLE_BOOK_ID))
+                    })
                 }
                 model.error?.let {
                     AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
@@ -321,6 +324,7 @@ private fun LibraryScreen(
     onAppearance: (Appearance) -> Unit,
     onImport: () -> Unit,
     onOpen: (Book) -> Unit,
+    onOpenSample: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val selection = model.selection
@@ -410,7 +414,8 @@ private fun LibraryScreen(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else if (selection == null && !showRecent &&
                         (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
-                        ReadingPanel(appearance, recent, model.importing, onImport, onOpen)
+                        ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
+                            onOpenSample.takeIf { books.isEmpty() && !searching && !filterByStar })
                     } else if (showRecent && sectionBooks.isEmpty()) {
                         Text("Files you open from a file manager appear here.",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -539,7 +544,14 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean, onImport: () -> Unit, onOpen: (Book) -> Unit) {
+private fun ReadingPanel(
+    appearance: Appearance,
+    book: Book?,
+    importing: Boolean,
+    onImport: () -> Unit,
+    onOpen: (Book) -> Unit,
+    onOpenSample: (() -> Unit)?,
+) {
     val panel = appearance.accent.darkBrand
     val paper = androidx.compose.ui.graphics.Color(0xFFFBFAF6)
     val detail = appearance.secondary.lightBrand
@@ -558,6 +570,12 @@ private fun ReadingPanel(appearance: Appearance, book: Book?, importing: Boolean
                     Icon(Icons.Filled.Add, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (importing) "Importing…" else "Import book")
+                }
+                onOpenSample?.let {
+                    TextButton(onClick = it, enabled = !importing,
+                        colors = ButtonDefaults.textButtonColors(contentColor = paper)) {
+                        Text("Try a sample book")
+                    }
                 }
             }
         } else {

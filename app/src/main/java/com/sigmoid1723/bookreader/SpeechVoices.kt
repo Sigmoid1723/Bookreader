@@ -1,10 +1,13 @@
 package com.sigmoid1723.bookreader
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -33,6 +36,27 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun speechVoiceKey(bookId: String) = "voice:$bookId"
+
+internal fun voiceSetupMessage(language: Locale?): String {
+    val name = language?.displayLanguage?.takeIf { it.isNotBlank() }
+    val voice = if (name == null) "an offline voice for this book’s language" else "an offline $name voice"
+    return "Read-aloud needs $voice. In Android Settings, find Text-to-speech output, choose a speech engine, then use Install voice data. Return here and try Read aloud again."
+}
+
+internal fun Context.openSpeechSettings() {
+    val actions = listOf("com.android.settings.TTS_SETTINGS", TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA,
+        Settings.ACTION_SETTINGS)
+    for (action in actions) {
+        try {
+            startActivity(Intent(action))
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Some Android versions expose only the engine installer or the main settings screen.
+        } catch (_: SecurityException) {
+            // Some devices restrict direct access to their speech settings activity.
+        }
+    }
+}
 
 internal fun TextToSpeech.installedSpeechVoices(): List<Voice> =
     runCatching { voices.orEmpty() }.getOrDefault(emptySet()).filter {
@@ -192,6 +216,7 @@ internal fun SpeechVoiceDialog(
     }
 
     val active = choices.selected ?: recommended
+    val needsSetup = installed != null && active == null
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Read-aloud voice") },
@@ -199,7 +224,7 @@ internal fun SpeechVoiceDialog(
             Column {
                 when {
                     installed == null -> Text("Finding installed voices…", Modifier.padding(vertical = 8.dp))
-                    catalog.isEmpty() -> Text("No installed offline voices.", Modifier.padding(vertical = 8.dp))
+                    catalog.isEmpty() -> Unit
                     else -> {
                         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
                             label = { Text("Search voices") }, singleLine = true)
@@ -222,6 +247,10 @@ internal fun SpeechVoiceDialog(
                             }
                         }
                     }
+                }
+                if (needsSetup) {
+                    Text(voiceSetupMessage(language), Modifier.padding(top = 8.dp))
+                    TextButton(onClick = { onClose(); context.openSpeechSettings() }) { Text("Speech settings") }
                 }
                 message?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
             }

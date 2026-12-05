@@ -31,6 +31,8 @@ import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 
+internal const val SAMPLE_BOOK_ID = "sample-lion-and-mouse"
+
 @Entity(tableName = "books")
 data class Book(
     @PrimaryKey val id: String,
@@ -59,7 +61,7 @@ enum class LibrarySort(val label: String) {
 @Dao
 interface BookDao {
     @Query("""
-        SELECT * FROM books WHERE removed = 0
+        SELECT * FROM books WHERE removed = 0 AND id != '$SAMPLE_BOOK_ID'
         ORDER BY starred DESC,
             CASE WHEN :sort = 'LAST_READ' THEN lastReadAt END DESC,
             CASE WHEN :sort IN ('LAST_READ', 'RECENTLY_ADDED') THEN added END DESC,
@@ -201,6 +203,28 @@ class Library(private val context: Context, val books: BookDao) {
     private val shelfMutex = Mutex()
 
     fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    internal suspend fun openSample(): Book = withContext(Dispatchers.IO) {
+        shelfMutex.withLock {
+            val book = books.find(SAMPLE_BOOK_ID)
+                ?: Book(SAMPLE_BOOK_ID, "The Lion and the Mouse", "Aesop", "EPUB", 0, imported = false)
+            val destination = file(book)
+            if (!destination.isFile) {
+                directory.mkdirs()
+                val temp = File.createTempFile("sample-", ".tmp", directory)
+                try {
+                    context.assets.open("lion-and-mouse.epub").use { source ->
+                        temp.outputStream().use { source.copyTo(it) }
+                    }
+                    if (!temp.renameTo(destination)) throw IOException("Could not prepare the sample book.")
+                } finally {
+                    temp.delete()
+                }
+            }
+            books.insert(book)
+            book
+        }
+    }
 
     suspend fun removeFromShelf(ids: Set<String>) = shelfMutex.withLock {
         books.removeFromShelf(ids.map { BookRemoval(it) })

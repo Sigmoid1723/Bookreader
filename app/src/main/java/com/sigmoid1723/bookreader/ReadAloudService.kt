@@ -63,7 +63,10 @@ internal data class SpeechState(
     val language: Locale? = null,
     val sleepTimer: SleepTimer = SleepTimer.OFF,
     val chapterTimerAvailable: Boolean = false,
+    val needsVoiceSetup: Boolean = false,
 )
+
+private class VoiceSetupRequired(language: Locale?) : IOException(voiceSetupMessage(language))
 
 @OptIn(ExperimentalReadiumApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -261,7 +264,13 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 voices.await()
             }
             val publication = requireNotNull(opened)
-            val bookLocale = publication.metadata.language?.locale
+            val bookLocale = publication.metadata.language?.locale?.takeIf { it.language.isNotEmpty() }
+            val preferred = prefs.getString(speechVoiceKey(id), null)
+            if (installedVoices.isEmpty() ||
+                (bookLocale != null && installedVoices.none { it.name == preferred } &&
+                    rankedSpeechVoices(installedVoices, bookLocale).isEmpty())) {
+                throw VoiceSetupRequired(bookLocale)
+            }
             val voiceSelector = AndroidTtsEngine.VoiceSelector { language, available ->
                 val locale = language?.locale ?: Locale.getDefault()
                 val target = bookLocale?.takeIf {
@@ -294,9 +303,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 otherLocations = initial.locations.otherLocations - SLEEP_WORD_OFFSET)
             val player = factory.createNavigator(this, startPassage, speechPreferences())
                 .getOrElse { error ->
+                    if (error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication) {
+                        throw VoiceSetupRequired(bookLocale)
+                    }
                     val message = when {
-                        error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication ->
-                            "Check that an Android speech engine and voice are installed."
                         book.format == "PDF" ->
                             "No readable text from this page onward. Scan recognition supports Latin-script text."
                         else -> "No readable text at this position."
@@ -454,6 +464,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 notification.cancelAndJoin()
                 val failure = terminal.state as? TtsNavigator.State.Failure
                 if (failure != null) {
+                    when (failure.error.cause) {
+                        is AndroidTtsEngine.Error.LanguageMissingData, AndroidTtsEngine.Error.NotInstalledYet ->
+                            throw VoiceSetupRequired(bookLocale ?: bookLanguage)
+                    }
                     val reason = failure.error.cause?.message ?: failure.error.message
                     throw IOException("Read-aloud stopped. $reason")
                 }
@@ -464,7 +478,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             throw e
         } catch (e: Exception) {
             if (currentRequest == startId) {
-                mutableState.update { it.copy(status = SpeechStatus.ERROR,
+                mutableState.update { it.copy(status = SpeechStatus.ERROR, needsVoiceSetup = e is VoiceSetupRequired,
                     message = (e as? IOException)?.message ?: "Could not start read-aloud.") }
             }
         } finally {
