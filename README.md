@@ -17,6 +17,8 @@ Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls*
 
 Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
 
+While read-aloud is active, open **Sleep timer** from **Playback controls** or the reader toolbar. Choose **15 minutes**, **30 minutes**, or **60 minutes**. Choose **End of chapter** when the EPUB table of contents identifies the next chapter boundary. Open the timer again to change the selection or choose **Off**. The timer pauses narration with the screen off and saves the current word if the speech engine reports word positions. Engines that report only sentence progress resume from the saved sentence.
+
 Use **Appearance** in the library or reader to choose **System**, **Light**, or **Dark**. The mode applies to the shelf, controls, dialogs, and reflowable EPUB and TXT pages. Pick Pine, Indigo, Plum, Walnut, or Slate for both **Primary color** and **Secondary color**. The primary color styles actions and selected options. The secondary color changes the read-aloud highlight and shelf details. The dialog previews both settings before you tap **Apply**.
 
 In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
@@ -61,7 +63,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 
 1. [x] **Find in book.** Search EPUB, TXT, and PDFs with selectable text. Tap a result snippet to jump to the match. Revisit search in scanned PDFs after measuring OCR performance on large files.
 2. [x] **Saved bookmarks.** Save and reopen multiple places in a book. Keep EPUB and TXT bookmarks anchored to the same passage after font-size or layout changes. Save PDF bookmarks by page.
-3. [ ] **Read-aloud sleep timer.** Offer 15, 30, and 60 minutes, plus an end-of-chapter option where chapter boundaries are available. Pause playback with the screen off and save the listening position.
+3. [x] **Read-aloud sleep timer.** Offer 15, 30, and 60 minutes, plus an end-of-chapter option where chapter boundaries are available. Pause playback with the screen off and save the listening position.
 4. [ ] **Sample book and voice setup.** Include a short public-domain sample so new users can try reading and listening before importing a file. If a compatible offline voice is missing, explain how to install one and offer a shortcut to Android's speech settings.
 
 After these features, review first-time import, search, listening, and resume. Check TalkBack, large files, and screen-off playback performance before preparing the Play Store release.
@@ -69,6 +71,8 @@ After these features, review first-time import, search, listening, and resume. C
 Candidates for later updates include highlights and notes, more typography controls, collections, backup and restore, and additional formats.
 
 ### Completed reader and library features
+
+The sleep timer passed ten checks on an Android 15 emulator with eSpeak and six checks on an OPPO CPH2423 running Android 15 with Google speech services. The checks covered timer replacement and cancellation, the cutoff before the next chapter, and holding the saved position with the screen off. Playback resumed from the saved sentence on the emulator and the saved word on the OPPO, including after restarting narration. Tests shortened the countdowns and checked the three production durations separately. The OPPO APK was installed over the existing app with `adb install -r`.
 
 Items are ordered from quickest to longest by estimated implementation effort.
 

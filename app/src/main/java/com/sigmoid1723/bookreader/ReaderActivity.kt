@@ -896,6 +896,7 @@ class ReaderActivity : FragmentActivity() {
                     modifier = Modifier.semantics { contentDescription = playbackLabel(status) },
                 ) { PlaybackIcon(status) }
             }
+            if (enabled) SleepTimerButton(selected, status != SpeechStatus.LOADING)
             var speedOpen by remember { mutableStateOf(false) }
             Box {
                 TextButton(
@@ -933,6 +934,7 @@ class ReaderActivity : FragmentActivity() {
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
+        var choosingTimer by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
         val colors = MaterialTheme.colorScheme
         val controlWidth = 88.dp
@@ -1015,6 +1017,10 @@ class ReaderActivity : FragmentActivity() {
                             Text(speedLabel(speechSpeed))
                             Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
                         }
+                        SleepTimerButton(selected, canNavigate) {
+                            menuOpen = false
+                            choosingTimer = true
+                        }
                         OutlinedButton(
                             enabled = status != SpeechStatus.LOADING,
                             onClick = {
@@ -1035,8 +1041,64 @@ class ReaderActivity : FragmentActivity() {
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Icon(painterResource(R.drawable.close), "Exit full screen") }
             }
+            if (choosingTimer) SleepTimerDialog(selected) { choosingTimer = false }
             if (voiceDialogSource == VoiceDialogSource.PLAYBACK) BookVoiceDialog(selected)
         }
+    }
+
+    @Composable
+    private fun SleepTimerButton(selected: Book, enabled: Boolean, onOpen: (() -> Unit)? = null) {
+        val timer by remember(selected.id) { ReadAloudService.state.map {
+            if (it.bookId == selected.id) it.sleepTimer else SleepTimer.OFF
+        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF)
+        var open by remember { mutableStateOf(false) }
+        IconButton(
+            enabled = enabled,
+            onClick = onOpen ?: { open = true },
+            modifier = Modifier.semantics {
+                contentDescription = "Sleep timer"
+                stateDescription = timer.label
+            },
+        ) {
+            Icon(painterResource(R.drawable.sleep_timer), null, tint = when {
+                !enabled -> LocalContentColor.current
+                timer != SleepTimer.OFF -> MaterialTheme.colorScheme.primary
+                else -> LocalContentColor.current
+            })
+        }
+        if (open) SleepTimerDialog(selected) { open = false }
+    }
+
+    @Composable
+    private fun SleepTimerDialog(selected: Book, onDismiss: () -> Unit) {
+        val settings by remember(selected.id) { ReadAloudService.state.map {
+            if (it.bookId == selected.id) it.sleepTimer to it.chapterTimerAvailable else SleepTimer.OFF to false
+        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to false)
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Sleep timer") },
+            text = {
+                Column {
+                    SleepTimer.entries.filter { it != SleepTimer.CHAPTER || settings.second || settings.first == it }
+                        .forEach { option ->
+                            TextButton(
+                                onClick = {
+                                    ReadAloudService.setSleepTimer(this@ReaderActivity, selected.id, option)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                                    this.selected = settings.first == option
+                                },
+                            ) {
+                                RadioButton(selected = settings.first == option, onClick = null)
+                                Spacer(Modifier.width(12.dp))
+                                Text(option.label, Modifier.weight(1f))
+                            }
+                        }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        )
     }
 
     @Composable
