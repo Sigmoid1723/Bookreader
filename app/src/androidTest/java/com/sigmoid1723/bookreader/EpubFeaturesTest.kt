@@ -790,10 +790,58 @@ class EpubFeaturesTest {
         }
     }
 
-    @Test fun tappingTheSecondTxtSentenceStartsThereAndFollowsOntoNextScreen() {
-        val mode = ReadingMode.PAGED
+    @Test fun tappingTheSecondTxtSentenceStartsThereAndFollowsOntoNextScreen() =
+        checkTxtSentenceTap(ReadingMode.PAGED)
+
+    @Test fun switchingTxtReadingModeKeepsTheLineInsideALongParagraph() {
         val original = Appearance.load(app)
         Appearance(textMode = ReadingMode.CONTINUOUS).save(app)
+        val file = File(app.cacheDir, "Long paragraph for reading modes.txt")
+        val words = (1..350).joinToString(" ") { "Beacon-$it guides the boats along the coast." }
+        val book = try {
+            file.writeText(words)
+            runBlocking { app.library.import(Uri.fromFile(file)) }
+        } finally { file.delete() }
+        val marker = """(() => {
+            const node = document.querySelector('p')?.firstChild;
+            if (!node) return null;
+            const index = node.data.indexOf('Beacon-145');
+            const range = document.createRange();
+            range.setStart(node, index);
+            range.setEnd(node, index + 10);
+            return range.getBoundingClientRect();
+        })()"""
+        try {
+            open(book).use { scene ->
+                revealReaderControls(device)
+                val visible = """
+                    const r = $marker;
+                    return r && r.right > 0 && r.left < innerWidth && r.bottom + frameTop > 0 && r.top + frameTop < innerHeight;
+                """
+                visibleContent(scene, readerContent(ReadingMode.CONTINUOUS, """
+                    const markerRect = $marker;
+                    if (!markerRect) return false;
+                    const target = markerRect.top + frameTop + 2;
+                    if (Math.abs(target) < 1) return true;
+                    window.scrollBy(0, target);
+                    return false;
+                """))
+                tap("Appearance")
+                tap("Paged")
+                tap("Apply")
+                visibleContent(scene, readerContent(ReadingMode.PAGED, "if (scrollX <= 0) return false; $visible"))
+            }
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test fun tappingTheSecondTxtSentenceInContinuousModeFollowsAndHighlightsIt() =
+        checkTxtSentenceTap(ReadingMode.CONTINUOUS)
+
+    private fun checkTxtSentenceTap(mode: ReadingMode) {
+        val original = Appearance.load(app)
+        Appearance(textMode = mode).save(app)
         val prefs = ReadAloudService.settings(app)
         val oldSpeed = prefs.getFloat("speed", 1f)
         val file = File(app.cacheDir, "Lighthouse cursor.txt")
@@ -814,12 +862,12 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 tap("Appearance")
                 control(By.text("Font size"))
-                assertFalse(device.hasObject(By.text("Reading mode")))
+                control(By.text("Reading mode"))
                 tap("Cancel")
                 assertTrue(device.hasObject(By.text(book.title)))
                 assertFalse(device.hasObject(By.text("Library")))
-                visibleContent(scene, "document.body.innerText.includes('The lighthouse keeper')")
-                assertVerticalSwipesKeepPageStill(scene)
+                visibleContent(scene, readerContent(mode, "return document.body.innerText.includes('The lighthouse keeper');"))
+                if (mode == ReadingMode.PAGED) assertVerticalSwipesKeepPageStill(scene)
                 control(By.desc("Read aloud")).click()
                 assertTrue("Read aloud should immediately enter full screen",
                     device.wait(Until.gone(By.desc("Read aloud")), 2_000))

@@ -287,7 +287,7 @@ class ReaderActivity : FragmentActivity() {
             pdf != null || epub != null || epubScroll != null) return
         updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
-            val viewer = PdfReadingView(this)
+            val viewer = PdfReadingView(this, appearance.pdfMode)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
             pdf = viewer
             container.addView(viewer)
@@ -304,8 +304,8 @@ class ReaderActivity : FragmentActivity() {
                     if (index + 1 == searchMatch?.pdfMatch?.page) {
                         val offset = viewer.highlightOffset(index)
                         for (rect in pdfMatchRects) canvas.drawRect(
-                            offset.x + rect.left * width, rect.top * height,
-                            offset.x + rect.right * width, rect.bottom * height, searchPaint,
+                            offset.x + rect.left * width, offset.y + rect.top * height,
+                            offset.x + rect.right * width, offset.y + rect.bottom * height, searchPaint,
                         )
                     }
                     if (!searchActive && index + 1 == highlightedPage) {
@@ -340,7 +340,7 @@ class ReaderActivity : FragmentActivity() {
                 .load()
         } else {
             val opened = publication ?: return
-            val continuous = selected.format == "EPUB" && appearance.textMode == ReadingMode.CONTINUOUS
+            val continuous = appearance.textMode == ReadingMode.CONTINUOUS
             val layout = layoutKey(appearance, continuous)
             val initial = selected.locator?.let { json ->
                 val saved = JSONObject(json)
@@ -630,9 +630,10 @@ class ReaderActivity : FragmentActivity() {
         if (choice == appearance) return
         val selected = book ?: return
         val navigator = epub
-        val changeTextMode = selected.format == "EPUB" && choice.textMode != appearance.textMode
+        val changeTextMode = (navigator != null || epubScroll != null) && choice.textMode != appearance.textMode
         val reflow = (navigator != null || epubScroll?.fixedLayout == false) && choice.percent != appearance.percent
-        if (changeTextMode || reflow) {
+        val repagePdf = pdf != null && choice.pdfMode != appearance.pdfMode
+        if (changeTextMode || reflow || repagePdf) {
             lifecycleScope.launch {
                 positionJob?.cancelAndJoin()
                 val locator = navigator?.readingAnchor(speechScript) ?: epubScroll?.visiblePassage()
@@ -641,9 +642,11 @@ class ReaderActivity : FragmentActivity() {
                         publication?.let { reader.readingProgress(it, locator) }
                     } ?: locator.locations.totalProgression
                     library.books.savePosition(selected.id, locator.toJSON().toString(), progress)
+                } else if (repagePdf && pages > 0) {
+                    library.books.savePosition(selected.id, page.toString(), page.toDouble() / pages)
                 }
                 choice.save(this@ReaderActivity)
-                switchingReadingMode = changeTextMode
+                switchingReadingMode = repagePdf || changeTextMode
                 recreate()
             }
         } else {
@@ -742,7 +745,7 @@ class ReaderActivity : FragmentActivity() {
                         }
                         AppearanceButton(appearance, ::changeAppearance,
                             showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
-                            showPdfInversion = pdf != null, showReadingMode = book?.format == "EPUB")
+                            showPdfInversion = pdf != null, showReadingMode = true)
                         IconButton(onClick = { updateFullScreen(true) }) {
                             Icon(painterResource(R.drawable.fullscreen), "Full screen")
                         }

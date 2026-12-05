@@ -69,41 +69,63 @@ class BookSearchTest {
         val file = File(app.cacheDir, "search-fixture.txt")
         file.writeText("These are field notes. ".repeat(1_500) + "\nThe AMBER LANTERN marks the trail.")
         val book = runBlocking { app.library.import(Uri.fromFile(file)) }
-        open(book).use {
-            find("amber lantern")
-            clickSnippet("AMBER LANTERN")
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            var section = false
-            while (SystemClock.elapsedRealtime() < deadline && !section) {
-                section = runBlocking {
-                    app.library.books.find(book.id)?.locator?.contains("part2.xhtml") == true
+        val start = runBlocking {
+            val publication = app.library.open(book)
+            try { requireNotNull(publication.locatorFromLink(publication.readingOrder.first())) }
+            finally { publication.close() }
+        }
+        val original = Appearance.load(app)
+        try {
+            for (mode in ReadingMode.entries) {
+                original.copy(textMode = mode).save(app)
+                runBlocking { app.library.books.savePosition(book.id, start.toJSON().toString(), 0.0) }
+                open(book).use {
+                    find("amber lantern")
+                    clickSnippet("AMBER LANTERN")
+                    val deadline = SystemClock.elapsedRealtime() + 15_000
+                    var section = false
+                    while (SystemClock.elapsedRealtime() < deadline && !section) {
+                        section = runBlocking {
+                            app.library.books.find(book.id)?.locator?.contains("part2.xhtml") == true
+                        }
+                        if (!section) SystemClock.sleep(100)
+                    }
+                    assertTrue("The saved position is in the matching section in $mode", section)
                 }
-                if (!section) SystemClock.sleep(100)
             }
-            assertTrue("The saved position is in the matching section", section)
+        } finally {
+            original.save(app)
         }
     }
 
     @Test fun pdfResultOpensItsPageAndScansHaveNoSelectableMatches() {
         val pdf = fixture("river-survey.pdf")
-        runBlocking { app.library.books.savePosition(pdf.id, "1", 1.0 / 3) }
-        open(pdf).use { reader ->
-            try {
-                revealReaderControls(device)
-                reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.START, PdfSpeech.locator(1)) }
-                awaitSpeech(pdf, SpeechStatus.PLAYING)
-                control(By.desc("Pause")).click()
-                val passage = awaitSpeech(pdf, SpeechStatus.PAUSED).passage
-                find("final marker")
-                clickSnippet("The final marker")
-                control(By.text("3 / 3"))
-                control(By.desc("Close search")).click()
-                control(By.text("1 / 3"))
-                assertTrue(ReadAloudService.state.value.status == SpeechStatus.PAUSED)
-                assertTrue(ReadAloudService.state.value.passage == passage)
-            } finally {
-                reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.STOP) }
+        val original = Appearance.load(app)
+        try {
+            for (mode in ReadingMode.entries) {
+                original.copy(pdfMode = mode).save(app)
+                runBlocking { app.library.books.savePosition(pdf.id, "1", 1.0 / 3) }
+                open(pdf).use { reader ->
+                    try {
+                        revealReaderControls(device)
+                        reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.START, PdfSpeech.locator(1)) }
+                        awaitSpeech(pdf, SpeechStatus.PLAYING)
+                        control(By.desc("Pause")).click()
+                        val passage = awaitSpeech(pdf, SpeechStatus.PAUSED).passage
+                        find("final marker")
+                        clickSnippet("The final marker")
+                        control(By.text("3 / 3"))
+                        control(By.desc("Close search")).click()
+                        control(By.text("1 / 3"))
+                        assertTrue(ReadAloudService.state.value.status == SpeechStatus.PAUSED)
+                        assertTrue(ReadAloudService.state.value.passage == passage)
+                    } finally {
+                        reader.onActivity { ReadAloudService.send(it, pdf.id, SpeechCommand.STOP) }
+                    }
+                }
             }
+        } finally {
+            original.save(app)
         }
         open(fixture("scan.pdf")).use {
             find("river")
@@ -234,18 +256,26 @@ class BookSearchTest {
     ) {
         val script = """
             (() => {
-                const p = [...document.querySelectorAll('p')].find(el => el.textContent === ${org.json.JSONObject.quote(phrase)});
-                if (!p) return false;
-                const range = document.createRange();
-                range.setStart(p.firstChild, $offset);
-                range.setEnd(p.firstChild, $offset + 'amber lantern'.length);
-                const r = range.getClientRects()[0];
-                if (!r || r.width <= 0 || r.left < 0 || r.left >= innerWidth || r.top < 0 || r.top >= innerHeight) return false;
-                const x = r.left + r.width / 2, y = r.top + r.height / 2;
-                return !document.querySelector('[data-group=speech] [data-writing-mode]') &&
-                    [...document.querySelectorAll('[data-group=search] [data-writing-mode]')].some(el => {
-                        const highlight = el.getBoundingClientRect();
-                        return x >= highlight.left && x <= highlight.right && y >= highlight.top && y <= highlight.bottom;
+                const matches = (doc, layer, selector, left = 0, top = 0) => {
+                    const p = [...(doc?.querySelectorAll('p') || [])].find(el => el.textContent === ${org.json.JSONObject.quote(phrase)});
+                    if (!p) return false;
+                    const range = doc.createRange();
+                    range.setStart(p.firstChild, $offset);
+                    range.setEnd(p.firstChild, $offset + 'amber lantern'.length);
+                    const r = range.getClientRects()[0];
+                    if (!r || r.width <= 0) return false;
+                    const x = left + r.left + r.width / 2, y = top + r.top + r.height / 2;
+                    return x >= 0 && x < innerWidth && y >= 0 && y < innerHeight &&
+                        [...layer.querySelectorAll(selector)].some(el => {
+                            const highlight = el.getBoundingClientRect();
+                            return x >= highlight.left && x <= highlight.right && y >= highlight.top && y <= highlight.bottom;
+                        });
+                };
+                if (document.querySelector('[data-group=speech] [data-writing-mode], .speech div')) return false;
+                return matches(document, document, '[data-group=search] [data-writing-mode]') ||
+                    [...document.querySelectorAll('section iframe')].some(frame => {
+                        const rect = frame.getBoundingClientRect();
+                        return matches(frame.contentDocument, frame.parentElement, '.search-match div', rect.left, rect.top);
                     });
             })()
         """.trimIndent()

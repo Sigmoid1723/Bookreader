@@ -70,6 +70,7 @@ internal data class Appearance(
     val theme: DisplayMode = DisplayMode.SYSTEM,
     val invertPdfColors: Boolean = false,
     val textMode: ReadingMode = ReadingMode.PAGED,
+    val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
     val accent: Accent = Accent.GREEN,
     val secondary: Accent = Accent.PURPLE,
 ) {
@@ -94,7 +95,7 @@ internal data class Appearance(
         preferencesStore(context).edit()
             .putInt("size", percent).putString("theme", theme.name)
             .putBoolean("invert_pdf_colors", invertPdfColors)
-            .putString("text_mode", textMode.name)
+            .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
             .putString(ACCENT_KEY, accent.name).putString("secondary", secondary.name).apply()
     }
 
@@ -112,6 +113,8 @@ internal data class Appearance(
                 invertPdfColors = prefs.getBoolean("invert_pdf_colors", false),
                 textMode = ReadingMode.entries.find { it.name == prefs.getString("text_mode", null) }
                     ?: ReadingMode.PAGED,
+                pdfMode = ReadingMode.entries.find { it.name == prefs.getString("pdf_mode", null) }
+                    ?: ReadingMode.CONTINUOUS,
                 accent = Accent.fromPreference(prefs.getString(ACCENT_KEY, null))
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
                 secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
@@ -146,7 +149,7 @@ internal fun AppearanceButton(
     showReadingMode: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
-    if (showReadingMode || showPdfInversion || showFontSize) {
+    if (showReadingMode) {
         TextButton(onClick = { open = true }, shape = RoundedCornerShape(4.dp)) { Text("Appearance") }
     } else {
         OutlinedButton(
@@ -188,8 +191,8 @@ internal fun AppearanceButton(
                             }
                             if (showReadingMode) {
                                 HorizontalDivider()
-                                ReadingModePicker(choice.textMode) {
-                                    choice = choice.copy(textMode = it)
+                                ReadingModePicker(if (showPdfInversion) choice.pdfMode else choice.textMode) {
+                                    choice = if (showPdfInversion) choice.copy(pdfMode = it) else choice.copy(textMode = it)
                                 }
                             }
                             if (showFontSize) {
