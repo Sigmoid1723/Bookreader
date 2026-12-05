@@ -91,7 +91,7 @@ Items are ordered from quickest to longest by estimated implementation effort.
 
 ## Implementation checkpoint
 
-With networking disabled on an Android 15 emulator, all three in-book search tests passed. They covered jumping to an EPUB passage in paged and continuous modes, case-insensitive TXT search across sections, and searching selectable PDF text while skipping an image-only scan.
+All three in-book search tests passed on an OPPO CPH2423 running Android 15 and on an Android 15 emulator with networking disabled. They covered jumping to an EPUB passage in paged and continuous modes, case-insensitive TXT search across sections, and searching selectable PDF text while skipping an image-only scan.
 
 On the physical OPPO CPH2423 running Android 15 with Google's speech engine, three instrumentation tests passed. They verified that floating **Stop** ends narration and leaves full screen, the notification's **Close app** action stops background playback and removes Bookreader from Recents, and narration follows the updated page boundary after a font-size change.
 
