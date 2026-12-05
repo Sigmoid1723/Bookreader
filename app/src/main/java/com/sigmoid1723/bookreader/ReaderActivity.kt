@@ -140,6 +140,10 @@ class ReaderActivity : FragmentActivity() {
     private var pdfMatchRects = emptyList<RectF>()
     private val searchPaint = Paint().apply { color = 0x88ffb300.toInt() }
     private var finding by mutableStateOf(false)
+    private var showingBookmarks by mutableStateOf(false)
+    private var savingBookmark by mutableStateOf(false)
+    private var bookmarkMessage by mutableStateOf<String?>(null)
+    private var bookmarkJump: Job? = null
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
 
@@ -702,10 +706,87 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun saveBookmark(selected: Book) {
+        if (savingBookmark || bookmarkJump?.isActive == true) return
+        savingBookmark = true
+        bookmarkMessage = null
+        lifecycleScope.launch {
+            try {
+                val bookmark = if (selected.format == "PDF") {
+                    page.takeIf { it in 1..pages }?.let { Bookmark(selected.id, it.toString(), it.toString(), "Page $it") }
+                } else {
+                    val navigator = epub
+                    val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+                    val location = withTimeoutOrNull(2500) {
+                        if (navigator != null && !fixed) navigator.bookmarkAnchor(speechScript)
+                        else navigator?.currentLocator?.value ?: epubScroll?.visiblePassage(bookmark = true)
+                    } ?: readingLocation
+                    location?.let { bookmarkForLocation(selected, it, fixed) }
+                }
+                bookmarkMessage = when {
+                    bookmark == null -> "This spot is still loading. Try again in a moment."
+                    library.books.addBookmark(bookmark) == -1L -> "This spot is already bookmarked."
+                    else -> "Bookmark saved."
+                }
+            } finally {
+                savingBookmark = false
+            }
+        }
+    }
+
+    private fun bookmarkForLocation(selected: Book, location: Locator, fixed: Boolean): Bookmark {
+        val label = location.text.highlight?.trim()?.takeIf { it.isNotEmpty() }
+            ?: location.title?.takeIf { it.isNotBlank() }
+            ?: publication?.readingOrder?.indexOfFirst {
+                it.url().removeFragment().isEquivalent(location.href.removeFragment())
+            }?.takeIf { it >= 0 }?.let { if (fixed) "Page ${it + 1}" else "Section ${it + 1}" }
+            ?: "Saved spot"
+        val attributes = location.locations.otherLocations - listOf("scrollOffset", "scrollWidth", "scrollFont")
+        val target = location.copy(locations = location.locations.copy(
+            fragments = if ("bookmarkOffset" in attributes) emptyList() else location.locations.fragments,
+            otherLocations = attributes,
+        ))
+        val anchor = when {
+            fixed -> listOf(target.href.removeFragment().toString())
+            "bookmarkOffset" in attributes ->
+                listOf(target.href.removeFragment().toString(), attributes["cssSelector"], attributes["bookmarkOffset"])
+            else -> listOf(target.href.toString(), target.locations.fragments, target.locations.progression)
+        }
+        return Bookmark(selected.id, org.json.JSONArray(anchor).toString(), target.toJSON().toString(), label)
+    }
+
+    private fun openBookmark(bookmark: Bookmark) {
+        showingBookmarks = false
+        bookmarkJump?.cancel()
+        if (pdf != null) {
+            bookmark.locator.toIntOrNull()?.takeIf { it in 1..pages }?.let { pdf?.jumpTo(it - 1, false) }
+            return
+        }
+        val target = Locator.fromJSON(JSONObject(bookmark.locator)) ?: return
+        epubScroll?.go(target)
+        epub?.let { navigator ->
+            bookmarkJump = lifecycleScope.launch { navigator.goToBookmark(speechScript, target) }
+        }
+    }
+
     @Composable
     private fun Header() {
         val selected = book
         val opened = publication
+        if (showingBookmarks && selected != null) {
+            val bookmarks by remember(selected.id) { library.books.observeBookmarks(selected.id) }
+                .collectAsState(initial = emptyList())
+            BookmarksDialog(
+                bookmarks, savingBookmark, bookmarkMessage,
+                onSave = { saveBookmark(selected) },
+                onOpen = ::openBookmark,
+                onDelete = { bookmark ->
+                    bookmarkMessage = null
+                    lifecycleScope.launch { library.books.deleteBookmark(bookmark) }
+                },
+                onDismiss = { showingBookmarks = false },
+            )
+        }
         LaunchedEffect(searchActive) {
             updateSpeechDecoration(ReadAloudService.state.value.takeIf {
                 selected != null && it.isListeningTo(selected)
@@ -742,6 +823,12 @@ class ReaderActivity : FragmentActivity() {
                             finding = true
                         }) {
                             Icon(Icons.Default.Search, "Find in book")
+                        }
+                        if (!searchActive) IconButton(onClick = {
+                            bookmarkMessage = null
+                            showingBookmarks = true
+                        }) {
+                            Icon(painterResource(R.drawable.bookmark_outline), "Bookmarks")
                         }
                         AppearanceButton(appearance, ::changeAppearance,
                             showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,

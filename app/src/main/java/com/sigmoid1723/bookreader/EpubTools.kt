@@ -9,8 +9,11 @@ import androidx.core.view.descendants
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.viewpager.widget.ViewPager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import org.json.JSONObject
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.ExperimentalReadiumApi
@@ -95,6 +98,54 @@ private suspend fun speechScript(script: String, call: String, evaluate: suspend
     return if (value == "\"install\"") {
         evaluate("window.bookreaderSpeech = ($script)(window, document); bookreaderSpeech.$call")
     } else value
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.bookmarkAnchor(script: String): Locator {
+    val page = currentLocator.value
+    val visible = visiblePassage(page)
+    val selector = JSONObject.quote(visible.locations["cssSelector"] as? String)
+    val raw = speechScript(script, "visibleAnchor(0, window.innerHeight, true, $selector)", ::evaluateJavascript)
+        ?.takeIf { it.startsWith("{") } ?: return visible
+    if (currentLocator.value != page) return page
+    val anchor = JSONObject(raw)
+    return page.copy(
+        locations = page.locations.copy(otherLocations = page.locations.otherLocations + mapOf(
+            "cssSelector" to anchor.getString("selector"),
+            "bookmarkOffset" to anchor.getInt("offset"),
+        )),
+        text = Locator.Text(highlight = anchor.getString("highlight")),
+    )
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.goToBookmark(script: String, bookmark: Locator) {
+    val selector = bookmark.locations["cssSelector"] as? String
+    val offset = bookmark.locations["bookmarkOffset"] as? Number
+    if (selector == null || offset == null) {
+        go(bookmark, animated = false)
+        return
+    }
+    val fallback = bookmark.copy(
+        locations = Locator.Locations(progression = bookmark.locations.progression),
+        text = Locator.Text(),
+    )
+    if (currentLocator.value.href.removeFragment() != bookmark.href.removeFragment()) go(fallback, animated = false)
+    val path = JSONObject.quote("/" + android.net.Uri.decode(bookmark.href.removeFragment().toString()).trimStart('/'))
+    val rtl = overflow.value.readingProgression == ReadingProgression.RTL
+    val call = "bookmarkPage(${JSONObject.quote(selector)}, ${offset.toInt()}, $rtl)"
+    val progression = withTimeoutOrNull(2500) {
+        var result: Double? = null
+        while (result == null) {
+            if (evaluateJavascript("decodeURI(location.pathname).endsWith($path)") == "true") {
+                result = speechScript(script, call, ::evaluateJavascript)?.toDoubleOrNull()
+            }
+            if (result == null) delay(32)
+        }
+        result
+    }
+    go(fallback.copy(locations = Locator.Locations(progression = progression ?: bookmark.locations.progression)),
+        animated = false)
 }
 
 @OptIn(ExperimentalReadiumApi::class)

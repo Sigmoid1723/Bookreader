@@ -23,6 +23,8 @@ In the PDF reader, use **Invert page colors** to invert the page independently o
 
 Use **Appearance → Reading mode** to choose **Paged** or **Continuous scroll** in PDF, TXT, and EPUB. Swipe sideways to turn pages or vertically to scroll through the book. Bookreader saves each book’s reading position. PDF has its own mode setting, and TXT and EPUB share a mode setting.
 
+Open **Bookmarks** in the reader toolbar and tap **Save this spot** to keep a place in the book. Tap a saved entry to reopen it or use **Remove** to delete it. PDF bookmarks save the page number. EPUB and TXT bookmarks return to the saved passage after changes to font size or reading mode.
+
 Use **Continue reading** to reopen your most recently read book in **Imported**. Search either tab by title or author, or tap **Starred** in **Imported** to see only starred books. Tap the star beside a book to keep it at the top of the library. Tap it again to unstar it. **Sort** orders books within the starred and unstarred groups by **Last read** (the default), **Recently added**, **Title (A–Z)**, **Author (A–Z)**, or **Most read** (highest percentage first). Opening an EPUB or PDF moves it to the top of its group in **Last read**. Books without a recorded reading time follow in import order, newest first. Bookreader remembers your choice when you reopen the app.
 
 The shelf shows embedded EPUB covers when available. For other books, it shows the opening EPUB page, the first PDF page, or the first lines of a TXT file. Bookreader generates and caches these previews on the device for new imports and books already on the shelf.
@@ -58,7 +60,7 @@ Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connecte
 ### Next features for the Play Store launch
 
 1. [x] **Find in book.** Search EPUB, TXT, and PDFs with selectable text. Tap a result snippet to jump to the match. Revisit search in scanned PDFs after measuring OCR performance on large files.
-2. [ ] **Saved bookmarks.** Save and reopen multiple places in a book. Keep EPUB and TXT bookmarks anchored to the same passage after font-size or layout changes. Save PDF bookmarks by page.
+2. [x] **Saved bookmarks.** Save and reopen multiple places in a book. Keep EPUB and TXT bookmarks anchored to the same passage after font-size or layout changes. Save PDF bookmarks by page.
 3. [ ] **Read-aloud sleep timer.** Offer 15, 30, and 60 minutes, plus an end-of-chapter option where chapter boundaries are available. Pause playback with the screen off and save the listening position.
 4. [ ] **Sample book and voice setup.** Include a short public-domain sample so new users can try reading and listening before importing a file. If a compatible offline voice is missing, explain how to install one and offer a shortcut to Android's speech settings.
 
@@ -90,6 +92,8 @@ Items are ordered from quickest to longest by estimated implementation effort.
 9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+On an OPPO CPH2423 running Android 15, all three bookmark tests and five search regression tests passed. The bookmark tests covered returning to the same EPUB and TXT passage after font-size and reading-mode changes, and saving, opening, and removing PDF page bookmarks. The database upgrade preserved the existing library.
 
 All three in-book search tests passed on an OPPO CPH2423 running Android 15 and on an Android 15 emulator with networking disabled. They covered jumping to an EPUB passage in paged and continuous modes, case-insensitive TXT search across sections, and searching selectable PDF text while skipping an image-only scan.
 

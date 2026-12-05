@@ -67,9 +67,10 @@ function createBookreaderSpeech(window, document) {
         return path.join(" > ") || ":root";
     }
 
-    function visibleAnchor(top, bottom) {
-        if (!document.body) return null;
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    function visibleAnchor(top, bottom, bookmark = false, selector) {
+        const root = selector ? document.querySelector(selector) : document.body;
+        if (!root) return null;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         while (walker.nextNode()) {
             const node = walker.currentNode;
@@ -78,13 +79,15 @@ function createBookreaderSpeech(window, document) {
             const bounds = range.getBoundingClientRect();
             if (bounds.bottom <= top || bounds.top >= bottom) continue;
             for (const rect of range.getClientRects()) {
+                const left = Math.max(0, rect.left), right = Math.min(window.innerWidth, rect.right);
+                if (rect.bottom <= top || rect.top >= bottom || right <= left) continue;
                 const y = (Math.max(top, rect.top) + Math.min(bottom, rect.bottom)) / 2;
-                if (rect.bottom <= top || rect.top >= bottom || rect.width <= 0) continue;
                 const rtl = window.getComputedStyle(node.parentElement).direction === "rtl";
-                const inset = Math.min(1, rect.width / 2);
-                const match = hit(rtl ? rect.right - inset : rect.left + inset, y);
+                const inset = Math.min(1, (right - left) / 2);
+                const match = hit(rtl ? right - inset : left + inset, y);
                 if (!match) continue;
                 const start = Math.max(0, match.offset);
+                if (bookmark) return {selector: match.selector, offset: start, highlight: match.text.slice(start, start + 100)};
                 const highlight = match.text.slice(start).match(/^\s*\S{1,12}/u)?.[0];
                 if (!highlight) continue;
                 const end = start + highlight.length;
@@ -162,6 +165,11 @@ function createBookreaderSpeech(window, document) {
         return range;
     }
 
+    function bookmarkRange(selector, offset) {
+        const block = selector && document.querySelector(selector);
+        return block ? indexedRange(indexText(block), offset, 1) : null;
+    }
+
     function searchRange(target) {
         const body = document.body || document.documentElement;
         if (!target.quote || !body) return null;
@@ -195,14 +203,10 @@ function createBookreaderSpeech(window, document) {
     function searchPage(target, rtl) {
         const range = searchRange(target);
         const rect = range?.getClientRects()[0];
-        if (!rect || !innerWidth) return null;
+        const progression = pageProgression(rect, rtl);
+        if (progression == null) return null;
         const node = range.commonAncestorContainer;
         const block = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-        const scroller = document.scrollingElement;
-        const count = Math.max(1, Math.round(scroller.scrollWidth / innerWidth));
-        const column = Math.floor((scrollX + rect.left + rect.width / 2) / innerWidth);
-        const fromRight = scrollX < 0 || window.getComputedStyle(scroller).direction === "rtl";
-        const index = fromRight ? count - 1 + column : column;
         // The search snippet spans the chapter. Readium resolves a decoration inside
         // this element, so supply context from the exact DOM range within that element.
         const prefix = range.cloneRange();
@@ -220,8 +224,18 @@ function createBookreaderSpeech(window, document) {
                 before: before.includes(quote) ? before : before.slice(-80),
                 after: suffix.toString().slice(0, 80),
             },
-            progression: Math.max(0, Math.min(1, (rtl ? count - 1 - index : index) / count)),
+            progression,
         };
+    }
+
+    function pageProgression(rect, rtl) {
+        if (!rect || !innerWidth) return null;
+        const scroller = document.scrollingElement;
+        const count = Math.max(1, Math.round(scroller.scrollWidth / innerWidth));
+        const column = Math.floor((scrollX + rect.left + rect.width / 2) / innerWidth);
+        const fromRight = scrollX < 0 || window.getComputedStyle(scroller).direction === "rtl";
+        const index = fromRight ? count - 1 + column : column;
+        return Math.max(0, Math.min(1, (rtl ? count - 1 - index : index) / count));
     }
 
     function sentenceRects(selector, quote, before) {
@@ -255,5 +269,10 @@ function createBookreaderSpeech(window, document) {
         return (rtl ? count - 1 - index : index) / count;
     }
 
-    return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects, searchRange, searchPage};
+    function bookmarkPage(selector, offset, rtl) {
+        return pageProgression(bookmarkRange(selector, offset)?.getClientRects()[0], rtl);
+    }
+
+    return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects, searchRange, searchPage,
+        bookmarkRange, bookmarkPage};
 }

@@ -32,7 +32,7 @@
         return first;
     }
 
-    function visiblePosition() {
+    function visiblePosition(bookmark = false) {
         if (!pages.length) return null;
         const atEnd = scrollY + innerHeight + 1 >= document.documentElement.scrollHeight;
         const fixedEnd = fixed && scrollY > 0 && atEnd;
@@ -47,7 +47,7 @@
             fragment: jumpY === scrollY ? jumpTarget.fragment : undefined,
             progression: Math.min(1, offset / page.height),
             atEnd: atEnd && !!pages[pages.length - 1].tools,
-            anchor: page.tools?.visibleAnchor(offset, scrollY + innerHeight - top),
+            anchor: page.tools?.visibleAnchor(offset, scrollY + innerHeight - top, bookmark),
         };
     }
 
@@ -150,14 +150,18 @@
         const doc = page.frame?.contentDocument;
         const fragment = target.fragment &&
             (doc?.getElementById(target.fragment) || doc?.getElementsByName?.(target.fragment)?.[0]);
-        const quote = target.occurrence != null ? page.tools?.searchRange(target)
+        const quote = target.bookmarkOffset != null ? page.tools?.bookmarkRange(target.selector, target.bookmarkOffset)
+            : target.occurrence != null ? page.tools?.searchRange(target)
             : target.quote && page.tools?.sentenceRange(target.selector, target.quote, target.before);
         const element = !fragment && target.selector && queryAnchor(doc, target.selector);
         const scale = fixed ? width / page.width : 1;
         let offset = 0;
         if (fragment) offset = fragment.getBoundingClientRect().top * scale;
         else if (!fixed && target.width === width && target.font === style.size) offset = target.offset;
-        else if (quote) offset = quote.getBoundingClientRect().top * scale - (search.active ? innerHeight * 0.4 : 0);
+        else if (quote) {
+            const inset = target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0;
+            offset = quote.getBoundingClientRect().top * scale - inset;
+        }
         else if (element) offset = element.getBoundingClientRect().top * scale;
         else if (!fixed) offset = (target.progression || 0) * page.height;
         scrollTo(0, topOf(page) + (Number.isFinite(offset) ? offset : 0));

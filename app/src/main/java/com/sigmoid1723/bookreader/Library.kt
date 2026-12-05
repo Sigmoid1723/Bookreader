@@ -93,9 +93,18 @@ interface BookDao {
 
     @Query("UPDATE books SET locator = :locator, progress = :progress WHERE id = :id")
     suspend fun savePosition(id: String, locator: String, progress: Double?)
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY id DESC")
+    fun observeBookmarks(bookId: String): Flow<List<Bookmark>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addBookmark(bookmark: Bookmark): Long
+
+    @Delete
+    suspend fun deleteBookmark(bookmark: Bookmark)
 }
 
-@Database(entities = [Book::class], version = 5, exportSchema = false)
+@Database(entities = [Book::class, Bookmark::class], version = 6, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 
@@ -123,6 +132,22 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE books ADD COLUMN imported INTEGER NOT NULL DEFAULT 1")
             }
         }
+
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS bookmarks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bookId TEXT NOT NULL,
+                        anchor TEXT NOT NULL,
+                        locator TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        FOREIGN KEY(bookId) REFERENCES books(id) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX index_bookmarks_bookId_anchor ON bookmarks (bookId, anchor)")
+            }
+        }
     }
 }
 
@@ -132,7 +157,7 @@ class BookreaderApp : Application() {
     val library by lazy {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
-                LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5)
+                LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5, LibraryDatabase.MIGRATION_5_6)
             .build()
         Library(this, db.books())
     }

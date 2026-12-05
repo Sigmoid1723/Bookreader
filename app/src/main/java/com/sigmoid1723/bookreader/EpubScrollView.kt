@@ -154,9 +154,9 @@ internal class EpubScrollView(
         send("style", style)
     }
 
-    suspend fun visiblePassage(): Locator? {
+    suspend fun visiblePassage(bookmark: Boolean = false): Locator? {
         if (fixedLayout) return position.value
-        val raw = evaluateSpeechJavascript("window.bookreaderPosition?.()")
+        val raw = evaluateSpeechJavascript("window.bookreaderPosition?.($bookmark)")
         val message = raw?.takeIf { it.startsWith("{") }?.let(::JSONObject) ?: return position.value
         return locatorFromPosition(message) ?: position.value
     }
@@ -215,6 +215,7 @@ internal class EpubScrollView(
         val anchor = message.optJSONObject("anchor")
         val attributes = buildMap {
             anchor?.optString("selector")?.takeIf(String::isNotEmpty)?.let { put("cssSelector", it) }
+            if (anchor?.has("offset") == true) put("bookmarkOffset", anchor.getInt("offset"))
             put("scrollOffset", message.optDouble("offset", 0.0))
             put("scrollWidth", message.optDouble("width", 0.0))
             put("scrollFont", message.optInt("font", 0))
@@ -241,6 +242,7 @@ internal class EpubScrollView(
         .put("fragment", locator?.locations?.fragments?.firstOrNull())
         .put("progression", locator?.locations?.progression)
         .put("selector", locator?.locations?.get("cssSelector"))
+        .put("bookmarkOffset", locator?.locations?.get("bookmarkOffset"))
         .put("occurrence", locator?.locations?.get("searchOccurrence"))
         .put("quote", locator?.text?.highlight)
         .put("before", locator?.text?.before)
