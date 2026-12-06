@@ -52,6 +52,12 @@ internal class SpeechRateTracker(
         val effectiveRate = baseUnitsPerSecond * speed.coerceAtLeast(0.25)
         return (units / effectiveRate).roundToLong().coerceAtLeast(0L)
     }
+
+    fun estimatedMillis(units: Double, speed: Double): Long {
+        if (units <= 0.0) return 0L
+        val effectiveRate = baseUnitsPerSecond * speed.coerceAtLeast(0.25)
+        return ((units / effectiveRate) * 1000.0).roundToLong().coerceAtLeast(0L)
+    }
 }
 
 @OptIn(ExperimentalReadiumApi::class)

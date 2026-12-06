@@ -91,13 +91,25 @@ class ListeningEstimateTest {
                 return details
             }
             var oneXTotal = 0L
-            await("EPUB notification did not show book completion estimate") {
+            var initialPosition = -1L
+            var sessionDuration = -1L
+            await("EPUB notification did not show book completion estimate and media duration") {
                 val details = mediaText() ?: return@await false
                 val match = estimateRegex.matchEntire(details) ?: return@await false
                 val remaining = parseSeconds(match.groupValues[2])
                 val total = parseSeconds(match.groupValues[3])
                 oneXTotal = total
-                remaining in 1..total && notificationText() == details
+                instrumentation.runOnMainSync {
+                    sessionDuration = media.duration
+                    initialPosition = media.currentPosition
+                }
+                remaining in 1..total && sessionDuration > 0L && initialPosition in 0L..sessionDuration &&
+                    notificationText() == details
+            }
+            await("Media session progress bar position did not advance during playback") {
+                var currentPosition = 0L
+                instrumentation.runOnMainSync { currentPosition = media.currentPosition }
+                currentPosition > initialPosition && currentPosition <= sessionDuration
             }
 
             prefs.edit().putFloat("speed", 2f).apply()

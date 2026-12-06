@@ -600,6 +600,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 val percent: Int?
                 val remainingSeconds: Long?
                 val totalSeconds: Long?
+                val baseTotalMs: Long?
+                val basePositionMs: Long?
                 if (bookLength != null && bookLength.totalUnits > 0.0) {
                     val total = bookLength.totalUnits
                     val completed = if (sectionIndex != null) {
@@ -613,6 +615,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     remainingSeconds = completed?.let {
                         rateTracker.estimatedSeconds((total - it).coerceAtLeast(0.0), speed)
                     }
+                    val totalMs = rateTracker.estimatedMillis(total, 1.0)
+                    baseTotalMs = totalMs
+                    basePositionMs = completed?.let { rateTracker.estimatedMillis(it, 1.0).coerceIn(0L, totalMs) }
                 } else {
                     val fraction = positions.totalProgression ?: sectionIndex?.let { index ->
                         (index + (positions.progression ?: 0.0)) / readingOrder.size
@@ -620,10 +625,13 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     percent = fraction?.let { (it.coerceIn(0.0, 1.0) * 100.0).toInt() }
                     totalSeconds = null
                     remainingSeconds = null
+                    baseTotalMs = null
+                    basePositionMs = null
                 }
-                ListeningEstimate.formatNotificationDetails(
+                val details = ListeningEstimate.formatNotificationDetails(
                     this@ReadAloudService, percent, remainingSeconds, totalSeconds,
-                )?.let(notification::updateListeningDetails)
+                )
+                notification.updateProgress(details, basePositionMs, baseTotalMs)
             }
         }
     }

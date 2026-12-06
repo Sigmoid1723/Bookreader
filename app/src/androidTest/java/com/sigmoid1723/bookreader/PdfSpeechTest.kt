@@ -403,6 +403,8 @@ class PdfSpeechTest {
                 return details
             }
             var slowTotal = 0L
+            var sessionDuration = -1L
+            var initialPosition = -1L
             await("Notification did not show progress and completion time estimate") {
                 val details = mediaText() ?: return@await false
                 val match = estimateRegex.matchEntire(details) ?: return@await false
@@ -410,7 +412,17 @@ class PdfSpeechTest {
                 val remaining = parseSeconds(match.groupValues[2])
                 val total = parseSeconds(match.groupValues[3])
                 slowTotal = total
-                percent in 1..99 && remaining in 1..total && notificationText() == details
+                instrumentation.runOnMainSync {
+                    sessionDuration = media.duration
+                    initialPosition = media.currentPosition
+                }
+                percent in 1..99 && remaining in 1..total && sessionDuration > 0L &&
+                    initialPosition in 1L..sessionDuration && notificationText() == details
+            }
+            await("Media session progress position did not advance during PDF playback") {
+                var current = 0L
+                instrumentation.runOnMainSync { current = media.currentPosition }
+                current > initialPosition && current <= sessionDuration
             }
             await("Media session did not publish the PDF cover") {
                 var hasArtwork = false
@@ -425,9 +437,14 @@ class PdfSpeechTest {
             }
             SystemClock.sleep(1500)
             val paused = requireNotNull(mediaText())
+            var pausedPosition = 0L
+            instrumentation.runOnMainSync { pausedPosition = media.currentPosition }
             SystemClock.sleep(1250)
+            var pausedPositionAfter = 0L
+            instrumentation.runOnMainSync { pausedPositionAfter = media.currentPosition }
             assertEquals(paused, mediaText())
             assertEquals(paused, notificationText())
+            assertEquals(pausedPosition, pausedPositionAfter)
 
             prefs.edit().putFloat("speed", 2f).apply()
             ReadAloudService.send(app, book.id, SpeechCommand.SPEED)
