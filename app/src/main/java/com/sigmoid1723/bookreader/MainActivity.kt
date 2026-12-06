@@ -731,16 +731,17 @@ private fun ReadingPanel(
 ) {
     val colors = MaterialTheme.colorScheme
     val bannerSurface = appearance.accent.darkBrand
+    val cardInk = Color(0xFFFAFBFD)
     val detail = appearance.secondary.lightBrand
     val illustrationInk = appearance.accent.lightBrand
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceContainerLow,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-    ) {
-        if (book == null) {
+    if (book == null) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceContainerLow,
+            contentColor = colors.onSurface,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Box(
                     Modifier.fillMaxWidth().height(112.dp)
@@ -784,68 +785,70 @@ private fun ReadingPanel(
                     }
                 }
             }
-        } else {
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = bannerSurface,
+            contentColor = cardInk,
+            border = BorderStroke(1.dp, illustrationInk.copy(alpha = 0.28f)),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        ) {
             Row(
                 Modifier.fillMaxWidth()
                     .clickable(enabled = !importing, onClickLabel = "Continue reading") { onOpen(book) }
-                    .height(IntrinsicSize.Min),
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.width(3.dp).fillMaxHeight().background(colors.primary))
-                Row(
-                    Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "Continue reading",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = detail,
+                    )
+                    Text(
+                        book.title,
+                        Modifier.padding(top = 2.dp)
+                            .clearAndSetSemantics { contentDescription = book.title },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cardInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (book.author.isNotBlank()) {
                         Text(
-                            "Continue reading",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.primary,
-                        )
-                        Text(
-                            book.title,
-                            Modifier.padding(top = 2.dp)
-                                .clearAndSetSemantics { contentDescription = book.title },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.onSurface,
-                            maxLines = 2,
+                            book.author,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cardInk.copy(alpha = 0.80f),
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (book.author.isNotBlank()) {
+                    }
+                    BookFileDetails(book, color = cardInk.copy(alpha = 0.72f))
+                    book.progress?.let {
+                        Row(
+                            Modifier.padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { it.toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier.width(96.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                color = detail,
+                                trackColor = cardInk.copy(alpha = 0.22f),
+                                drawStopIndicator = {},
+                            )
                             Text(
-                                book.author,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                "${(it * 100).roundToInt()}% read",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cardInk.copy(alpha = 0.86f),
                             )
                         }
-                        BookFileDetails(book, color = colors.onSurfaceVariant)
-                        book.progress?.let {
-                            Row(
-                                Modifier.padding(top = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                LinearProgressIndicator(
-                                    progress = { it.toFloat().coerceIn(0f, 1f) },
-                                    modifier = Modifier.width(88.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
-                                    color = colors.primary,
-                                    trackColor = colors.surfaceContainerHighest,
-                                    drawStopIndicator = {},
-                                )
-                                Text(
-                                    "${(it * 100).roundToInt()}% read",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    ShelfCover(book, Modifier.size(56.dp, 76.dp))
                 }
+                Spacer(Modifier.width(14.dp))
+                ShelfCover(book, Modifier.size(56.dp, 76.dp))
             }
         }
     }
