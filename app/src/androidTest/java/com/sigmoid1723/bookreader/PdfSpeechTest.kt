@@ -378,7 +378,7 @@ class PdfSpeechTest {
         val manager = app.getSystemService(NotificationManager::class.java)
         fun notificationText() = manager.activeNotifications
             .firstOrNull()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        val estimateRegex = Regex("""^(\d{1,3})% · (<1m|\d+s|\d+h \d+m|\d+h|\d+m) left of (<1m|\d+s|\d+h \d+m|\d+h|\d+m)$""")
+        val estimateRegex = Regex("""^(\d{1,3})% · (<1m|\d+s|\d+h \d+m|\d+h|\d+m) left(?: · ([0-9.]+×))?$""")
         fun parseSeconds(token: String): Long = when {
             token == "<1m" -> 30L
             token.endsWith("s") -> token.removeSuffix("s").toLong()
@@ -402,7 +402,7 @@ class PdfSpeechTest {
                 instrumentation.runOnMainSync { details = media.mediaMetadata.artist?.toString() }
                 return details
             }
-            var slowTotal = 0L
+            var slowRemaining = 0L
             var sessionDuration = -1L
             var initialPosition = -1L
             await("Notification did not show progress and completion time estimate") {
@@ -410,13 +410,13 @@ class PdfSpeechTest {
                 val match = estimateRegex.matchEntire(details) ?: return@await false
                 val percent = match.groupValues[1].toInt()
                 val remaining = parseSeconds(match.groupValues[2])
-                val total = parseSeconds(match.groupValues[3])
-                slowTotal = total
+                val speedSuffix = match.groupValues[3]
+                slowRemaining = remaining
                 instrumentation.runOnMainSync {
                     sessionDuration = media.duration
                     initialPosition = media.currentPosition
                 }
-                percent in 1..99 && remaining in 1..total && sessionDuration > 0L &&
+                percent in 1..99 && remaining > 0L && speedSuffix == "0.5×" && sessionDuration > 0L &&
                     initialPosition in 1L..sessionDuration && notificationText() == details
             }
             await("Media session progress position did not advance during PDF playback") {
@@ -451,8 +451,9 @@ class PdfSpeechTest {
             await("Notification estimate did not shorten at 2x speed") {
                 val details = mediaText() ?: return@await false
                 val match = estimateRegex.matchEntire(details) ?: return@await false
-                val fastTotal = parseSeconds(match.groupValues[3])
-                fastTotal in 1 until slowTotal && notificationText() == details
+                val fastRemaining = parseSeconds(match.groupValues[2])
+                val speedSuffix = match.groupValues[3]
+                fastRemaining in 1 until slowRemaining && speedSuffix == "2×" && notificationText() == details
             }
         } finally {
             instrumentation.runOnMainSync { controller?.release() }

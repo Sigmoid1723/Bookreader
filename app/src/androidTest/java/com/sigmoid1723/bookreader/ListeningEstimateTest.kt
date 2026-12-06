@@ -23,7 +23,7 @@ class ListeningEstimateTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as BookreaderApp
     private val prefs = ReadAloudService.settings(app)
-    private val estimateRegex = Regex("""^(\d{1,3})% · (<1m|\d+s|\d+h \d+m|\d+h|\d+m) left of (<1m|\d+s|\d+h \d+m|\d+h|\d+m)$""")
+    private val estimateRegex = Regex("""^(\d{1,3})% · (<1m|\d+s|\d+h \d+m|\d+h|\d+m) left(?: · ([0-9.]+×))?$""")
 
     @Test fun htmlScannerIgnoresMarkupAndFormatsDurations() {
         val html = """
@@ -90,21 +90,21 @@ class ListeningEstimateTest {
                 instrumentation.runOnMainSync { details = media.mediaMetadata.artist?.toString() }
                 return details
             }
-            var oneXTotal = 0L
+            var oneXRemaining = 0L
             var initialPosition = -1L
             var sessionDuration = -1L
             await("EPUB notification did not show book completion estimate and media duration") {
                 val details = mediaText() ?: return@await false
                 val match = estimateRegex.matchEntire(details) ?: return@await false
                 val remaining = parseSeconds(match.groupValues[2])
-                val total = parseSeconds(match.groupValues[3])
-                oneXTotal = total
+                val speedSuffix = match.groupValues[3]
+                oneXRemaining = remaining
                 instrumentation.runOnMainSync {
                     sessionDuration = media.duration
                     initialPosition = media.currentPosition
                 }
-                remaining in 1..total && sessionDuration > 0L && initialPosition in 0L..sessionDuration &&
-                    notificationText() == details
+                remaining > 0L && speedSuffix.isEmpty() && sessionDuration > 0L &&
+                    initialPosition in 0L..sessionDuration && notificationText() == details
             }
             await("Media session progress bar position did not advance during playback") {
                 var currentPosition = 0L
@@ -114,11 +114,12 @@ class ListeningEstimateTest {
 
             prefs.edit().putFloat("speed", 2f).apply()
             ReadAloudService.send(app, book.id, SpeechCommand.SPEED)
-            await("EPUB notification did not halve estimated time at 2x speed") {
+            await("EPUB notification did not shorten remaining time and show 2x speed") {
                 val details = mediaText() ?: return@await false
                 val match = estimateRegex.matchEntire(details) ?: return@await false
-                val twoXTotal = parseSeconds(match.groupValues[3])
-                twoXTotal in 1 until oneXTotal && notificationText() == details
+                val twoXRemaining = parseSeconds(match.groupValues[2])
+                val speedSuffix = match.groupValues[3]
+                twoXRemaining in 1 until oneXRemaining && speedSuffix == "2×" && notificationText() == details
             }
         } finally {
             instrumentation.runOnMainSync { controller?.release() }

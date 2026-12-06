@@ -18,11 +18,11 @@ android {
     namespace = "com.sigmoid1723.bookreader"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.pineshelfpress.bookreader"
+        applicationId = "com.sigmoid1723.bookreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

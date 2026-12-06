@@ -204,16 +204,20 @@ internal object ListeningEstimate {
         percent: Int?,
         remainingSeconds: Long?,
         totalSeconds: Long?,
+        speed: Double = 1.0,
     ): String? {
         if (totalSeconds != null && totalSeconds > 0L && remainingSeconds != null) {
             val allowSeconds = totalSeconds < 60L
             val boundedRemaining = remainingSeconds.coerceIn(1L, totalSeconds)
             val remaining = formatDuration(boundedRemaining, allowSeconds)
-            val total = formatDuration(totalSeconds, allowSeconds)
-            return if (percent != null) {
-                context.getString(R.string.speech_notification_estimate, percent, remaining, total)
-            } else {
-                context.getString(R.string.speech_notification_estimate_only, remaining, total)
+            val showSpeed = kotlin.math.abs(speed - 1.0) >= 0.01
+            return when {
+                percent != null && showSpeed -> {
+                    val speedLabel = speed.toFloat().toString().removeSuffix(".0") + "×"
+                    context.getString(R.string.speech_notification_remaining_speed, percent, remaining, speedLabel)
+                }
+                percent != null -> context.getString(R.string.speech_notification_remaining, percent, remaining)
+                else -> context.getString(R.string.speech_notification_remaining_only, remaining)
             }
         }
         return percent?.let { context.getString(R.string.speech_notification_progress, it) }

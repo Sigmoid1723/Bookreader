@@ -73,7 +73,7 @@ private class VoiceSetupRequired(language: Locale?) : IOException(voiceSetupMess
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     companion object {
-        internal const val ACTION_CLOSE_APP = "com.pineshelfpress.bookreader.CLOSE_APP"
+        internal const val ACTION_CLOSE_APP = "com.sigmoid1723.bookreader.CLOSE_APP"
         private const val TIMER_OPTION = "sleep_timer"
         private const val SLEEP_WORD_OFFSET = "speechSleepWordOffset"
         private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
@@ -629,7 +629,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     basePositionMs = null
                 }
                 val details = ListeningEstimate.formatNotificationDetails(
-                    this@ReadAloudService, percent, remainingSeconds, totalSeconds,
+                    this@ReadAloudService, percent, remainingSeconds, totalSeconds, speed,
                 )
                 notification.updateProgress(details, basePositionMs, baseTotalMs)
             }
