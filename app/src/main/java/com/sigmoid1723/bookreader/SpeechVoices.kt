@@ -11,17 +11,21 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -217,31 +221,59 @@ internal fun SpeechVoiceDialog(
 
     val active = choices.selected ?: recommended
     val needsSetup = installed != null && active == null
+    val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Read-aloud voice") },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = colors.surfaceContainerLow,
+        title = { Text("Read-aloud voice", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column {
                 when {
-                    installed == null -> Text("Finding installed voices…", Modifier.padding(vertical = 8.dp))
+                    installed == null -> Text(
+                        "Finding installed voices…",
+                        Modifier.padding(vertical = 8.dp),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     catalog.isEmpty() -> Unit
                     else -> {
-                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                            label = { Text("Search voices") }, singleLine = true)
-                        Spacer(Modifier.height(8.dp))
-                        if (options.isEmpty()) Text("No voices match your search.")
-                        LazyColumn(Modifier.weight(1f, fill = false).selectableGroup()) {
+                        OutlinedTextField(
+                            query, { query = it },
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            label = { Text("Search voices") },
+                            singleLine = true,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (options.isEmpty()) {
+                            Text("No voices match your search.", color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                        LazyColumn(
+                            Modifier.weight(1f, fill = false).selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             items(options, key = { it.name }) { voice ->
                                 val name = labels.getValue(voice.name)
                                 val locale = voice.locale.getDisplayName()
                                 val subtitle = if (voice == recommended) "Recommended · $locale" else locale
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                val isSelected = active == voice
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) colors.primaryContainer else Color.Transparent),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Box(Modifier.weight(1f)) {
-                                        VoiceOption(name, subtitle, active == voice,
+                                        VoiceOption(name, subtitle, isSelected,
                                             onClick = { onSelect(voice.name.takeUnless { voice == recommended }) })
                                     }
                                     IconButton(enabled = preview == null, onClick = { preview = voice }) {
-                                        Icon(Icons.Filled.PlayArrow, "Preview $name")
+                                        Icon(
+                                            Icons.Filled.PlayArrow,
+                                            "Preview $name",
+                                            tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }
@@ -249,30 +281,51 @@ internal fun SpeechVoiceDialog(
                     }
                 }
                 if (needsSetup) {
-                    Text(voiceSetupMessage(language), Modifier.padding(top = 8.dp))
-                    TextButton(onClick = { onClose(); context.openSpeechSettings() }) { Text("Speech settings") }
+                    Text(voiceSetupMessage(language), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(
+                        onClick = { onClose(); context.openSpeechSettings() },
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Speech settings") }
                 }
-                message?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
+                message?.let { Text(it, Modifier.padding(top = 8.dp), color = colors.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         dismissButton = if (preferred != null) {
-            { TextButton(onClick = { onSelect(null) }) { Text("Use automatic voice") } }
+            {
+                TextButton(onClick = { onSelect(null) }, shape = RoundedCornerShape(10.dp)) {
+                    Text("Use automatic voice")
+                }
+            }
         } else null,
-        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
+        confirmButton = {
+            TextButton(onClick = onClose, shape = RoundedCornerShape(10.dp)) { Text("Done") }
+        },
     )
 }
 
 @Composable
 private fun VoiceOption(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected, onClick = null)
         Column(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp)) {
-            Text(title)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+            )
+            subtitle?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }

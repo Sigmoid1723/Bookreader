@@ -28,8 +28,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
@@ -47,12 +50,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -255,10 +260,16 @@ class MainActivity : ComponentActivity() {
                     })
                 }
                 model.error?.let {
-                    AlertDialog(onDismissRequest = { model.error = null }, title = { Text(it.title) },
-                        text = { Text(it.message, Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
-                            TextButton(onClick = { model.error = null }) { Text("Close") }
-                        })
+                    AlertDialog(
+                        onDismissRequest = { model.error = null },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        title = { Text(it.title, style = MaterialTheme.typography.titleLarge) },
+                        text = { Text(it.message, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
+                        confirmButton = {
+                            TextButton(onClick = { model.error = null }, shape = RoundedCornerShape(10.dp)) { Text("Close") }
+                        },
+                    )
                 }
             }
             val shelf = books.orEmpty()
@@ -337,15 +348,30 @@ private fun LibraryScreen(
         val title = if (selectedCount == 1) "Remove 1 book?" else "Remove $selectedCount books?"
         AlertDialog(
             onDismissRequest = { confirmRemoval = false },
-            title = { Text(title) },
-            text = { Text("Your original files and saved progress are kept. Import the same files to restore them to your shelf.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRemoval = false
-                    model.removeSelected()
-                }) { Text("Remove from library") }
+            shape = RoundedCornerShape(16.dp),
+            containerColor = colors.surfaceContainerLow,
+            title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "Your original files and saved progress are kept. Import the same files to restore them to your shelf.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
             },
-            dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("Keep books") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRemoval = false
+                        model.removeSelected()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("Remove from library") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = false }, shape = RoundedCornerShape(10.dp)) {
+                    Text("Keep books")
+                }
+            },
         )
     }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -372,94 +398,188 @@ private fun LibraryScreen(
     Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Bookreader", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall, color = colors.onSurface)
                 if (selection == null) {
-                    if (books.isNotEmpty() || searching) FilledTonalIconButton(onClick = { if (searching) closeSearch() else searching = true }) {
-                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search,
-                            if (searching) "Close search" else "Search library")
+                    if (books.isNotEmpty() || searching) {
+                        Surface(
+                            onClick = { if (searching) closeSearch() else searching = true },
+                            modifier = Modifier.size(40.dp).semantics {
+                                contentDescription = if (searching) "Close search" else "Search library"
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (searching) colors.primaryContainer else colors.surfaceContainerLow,
+                            contentColor = if (searching) colors.onPrimaryContainer else colors.onSurface,
+                            border = BorderStroke(1.dp, if (searching) colors.primary.copy(alpha = 0.6f) else colors.outlineVariant),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (searching) Icons.Filled.Close else Icons.Filled.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
                     }
                     AppearanceButton(appearance, onAppearance)
-                } else Text("$selectedCount selected", color = colors.primary)
+                } else {
+                    Text(
+                        "$selectedCount selected",
+                        Modifier.background(colors.primaryContainer, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = colors.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
             if (searching && selection == null) {
                 val focus = remember { FocusRequester() }
                 val manager = LocalFocusManager.current
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                    singleLine = true, label = { Text("Search by title or author") },
+                OutlinedTextField(
+                    query, { query = it },
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp).focusRequester(focus),
+                    shape = RoundedCornerShape(10.dp),
+                    singleLine = true,
+                    label = { Text("Search by title or author") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
+                    keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }),
+                )
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
             val listState = key(showRecent, model.sort, query, filterByStar) { rememberLazyListState() }
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
                 item {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp).heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Library", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
-                        if (showRecent && selection == null && visibleBooks.isNotEmpty()) {
-                            TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
-                                Text("Select")
+                    val trackShape = RoundedCornerShape(10.dp)
+                    val tabShape = RoundedCornerShape(8.dp)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(colors.surfaceContainer, trackShape)
+                            .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), trackShape)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        val tabsEnabled = selection == null && !model.importing
+                        for ((isRecentTab, label) in listOf(false to "Imported", true to "Recently opened")) {
+                            val active = showRecent == isRecentTab
+                            Box(
+                                Modifier.weight(1f).heightIn(min = 38.dp).clip(tabShape)
+                                    .background(if (active) colors.primaryContainer else Color.Transparent)
+                                    .then(if (active) Modifier.border(1.dp, colors.primary.copy(alpha = 0.6f), tabShape) else Modifier)
+                                    .clickable(enabled = tabsEnabled, role = Role.Tab) { model.showRecent = isRecentTab }
+                                    .semantics { selected = active }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
-                    SecondaryTabRow(selectedTabIndex = if (showRecent) 1 else 0) {
-                        Tab(selected = !showRecent, enabled = selection == null && !model.importing,
-                            onClick = { model.showRecent = false }, text = { Text("Imported") })
-                        Tab(selected = showRecent, enabled = selection == null && !model.importing,
-                            onClick = { model.showRecent = true }, text = { Text("Recently opened") })
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     if (!loaded) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                            color = colors.primary,
+                            trackColor = colors.surfaceContainerHighest,
+                        )
                     } else if (selection == null && !showRecent &&
                         (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
                         ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
                             onOpenSample.takeIf { books.isEmpty() && !searching && !filterByStar })
                     } else if (showRecent && sectionBooks.isEmpty()) {
-                        Text("Files you open from a file manager appear here.",
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                        ) {
+                            Text(
+                                "Files you open from a file manager appear here.",
+                                Modifier.padding(16.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (selection != null) {
                         val hasUnselectedBooks = visibleBooks.any { it.id !in selection }
                         val deselectAll = !hasUnselectedBooks && selection.isNotEmpty()
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Select books", Modifier.weight(1f))
+                            Text("Select books", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                             TextButton(
                                 onClick = {
                                     model.selection = if (deselectAll) emptySet() else visibleBooks.map { it.id }.toSet()
                                 },
                                 enabled = !model.importing && !model.removing && (hasUnselectedBooks || deselectAll),
+                                shape = RoundedCornerShape(8.dp),
                             ) { Text(if (deselectAll) "Deselect All" else "Select All") }
                         }
-                        HorizontalDivider(color = colors.outlineVariant)
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                     }
                     if (sectionBooks.isNotEmpty()) {
                         if (selection == null && !showRecent) {
-                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(!starredOnly, { starredOnly = false }, label = { Text("All") },
-                                        leadingIcon = if (!starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) } } else null)
-                                    FilterChip(starredOnly, { starredOnly = true }, label = { Text("Starred") },
-                                        leadingIcon = if (starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) } } else null)
+                            FlowRow(
+                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FilterChip(
+                                        selected = !starredOnly,
+                                        onClick = { starredOnly = false },
+                                        shape = RoundedCornerShape(8.dp),
+                                        label = { Text("All", style = MaterialTheme.typography.labelLarge) },
+                                        leadingIcon = if (!starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) } } else null,
+                                    )
+                                    FilterChip(
+                                        selected = starredOnly,
+                                        onClick = { starredOnly = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        label = { Text("Starred", style = MaterialTheme.typography.labelLarge) },
+                                        leadingIcon = if (starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) } } else null,
+                                    )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                     SortMenu(model.sort, model::chooseSort)
-                                    TextButton(onClick = { model.selection = emptySet() }, enabled = !model.importing) {
-                                        Text("Select")
-                                    }
+                                    TextButton(
+                                        onClick = { model.selection = emptySet() },
+                                        enabled = !model.importing,
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) { Text("Select", style = MaterialTheme.typography.labelLarge) }
                                 }
                             }
-                            HorizontalDivider(color = colors.outlineVariant)
+                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+                        } else if (selection == null && showRecent && visibleBooks.isNotEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = { model.selection = emptySet() },
+                                    enabled = !model.importing,
+                                    shape = RoundedCornerShape(8.dp),
+                                ) { Text("Select", style = MaterialTheme.typography.labelLarge) }
+                            }
+                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                         }
                         if (visibleBooks.isEmpty()) {
                             Text(if (query.isNotBlank()) "No matching books" else "No starred books",
                                 Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
                             Text(if (query.isNotBlank()) "Try another title or author." else "Tap the star beside a book to find it here.",
-                                Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant)
+                                Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -479,33 +599,76 @@ private fun LibraryScreen(
                             model.toggleSelection(book.id)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().then(rowAction).padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        ShelfCover(book, Modifier.size(49.dp, 65.dp))
-                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                            Text(book.title, fontFamily = FontFamily.Serif, fontSize = 22.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (book.author.isNotBlank()) Text(book.author, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            BookFileDetails(book, color = colors.onSurfaceVariant)
-                            book.progress?.let { Text("${(it * 100).roundToInt()}% read", color = colors.primary, fontSize = 13.sp) }
+                    Row(
+                        Modifier.fillMaxWidth().then(rowAction).padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ShelfCover(book, Modifier.size(46.dp, 62.dp))
+                        Column(
+                            Modifier.weight(1f).padding(start = 14.dp, end = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                book.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
+                                color = colors.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (book.author.isNotBlank()) {
+                                Text(
+                                    book.author,
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                BookFileDetails(book, color = colors.onSurfaceVariant)
+                                book.progress?.let {
+                                    Text(
+                                        "${(it * 100).roundToInt()}% read",
+                                        color = colors.primary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
                         }
                         Box(contentAlignment = Alignment.CenterEnd) {
                             // Keep the title column the same width when the checkbox replaces the row action.
                             if (showRecent) {
-                                OutlinedButton(onClick = {
-                                    starredOnly = false
-                                    model.addToLibrary(book)
-                                }, enabled = selection == null && !model.importing,
-                                    modifier = if (selection == null) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}) {
-                                    Text("Add to library")
+                                OutlinedButton(
+                                    onClick = {
+                                        starredOnly = false
+                                        model.addToLibrary(book)
+                                    },
+                                    enabled = selection == null && !model.importing,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, colors.outlineVariant),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = if (selection == null) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
+                                ) {
+                                    Text("Add to library", style = MaterialTheme.typography.labelLarge)
                                 }
-                            } else if (selection == null) IconToggleButton(checked = book.starred, enabled = !model.importing,
-                                onCheckedChange = { model.setStarred(book.id, it) }) {
+                            } else if (selection == null) IconToggleButton(
+                                checked = book.starred,
+                                enabled = !model.importing,
+                                onCheckedChange = { model.setStarred(book.id, it) },
+                            ) {
                                 if (book.starred) {
-                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}")
+                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}", tint = colors.primary)
                                 } else {
-                                    Icon(painterResource(R.drawable.star_outline),
-                                        contentDescription = "Star ${book.title}")
+                                    Icon(
+                                        painterResource(R.drawable.star_outline),
+                                        contentDescription = "Star ${book.title}",
+                                        tint = colors.onSurfaceVariant,
+                                    )
                                 }
                             }
                             if (selection != null) {
@@ -515,26 +678,39 @@ private fun LibraryScreen(
                             }
                         }
                     }
-                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = .55f))
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = .55f))
                 }
             }
             if (selection == null && !showRecent && sectionBooks.isNotEmpty()) {
-                Button(onClick = onImport, enabled = !model.importing,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    shape = RoundedCornerShape(12.dp)) {
-                    Icon(Icons.Filled.Add, null)
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
+                Button(
+                    onClick = onImport,
+                    enabled = !model.importing,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (model.importing) "Importing…" else "Import book", modifier = Modifier.padding(6.dp))
+                    Text(if (model.importing) "Importing…" else "Import book", style = MaterialTheme.typography.labelLarge)
                 }
             } else if (selection != null) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { model.selection = null }, enabled = !model.removing,
-                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { model.selection = null },
+                        enabled = !model.removing,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    ) {
                         Text("Cancel")
                     }
-                    Button(onClick = { confirmRemoval = true }, enabled = selectedCount > 0 && !model.removing,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)) {
+                    Button(
+                        onClick = { confirmRemoval = true },
+                        enabled = selectedCount > 0 && !model.removing,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
                         Text(if (model.removing) "Removing…" else "Remove")
                     }
                 }
@@ -543,6 +719,7 @@ private fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadingPanel(
     appearance: Appearance,
@@ -552,60 +729,130 @@ private fun ReadingPanel(
     onOpen: (Book) -> Unit,
     onOpenSample: (() -> Unit)?,
 ) {
-    val panel = appearance.accent.darkBrand
-    val paper = androidx.compose.ui.graphics.Color(0xFFFBFAF6)
+    val colors = MaterialTheme.colorScheme
+    val bannerSurface = appearance.accent.darkBrand
     val detail = appearance.secondary.lightBrand
     val illustrationInk = appearance.accent.lightBrand
-    Surface(shape = RoundedCornerShape(18.dp), color = panel, contentColor = paper,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+    ) {
         if (book == null) {
-            Column(Modifier.fillMaxWidth().padding(24.dp)) {
-                Landscape(Modifier.fillMaxWidth().height(150.dp), illustrationInk, panel, detail)
-                Spacer(Modifier.height(22.dp))
-                Text("Your shelf is empty", style = MaterialTheme.typography.headlineSmall)
-                Text("Read EPUB, PDF and TXT books offline.", Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = onImport, enabled = !importing, modifier = Modifier.padding(top = 14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = detail, contentColor = panel)) {
-                    Icon(Icons.Filled.Add, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (importing) "Importing…" else "Import book")
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().height(112.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bannerSurface),
+                ) {
+                    Landscape(Modifier.fillMaxSize(), illustrationInk, bannerSurface, detail)
                 }
-                onOpenSample?.let {
-                    TextButton(onClick = it, enabled = !importing,
-                        colors = ButtonDefaults.textButtonColors(contentColor = paper)) {
-                        Text("Try a sample book")
+                Spacer(Modifier.height(16.dp))
+                Text("Your shelf is empty", style = MaterialTheme.typography.headlineSmall, color = colors.onSurface)
+                Text(
+                    "Read EPUB, PDF and TXT books offline.",
+                    Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onImport,
+                        enabled = !importing,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (importing) "Importing…" else "Import book")
+                    }
+                    onOpenSample?.let {
+                        OutlinedButton(
+                            onClick = it,
+                            enabled = !importing,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Text("Try a sample book")
+                        }
                     }
                 }
             }
         } else {
-            Row(Modifier.clickable(enabled = !importing, onClickLabel = "Continue reading") { onOpen(book) }
-                .padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Continue reading", style = MaterialTheme.typography.labelLarge, color = detail)
-                    Text(book.title, Modifier.padding(vertical = 5.dp)
-                        .clearAndSetSemantics { contentDescription = book.title },
-                        style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (book.author.isNotBlank()) Text(book.author, style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    BookFileDetails(book)
-                    book.progress?.let {
-                        Text("${(it * 100).roundToInt()}% read", style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(top = 8.dp))
-                        LinearProgressIndicator(progress = { it.toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.width(100.dp).padding(top = 4.dp),
-                            color = detail, trackColor = illustrationInk.copy(alpha = .3f))
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(enabled = !importing, onClickLabel = "Continue reading") { onOpen(book) }
+                    .height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(3.dp).fillMaxHeight().background(colors.primary))
+                Row(
+                    Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            "Continue reading",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
+                        )
+                        Text(
+                            book.title,
+                            Modifier.padding(top = 2.dp)
+                                .clearAndSetSemantics { contentDescription = book.title },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (book.author.isNotBlank()) {
+                            Text(
+                                book.author,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BookFileDetails(book, color = colors.onSurfaceVariant)
+                        book.progress?.let {
+                            Row(
+                                Modifier.padding(top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { it.toFloat().coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(88.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                    color = colors.primary,
+                                    trackColor = colors.surfaceContainerHighest,
+                                    drawStopIndicator = {},
+                                )
+                                Text(
+                                    "${(it * 100).roundToInt()}% read",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
+                    Spacer(Modifier.width(12.dp))
+                    ShelfCover(book, Modifier.size(56.dp, 76.dp))
                 }
-                Spacer(Modifier.width(12.dp))
-                ShelfCover(book, Modifier.size(60.dp, 80.dp))
             }
         }
     }
 }
 
 @Composable
-private fun BookFileDetails(book: Book, color: androidx.compose.ui.graphics.Color = LocalContentColor.current) {
+private fun BookFileDetails(book: Book, color: Color = LocalContentColor.current) {
     val context = LocalContext.current
     val library = (context.applicationContext as BookreaderApp).library
     var sizeBytes by remember(library, book.id, book.format) { mutableStateOf<Long?>(null) }
@@ -623,14 +870,31 @@ private fun BookFileDetails(book: Book, color: androidx.compose.ui.graphics.Colo
 @Composable
 private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Box {
-        TextButton(onClick = { expanded = true }) { Text("Sort") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        TextButton(onClick = { expanded = true }, shape = RoundedCornerShape(8.dp)) {
+            Text("Sort", style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(12.dp),
+            containerColor = colors.surfaceContainerLow,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+        ) {
             LibrarySort.entries.forEach { order ->
+                val active = order == sort
                 DropdownMenuItem(
-                    text = { Text(order.label) },
-                    leadingIcon = { RadioButton(selected = order == sort, onClick = null) },
-                    modifier = Modifier.semantics { selected = order == sort },
+                    text = {
+                        Text(
+                            order.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (active) colors.primary else colors.onSurface,
+                        )
+                    },
+                    leadingIcon = { RadioButton(selected = active, onClick = null) },
+                    modifier = Modifier.semantics { selected = active },
                     onClick = {
                         expanded = false
                         onChoose(order)

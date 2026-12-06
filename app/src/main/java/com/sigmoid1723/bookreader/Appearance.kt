@@ -37,7 +37,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -142,9 +144,73 @@ internal data class Appearance(
 }
 
 private val bookTypography = Typography(
-    displaySmall = TextStyle(fontFamily = FontFamily.Serif, fontSize = 42.sp, lineHeight = 48.sp),
-    headlineSmall = TextStyle(fontFamily = FontFamily.Serif, fontSize = 25.sp, lineHeight = 31.sp),
-    titleLarge = TextStyle(fontFamily = FontFamily.Serif, fontSize = 22.sp, lineHeight = 28.sp),
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.5).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.3).sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.4.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontFeatureSettings = "tnum",
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontFeatureSettings = "tnum",
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.2.sp,
+        fontFeatureSettings = "tnum",
+    ),
 )
 
 @Composable
@@ -167,13 +233,35 @@ internal fun AppearanceButton(
     showReadingMode: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     if (showReadingMode) {
-        TextButton(onClick = { open = true }, shape = RoundedCornerShape(4.dp)) { Text("Appearance") }
+        OutlinedButton(
+            onClick = { open = true },
+            modifier = Modifier.heightIn(min = 40.dp),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("Appearance", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     } else {
         OutlinedButton(
             onClick = { open = true },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        ) { Text("Appearance") }
+            modifier = Modifier.heightIn(min = 40.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text("Appearance", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     }
     if (open) {
         val maximumHeight = LocalConfiguration.current.screenHeightDp.dp * .88f
@@ -183,64 +271,84 @@ internal fun AppearanceButton(
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             BookreaderTheme(choice) {
+                val modalColors = MaterialTheme.colorScheme
                 Surface(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        .heightIn(max = maximumHeight).widthIn(max = 460.dp).fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        .heightIn(max = maximumHeight).widthIn(max = 440.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = modalColors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, modalColors.outlineVariant),
+                    shadowElevation = 12.dp,
                 ) {
                     Column {
-                        Column(
-                            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("Appearance", Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                "Appearance",
+                                Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = modalColors.onSurface,
+                            )
+                            Text(
+                                buildString {
+                                    append(choice.theme.label)
+                                    if (showFontSize) append(" · ${choice.percent}%")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = modalColors.onSurfaceVariant,
+                            )
                         }
+                        HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.7f))
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                                 .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             ThemePicker(choice, appThemeOnly = !showFontSize) {
                                 choice = choice.copy(theme = it)
                             }
                             if (showReadingMode) {
-                                HorizontalDivider()
+                                HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                 ReadingModePicker(if (showPdfInversion) choice.pdfMode else choice.textMode) {
                                     choice = if (showPdfInversion) choice.copy(pdfMode = it) else choice.copy(textMode = it)
                                 }
                             }
                             if (showFontSize) {
-                                HorizontalDivider()
+                                HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                 FontSizePreview(choice) { choice = choice.copy(percent = it) }
                                 ReadingFontPicker(choice.font) { choice = choice.copy(font = it) }
                             }
                             if (showPdfInversion) {
-                                HorizontalDivider()
+                                HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                 PdfInversionPreview(choice.invertPdfColors) {
                                     choice = choice.copy(invertPdfColors = it)
                                 }
                             }
-                            HorizontalDivider()
+                            HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                             AccentPicker("Primary color", choice.accent) { choice = choice.copy(accent = it) }
                             AccentPicker("Secondary color", choice.secondary) { choice = choice.copy(secondary = it) }
                             HighlightPreview(choice)
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.7f))
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = { open = false }) { Text("Cancel") }
+                            TextButton(
+                                onClick = { open = false },
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("Cancel") }
                             Button(
                                 onClick = {
                                     open = false
                                     onApply(choice)
                                 },
-                                modifier = Modifier.widthIn(min = 92.dp),
+                                modifier = Modifier.widthIn(min = 96.dp),
+                                shape = RoundedCornerShape(10.dp),
                             ) { Text("Apply") }
                         }
                     }
@@ -253,23 +361,36 @@ internal fun AppearanceButton(
 @Composable
 private fun ReadingFontPicker(selected: ReadingFont, onSelect: (ReadingFont) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(10.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Font", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val trackShape = RoundedCornerShape(10.dp)
+    val itemShape = RoundedCornerShape(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Font", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth().background(colors.surfaceContainer, trackShape)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.65f), trackShape)
+                .padding(3.dp).selectableGroup().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             for (font in ReadingFont.entries) {
                 val active = font == selected
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(shape)
-                        .background(if (active) colors.primaryContainer else colors.surface)
-                        .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 42.dp).clip(itemShape)
+                        .background(if (active) colors.primaryContainer else Color.Transparent)
+                        .then(if (active) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), itemShape) else Modifier)
                         .selectable(active, role = Role.RadioButton, onClick = { onSelect(font) })
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(font.label, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = font.preview)
+                    Text(
+                        font.label,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = font.preview,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -279,23 +400,36 @@ private fun ReadingFontPicker(selected: ReadingFont, onSelect: (ReadingFont) -> 
 @Composable
 private fun ReadingModePicker(mode: ReadingMode, onSelect: (ReadingMode) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column {
-        Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Column(Modifier.selectableGroup().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val trackShape = RoundedCornerShape(10.dp)
+    val itemShape = RoundedCornerShape(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Reading mode", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth().background(colors.surfaceContainer, trackShape)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.65f), trackShape)
+                .padding(3.dp).selectableGroup().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             for (option in ReadingMode.entries) {
                 val selected = option == mode
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) colors.primaryContainer else colors.surface)
-                        .border(1.dp, if (selected) colors.primary else colors.outlineVariant, RoundedCornerShape(10.dp))
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 44.dp).clip(itemShape)
+                        .background(if (selected) colors.primaryContainer else Color.Transparent)
+                        .then(if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), itemShape) else Modifier)
                         .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.Center,
                 ) {
-                    Text(option.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    RadioButton(selected = selected, onClick = null)
+                    Text(
+                        option.label,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -307,12 +441,13 @@ private fun ReadingModePicker(mode: ReadingMode, onSelect: (ReadingMode) -> Unit
 private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (DisplayMode) -> Unit) {
     val configuration = LocalConfiguration.current
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (appThemeOnly) "App theme" else "Theme",
             Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant,
         )
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
@@ -326,42 +461,43 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(shape)
                         .background(if (active) colors.primaryContainer else colors.surfaceContainer)
-                        .border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant, shape)
+                        .border(if (active) 1.5.dp else 1.dp, if (active) colors.primary else colors.outlineVariant, shape)
                         .selectable(active, role = Role.RadioButton, onClick = { onSelect(theme) })
                         .padding(5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
                             .background(if (appThemeOnly) swatchColors.background else Color(pageTheme.backgroundColor))
-                            .heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                            .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            .heightIn(min = 42.dp).padding(horizontal = 4.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             "Aa",
                             Modifier.clearAndSetSemantics {},
                             fontFamily = FontFamily.Serif,
-                            fontSize = 23.sp,
+                            fontSize = 20.sp,
                             color = if (appThemeOnly) swatchColors.onBackground else Color(pageTheme.contentColor),
                         )
                         if (active) {
                             Box(
-                                Modifier.align(Alignment.TopEnd).size(18.dp)
-                                    .background(colors.primaryContainer, CircleShape),
+                                Modifier.align(Alignment.TopEnd).size(16.dp)
+                                    .background(colors.primary, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.onPrimaryContainer)
+                                Icon(Icons.Default.Check, null, Modifier.size(11.dp), tint = colors.onPrimary)
                             }
                         }
                     }
                     Box(
-                        Modifier.weight(1f).fillMaxWidth().heightIn(min = 30.dp).padding(vertical = 2.dp),
+                        Modifier.weight(1f).fillMaxWidth().heightIn(min = 26.dp).padding(top = 4.dp, bottom = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             theme.label,
                             textAlign = TextAlign.Center,
-                            color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                            color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -374,37 +510,45 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
 @Composable
 private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    val shape = RoundedCornerShape(10.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val columns = ((maxWidth + 4.dp) / (54.dp * fontScale + 4.dp)).toInt()
+            val columns = ((maxWidth + 6.dp) / (56.dp * fontScale + 6.dp)).toInt()
                 .coerceIn(2, Accent.entries.size)
-            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (row in Accent.entries.chunked(columns)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (accent in row) {
                             val active = accent == selected
                             Column(
                                 Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
-                                    .background(if (active) colors.surfaceContainerHighest else colors.surface)
-                                    .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
+                                    .background(if (active) colors.surfaceContainerHighest else colors.surfaceContainer)
+                                    .border(if (active) 1.5.dp else 1.dp, if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.7f), shape)
                                     .selectable(active, role = Role.RadioButton, onClick = { onSelect(accent) })
                                     .semantics { contentDescription = "$title: ${accent.label}" }
-                                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                                    .padding(horizontal = 3.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                             ) {
                                 Box(
-                                    Modifier.size(28.dp).background(accent.darkBrand, CircleShape)
-                                        .border(1.dp, accent.lightBrand, CircleShape),
+                                    Modifier.size(24.dp).background(accent.darkBrand, CircleShape)
+                                        .border(1.dp, accent.lightBrand.copy(alpha = 0.85f), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(17.dp), tint = Color.White)
+                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = Color.White)
                                 }
-                                Text(accent.label, Modifier.clearAndSetSemantics {},
-                                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                                Text(
+                                    accent.label,
+                                    Modifier.clearAndSetSemantics {},
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -418,11 +562,21 @@ private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> 
 @Composable
 @OptIn(ExperimentalReadiumApi::class)
 private fun HighlightPreview(choice: Appearance) {
+    val colors = MaterialTheme.colorScheme
     val page = choice.pageTheme(LocalConfiguration.current)
-    val shape = RoundedCornerShape(8.dp)
+    val frameShape = RoundedCornerShape(10.dp)
     val tint = choice.secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f).compositeOver(Color(page.backgroundColor))
-    Text("Read-aloud highlight", Modifier.background(tint, shape).padding(horizontal = 10.dp, vertical = 5.dp),
-        color = Color(page.contentColor), style = MaterialTheme.typography.bodyMedium)
+    Box(
+        Modifier.fillMaxWidth().background(Color(page.backgroundColor), frameShape)
+            .border(1.dp, colors.outlineVariant, frameShape).padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            "Read-aloud highlight",
+            Modifier.background(tint, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color(page.contentColor),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
 @Composable
@@ -437,33 +591,37 @@ private fun FontSizePreview(choice: Appearance, onSizeChange: (Int) -> Unit) {
                 "Font size",
                 Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurfaceVariant,
             )
+            val stepperShape = RoundedCornerShape(8.dp)
             Row(
-                Modifier.background(colors.surfaceContainer, CircleShape)
-                    .border(1.dp, colors.outlineVariant, CircleShape),
+                Modifier.background(colors.surfaceContainer, stepperShape)
+                    .border(1.dp, colors.outlineVariant, stepperShape),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
                     onClick = { onSizeChange(choice.percent - 25) },
                     enabled = choice.percent > 75,
-                    modifier = Modifier.semantics { contentDescription = "Decrease font size" },
-                ) { Text("−", fontSize = 21.sp) }
+                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Decrease font size" },
+                ) { Text("−", fontSize = 19.sp) }
                 Text(
                     "${choice.percent}%",
+                    Modifier.widthIn(min = 44.dp),
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 )
                 IconButton(
                     onClick = { onSizeChange(choice.percent + 25) },
                     enabled = choice.percent < 200,
-                    modifier = Modifier.semantics { contentDescription = "Increase font size" },
-                ) { Text("+", fontSize = 21.sp) }
+                    modifier = Modifier.size(40.dp).semantics { contentDescription = "Increase font size" },
+                ) { Text("+", fontSize = 19.sp) }
             }
         }
         val pageShape = RoundedCornerShape(10.dp)
         Text(
             "The path followed the river into the hills.",
             Modifier.fillMaxWidth().background(Color(pageTheme.backgroundColor), pageShape)
-                .border(1.dp, colors.outlineVariant, pageShape).padding(horizontal = 14.dp, vertical = 12.dp),
+                .border(1.dp, colors.outlineVariant, pageShape).padding(horizontal = 14.dp, vertical = 10.dp),
             fontFamily = choice.font.preview,
             fontSize = (16 * scale).sp,
             lineHeight = (22 * scale).sp,
@@ -476,17 +634,20 @@ private fun FontSizePreview(choice: Appearance, onSizeChange: (Int) -> Unit) {
 private fun PdfInversionPreview(inverted: Boolean, onToggle: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pageShape = RoundedCornerShape(5.dp)
+    val rowShape = RoundedCornerShape(10.dp)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().clip(rowShape)
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), rowShape)
             .toggleable(inverted, role = Role.Switch, onValueChange = onToggle)
-            .heightIn(min = 56.dp).padding(vertical = 4.dp),
+            .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Canvas(
-            Modifier.size(width = 34.dp, height = 44.dp)
+            Modifier.size(width = 30.dp, height = 40.dp)
                 .background(if (inverted) Color.Black else Color.White, pageShape)
-                .border(1.dp, colors.outline, pageShape).padding(7.dp)
+                .border(1.dp, colors.outline, pageShape).padding(6.dp)
         ) {
             val ink = if (inverted) Color.White else Color.Black
             drawRect(ink.copy(alpha = 0.65f), size = Size(size.width, size.height * 0.38f))
@@ -497,7 +658,7 @@ private fun PdfInversionPreview(inverted: Boolean, onToggle: (Boolean) -> Unit) 
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Invert page colors", style = MaterialTheme.typography.titleSmall)
+            Text("Invert page colors", style = MaterialTheme.typography.titleMedium)
             Text("Reverse colors on PDF pages.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Switch(checked = inverted, onCheckedChange = null)

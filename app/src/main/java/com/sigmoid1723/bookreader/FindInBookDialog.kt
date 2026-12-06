@@ -1,14 +1,21 @@
 package com.sigmoid1723.bookreader
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.activity.compose.BackHandler
@@ -16,8 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -78,31 +88,55 @@ internal fun FindInBookControls(
         openMatch(matches[next])
     }
 
+    val colors = MaterialTheme.colorScheme
     if (!showingResults) {
         BackHandler(onBack = dismiss)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = { select(index - 1) }, enabled = index > 0) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous match")
             }
-            Text("${index + 1} of ${matches.size}")
+            Text(
+                "${index + 1} of ${matches.size}",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurface,
+            )
             IconButton(onClick = { select(index + 1) }, enabled = index + 1 < matches.size) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next match")
             }
-            TextButton(onClick = showResults) { Text("Results") }
-            IconButton(onClick = dismiss) { Icon(Icons.Default.Close, "Close search") }
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(
+                onClick = showResults,
+                modifier = Modifier.heightIn(min = 38.dp),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, colors.outlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colors.surfaceContainerLow,
+                    contentColor = colors.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ) { Text("Results", style = MaterialTheme.typography.labelLarge) }
+            IconButton(onClick = dismiss) {
+                Icon(Icons.Default.Close, "Close search", Modifier.size(20.dp))
+            }
         }
         return
     }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Find in book") },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = colors.surfaceContainerLow,
+        title = { Text("Find in book", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    shape = RoundedCornerShape(10.dp),
                     label = { Text("Search text") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -114,7 +148,9 @@ internal fun FindInBookControls(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = dismiss) { Text("Close") } },
+        confirmButton = {
+            TextButton(onClick = dismiss, shape = RoundedCornerShape(10.dp)) { Text("Close") }
+        },
     )
 }
 
@@ -127,31 +163,53 @@ private fun SearchResults(
     selectedIndex: Int,
     select: (Int) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     when {
         searching -> {
-            Text("Searching…")
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Searching…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.5.dp))
         }
-        failed -> Text("Could not finish searching this book.")
-        matches.isEmpty() -> Text(if (pdf) "No matches in selectable text." else "No matches.")
+        failed -> Text("Could not finish searching this book.", color = colors.error, style = MaterialTheme.typography.bodyMedium)
+        matches.isEmpty() -> Text(
+            if (pdf) "No matches in selectable text." else "No matches.",
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
     if (matches.isNotEmpty()) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp),
-            state = androidx.compose.foundation.lazy.rememberLazyListState(selectedIndex.coerceAtLeast(0))) {
+        LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(selectedIndex.coerceAtLeast(0)),
+        ) {
             itemsIndexed(matches) { index, match ->
-                Column(Modifier.fillMaxWidth().clickable { select(index) }.padding(vertical = 12.dp)) {
-                    if (index == selectedIndex) Text("Current match", style = MaterialTheme.typography.labelMedium)
+                val isCurrent = index == selectedIndex
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(if (isCurrent) colors.primaryContainer.copy(alpha = 0.55f) else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { select(index) }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    if (isCurrent) {
+                        Text("Current match", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                    }
                     match.locator.title?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = MaterialTheme.typography.labelMedium)
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
                     val text = match.locator.text
-                    Text(buildAnnotatedString {
-                        append(text.before.orEmpty())
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.highlight.orEmpty()) }
-                        append(text.after.orEmpty())
-                    })
+                    Text(
+                        buildAnnotatedString {
+                            append(text.before.orEmpty())
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.primary)) {
+                                append(text.highlight.orEmpty())
+                            }
+                            append(text.after.orEmpty())
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurface,
+                    )
                 }
-                HorizontalDivider()
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
             }
         }
     }

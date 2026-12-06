@@ -25,7 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-private val CoverShape = RoundedCornerShape(4.dp)
+private val CoverShape = RoundedCornerShape(6.dp)
 
 // A small landscape engraving, also used as the device on each clothbound cover.
 @Composable
@@ -88,18 +88,25 @@ internal fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
 @Composable
 private fun ClothCover(book: Book) {
     val cloth = when (book.id.hashCode().mod(4)) {
-        0 -> Color(0xFF41556C)
-        1 -> Color(0xFF80513D)
+        0 -> Color(0xFF222B38)
+        1 -> Color(0xFF423127)
         2 -> LocalAccent.current.darkBrand
-        else -> Color(0xFF675169)
+        else -> Color(0xFF382C42)
     }
-    val linen = Color(0xFFF2DDB6)
-    Box(Modifier.fillMaxSize().background(cloth)) {
-        Spacer(Modifier.fillMaxHeight().width(5.dp).background(Color.Black.copy(alpha = .17f)))
-        Column(Modifier.fillMaxSize().padding(start = 7.dp, top = 7.dp, end = 3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Landscape(Modifier.size(30.dp), linen, cloth, linen)
-            Text(book.format, color = Color.White, style = MaterialTheme.typography.labelSmall)
+    val ink = Color(0xFFE4E8F0)
+    Box(Modifier.fillMaxSize().background(cloth).border(1.dp, Color.White.copy(alpha = .08f), CoverShape)) {
+        Spacer(Modifier.fillMaxHeight().width(4.dp).background(Color.Black.copy(alpha = .24f)))
+        Column(
+            Modifier.fillMaxSize().padding(start = 6.dp, top = 7.dp, end = 4.dp, bottom = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Landscape(Modifier.size(26.dp), ink.copy(alpha = .75f), cloth, ink.copy(alpha = .9f))
+            Text(
+                book.format,
+                color = ink,
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }

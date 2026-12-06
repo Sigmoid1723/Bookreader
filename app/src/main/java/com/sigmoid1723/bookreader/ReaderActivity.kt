@@ -29,10 +29,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
@@ -42,7 +44,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
@@ -836,33 +841,40 @@ class ReaderActivity : FragmentActivity() {
             }
             epubScroll?.showSearch(searchActive, locator)
         }
+        val colors = MaterialTheme.colorScheme
         Column(Modifier.fillMaxWidth()) {
             if (!searchActive || finding) {
-                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(onClick = { finish() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to library")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to library", Modifier.size(22.dp))
                     }
-                    Text(title, Modifier.weight(1f).padding(vertical = 12.dp), fontFamily = FontFamily.Serif,
-                        fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        title,
+                        Modifier.weight(1f).padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (ready) {
                         IconButton(onClick = {
                             tapJob?.cancel()
                             searchActive = true
                             finding = true
                         }) {
-                            Icon(Icons.Default.Search, "Find in book")
+                            Icon(Icons.Default.Search, "Find in book", Modifier.size(21.dp))
                         }
                         if (!searchActive) IconButton(onClick = {
                             bookmarkMessage = null
                             showingBookmarks = true
                         }) {
-                            Icon(painterResource(R.drawable.bookmark_outline), "Bookmarks")
+                            Icon(painterResource(R.drawable.bookmark_outline), "Bookmarks", Modifier.size(21.dp))
                         }
-                        AppearanceButton(appearance, ::changeAppearance,
-                            showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
-                            showPdfInversion = pdf != null, showReadingMode = true)
                         IconButton(onClick = { updateFullScreen(true) }) {
-                            Icon(painterResource(R.drawable.fullscreen), "Full screen")
+                            Icon(painterResource(R.drawable.fullscreen), "Full screen", Modifier.size(20.dp))
                         }
                     }
                 }
@@ -888,8 +900,16 @@ class ReaderActivity : FragmentActivity() {
                 )
             }
             if (ready && (!searchActive || finding || listening)) book?.let { SpeechControls(it) }
-            HorizontalDivider()
-            error?.let { Text(it, Modifier.padding(16.dp)) }
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+            error?.let {
+                Text(
+                    it,
+                    Modifier.fillMaxWidth().padding(12.dp)
+                        .background(colors.errorContainer, RoundedCornerShape(10.dp)).padding(12.dp),
+                    color = colors.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 
@@ -899,56 +919,82 @@ class ReaderActivity : FragmentActivity() {
         val status = if (speech.bookId == selected.id) speech.status else SpeechStatus.IDLE
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
         val colors = MaterialTheme.colorScheme
-        val shape = RoundedCornerShape(4.dp)
-        val panel = colors.surfaceContainerLow
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            .background(panel, shape).padding(horizontal = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        val chipShape = RoundedCornerShape(8.dp)
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(
-                Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(painterResource(R.drawable.speaker), contentDescription = null)
+                Icon(
+                    painterResource(R.drawable.speaker),
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp),
+                    tint = if (enabled) colors.primary else colors.onSurfaceVariant,
+                )
                 Switch(
                     checked = enabled,
                     onCheckedChange = { on -> if (on) startNarration(selected) else stopNarration(selected) },
-                    modifier = Modifier.semantics { contentDescription = "Read aloud" },
+                    modifier = Modifier.scale(0.84f).semantics { contentDescription = "Read aloud" },
                 )
+                if (enabled) {
+                    IconButton(
+                        onClick = { togglePlayback(selected, status) },
+                        enabled = status != SpeechStatus.LOADING,
+                        modifier = Modifier.size(40.dp).semantics { contentDescription = playbackLabel(status) },
+                    ) { PlaybackIcon(status) }
+                    SleepTimerButton(selected, status != SpeechStatus.LOADING)
+                }
             }
-            if (enabled) {
-                IconButton(
-                    onClick = { togglePlayback(selected, status) },
-                    enabled = status != SpeechStatus.LOADING,
-                    modifier = Modifier.semantics { contentDescription = playbackLabel(status) },
-                ) { PlaybackIcon(status) }
-            }
-            if (enabled) SleepTimerButton(selected, status != SpeechStatus.LOADING)
             var speedOpen by remember { mutableStateOf(false) }
             Box {
-                TextButton(
-                    shape = shape,
+                OutlinedButton(
+                    shape = chipShape,
                     onClick = { speedOpen = true },
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Speech speed" },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.heightIn(min = 38.dp).semantics { contentDescription = "Speech speed" },
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.surfaceContainerLow,
+                        contentColor = colors.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text(speedLabel(speechSpeed))
-                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+                    Text(speedLabel(speechSpeed), style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(15.dp))
                 }
-                DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                DropdownMenu(
+                    expanded = speedOpen,
+                    onDismissRequest = { speedOpen = false },
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                ) {
                     SpeedOptions(selected, status) { speedOpen = false }
                 }
             }
-            Spacer(Modifier.width(4.dp))
-            TextButton(
-                shape = shape,
+            OutlinedButton(
+                shape = chipShape,
                 onClick = { voiceDialogSource = VoiceDialogSource.TOOLBAR },
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp),
-            ) { Text("Voice") }
+                modifier = Modifier.heightIn(min = 38.dp),
+                border = BorderStroke(1.dp, colors.outlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colors.surfaceContainerLow,
+                    contentColor = colors.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
         }
         if (status == SpeechStatus.ERROR) speech.message?.let {
-            Column(Modifier.fillMaxWidth().padding(12.dp).background(colors.errorContainer, shape).padding(12.dp)) {
-                Text(it, color = colors.onErrorContainer)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    .background(colors.errorContainer, RoundedCornerShape(10.dp)).padding(12.dp),
+            ) {
+                Text(it, color = colors.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                 if (speech.needsVoiceSetup) {
                     TextButton(onClick = { openSpeechSettings() }) { Text("Speech settings") }
                 }
@@ -967,109 +1013,148 @@ class ReaderActivity : FragmentActivity() {
         var choosingTimer by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
         val colors = MaterialTheme.colorScheme
-        val controlWidth = 88.dp
-        Box(Modifier.padding(10.dp).width(controlWidth)) {
+        val chipShape = RoundedCornerShape(8.dp)
+        Box(Modifier.padding(10.dp)) {
             Surface(
                 onClick = {
                     choosingSpeed = false
                     menuOpen = !menuOpen
                 },
-                modifier = Modifier.fillMaxWidth().semantics {
+                modifier = Modifier.width(76.dp).semantics {
                     contentDescription = "Playback controls"
                     stateDescription = if (menuOpen) "Expanded" else "Collapsed"
                 },
                 shape = CircleShape,
-                color = colors.primaryContainer,
-                contentColor = colors.onPrimaryContainer,
-                border = BorderStroke(1.dp, colors.primary),
-                shadowElevation = 5.dp,
+                color = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+                border = BorderStroke(1.dp, if (status == SpeechStatus.PLAYING) colors.primary else colors.outlineVariant),
+                shadowElevation = 4.dp,
             ) {
                 Row(
-                    Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                    Modifier.heightIn(min = 44.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(painterResource(R.drawable.speaker), null, Modifier.size(28.dp))
+                    Icon(
+                        painterResource(R.drawable.speaker),
+                        null,
+                        Modifier.size(20.dp),
+                        tint = if (status == SpeechStatus.PLAYING) colors.primary else colors.onSurface,
+                    )
                     Icon(
                         if (menuOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         null,
-                        Modifier.size(20.dp),
+                        Modifier.size(18.dp),
+                        tint = colors.onSurfaceVariant,
                     )
                 }
             }
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(controlWidth),
-                shape = RoundedCornerShape(12.dp),
-                containerColor = colors.surfaceContainer,
+                modifier = Modifier.width(244.dp),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
                 if (choosingSpeed) {
-                    IconButton(
-                        onClick = { choosingSpeed = false },
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls") }
-                    SpeedOptions(selected, status, textAlign = TextAlign.Center) { menuOpen = false }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { choosingSpeed = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls", Modifier.size(20.dp))
+                        }
+                        Text("Speed", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                    SpeedOptions(selected, status) { menuOpen = false }
                 } else {
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
-                            enabled = canNavigate,
-                            onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
-                        ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
-                        IconButton(
-                            enabled = canNavigate,
-                            onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
-                        ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
-                        FilledIconButton(
-                            enabled = canNavigate,
-                            onClick = {
-                                togglePlayback(selected, status)
-                                menuOpen = false
-                            },
-                            modifier = Modifier.semantics { contentDescription = playbackLabel(status) },
-                        ) { PlaybackIcon(status) }
-                        FilledTonalIconButton(onClick = {
-                            menuOpen = false
-                            stopNarration(selected)
-                            updateFullScreen(false)
-                        }) { Icon(painterResource(R.drawable.stop), stringResource(R.string.stop_narration)) }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        OutlinedButton(
-                            onClick = { choosingSpeed = true },
-                            modifier = Modifier.semantics { contentDescription = "Speech speed" },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(speedLabel(speechSpeed))
-                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+                            IconButton(
+                                enabled = canNavigate,
+                                onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
+                            ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
+                            FilledIconButton(
+                                enabled = canNavigate,
+                                onClick = {
+                                    togglePlayback(selected, status)
+                                    menuOpen = false
+                                },
+                                modifier = Modifier.size(44.dp).semantics { contentDescription = playbackLabel(status) },
+                                shape = CircleShape,
+                            ) { PlaybackIcon(status) }
+                            IconButton(
+                                enabled = canNavigate,
+                                onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
+                            ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    menuOpen = false
+                                    stopNarration(selected)
+                                    updateFullScreen(false)
+                                },
+                                modifier = Modifier.size(40.dp),
+                                shape = CircleShape,
+                            ) { Icon(painterResource(R.drawable.stop), stringResource(R.string.stop_narration), Modifier.size(18.dp)) }
                         }
-                        SleepTimerButton(selected, canNavigate) {
-                            menuOpen = false
-                            choosingTimer = true
-                        }
-                        OutlinedButton(
-                            enabled = status != SpeechStatus.LOADING,
-                            onClick = {
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { choosingSpeed = true },
+                                modifier = Modifier.heightIn(min = 38.dp).semantics { contentDescription = "Speech speed" },
+                                shape = chipShape,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.surfaceContainer,
+                                    contentColor = colors.onSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(speedLabel(speechSpeed), style = MaterialTheme.typography.labelLarge)
+                                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp))
+                            }
+                            SleepTimerButton(selected, canNavigate) {
                                 menuOpen = false
-                                voiceDialogSource = VoiceDialogSource.PLAYBACK
-                            },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) { Text("Voice") }
+                                choosingTimer = true
+                            }
+                            OutlinedButton(
+                                enabled = status != SpeechStatus.LOADING,
+                                onClick = {
+                                    menuOpen = false
+                                    voiceDialogSource = VoiceDialogSource.PLAYBACK
+                                },
+                                modifier = Modifier.heightIn(min = 38.dp),
+                                shape = chipShape,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.surfaceContainer,
+                                    contentColor = colors.onSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
+                            IconButton(
+                                onClick = {
+                                    menuOpen = false
+                                    updateFullScreen(false)
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) { Icon(painterResource(R.drawable.close), "Exit full screen", Modifier.size(18.dp)) }
+                        }
                     }
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                IconButton(
-                    onClick = {
-                        menuOpen = false
-                        updateFullScreen(false)
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) { Icon(painterResource(R.drawable.close), "Exit full screen") }
             }
             if (choosingTimer) SleepTimerDialog(selected) { choosingTimer = false }
             if (voiceDialogSource == VoiceDialogSource.PLAYBACK) BookVoiceDialog(selected)
@@ -1085,16 +1170,21 @@ class ReaderActivity : FragmentActivity() {
         IconButton(
             enabled = enabled,
             onClick = onOpen ?: { open = true },
-            modifier = Modifier.semantics {
+            modifier = Modifier.size(40.dp).semantics {
                 contentDescription = "Sleep timer"
                 stateDescription = timer.label
             },
         ) {
-            Icon(painterResource(R.drawable.sleep_timer), null, tint = when {
-                !enabled -> LocalContentColor.current
-                timer != SleepTimer.OFF -> MaterialTheme.colorScheme.primary
-                else -> LocalContentColor.current
-            })
+            Icon(
+                painterResource(R.drawable.sleep_timer),
+                null,
+                Modifier.size(20.dp),
+                tint = when {
+                    !enabled -> LocalContentColor.current
+                    timer != SleepTimer.OFF -> MaterialTheme.colorScheme.primary
+                    else -> LocalContentColor.current
+                },
+            )
         }
         if (open) SleepTimerDialog(selected) { open = false }
     }
@@ -1104,30 +1194,45 @@ class ReaderActivity : FragmentActivity() {
         val settings by remember(selected.id) { ReadAloudService.state.map {
             if (it.bookId == selected.id) it.sleepTimer to it.chapterTimerAvailable else SleepTimer.OFF to false
         }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to false)
+        val colors = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Sleep timer") },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = colors.surfaceContainerLow,
+            title = { Text("Sleep timer", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SleepTimer.entries.filter { it != SleepTimer.CHAPTER || settings.second || settings.first == it }
                         .forEach { option ->
+                            val active = settings.first == option
+                            val rowShape = RoundedCornerShape(10.dp)
                             TextButton(
                                 onClick = {
                                     ReadAloudService.setSleepTimer(this@ReaderActivity, selected.id, option)
                                     onDismiss()
                                 },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                                    this.selected = settings.first == option
-                                },
+                                shape = rowShape,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clip(rowShape)
+                                    .background(if (active) colors.primaryContainer else ComposeColor.Transparent)
+                                    .semantics { this.selected = active },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
-                                RadioButton(selected = settings.first == option, onClick = null)
-                                Spacer(Modifier.width(12.dp))
-                                Text(option.label, Modifier.weight(1f))
+                                RadioButton(selected = active, onClick = null)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    option.label,
+                                    Modifier.weight(1f),
+                                    color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
                             }
                         }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+            confirmButton = {
+                TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) { Text("Done") }
+            },
         )
     }
 
@@ -1178,11 +1283,24 @@ class ReaderActivity : FragmentActivity() {
         textAlign: TextAlign = TextAlign.Start,
         onSelected: () -> Unit,
     ) {
+        val colors = MaterialTheme.colorScheme
         for (step in 2..8) {
             val value = step * .25f
+            val active = value == speechSpeed
             DropdownMenuItem(
-                text = { Text(speedLabel(value), Modifier.fillMaxWidth(), textAlign = textAlign) },
-                modifier = Modifier.semantics { this.selected = value == speechSpeed },
+                text = {
+                    Text(
+                        speedLabel(value),
+                        Modifier.fillMaxWidth(),
+                        textAlign = textAlign,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) colors.primary else colors.onSurface,
+                    )
+                },
+                trailingIcon = if (active) {
+                    { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.primary) }
+                } else null,
+                modifier = Modifier.semantics { this.selected = active },
                 onClick = {
                     setSpeechSpeed(selected, status, value)
                     onSelected()
@@ -1240,46 +1358,97 @@ class ReaderActivity : FragmentActivity() {
 
     @Composable
     private fun ReadingFooter() {
+        val colors = MaterialTheme.colorScheme
         var jumping by remember { mutableStateOf(false) }
         if (jumping) {
             var input by remember { mutableStateOf("") }
             val target = input.toIntOrNull()?.takeIf { it in 1..pages }
-            AlertDialog(onDismissRequest = { jumping = false }, title = { Text("Go to page") },
-                text = { OutlinedTextField(input, { input = it }, singleLine = true,
-                    label = { Text("Page (1–$pages)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
-                confirmButton = { TextButton(enabled = target != null, onClick = {
-                    target?.let { pdf?.jumpTo(it - 1, false) }
-                    jumping = false
-                }) { Text("Go") } },
-                dismissButton = { TextButton(onClick = { jumping = false }) { Text("Cancel") } })
+            AlertDialog(
+                onDismissRequest = { jumping = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = colors.surfaceContainerLow,
+                title = { Text("Go to page", style = MaterialTheme.typography.titleLarge) },
+                text = {
+                    OutlinedTextField(
+                        input, { input = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        label = { Text("Page (1–$pages)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = target != null,
+                        shape = RoundedCornerShape(10.dp),
+                        onClick = {
+                            target?.let { pdf?.jumpTo(it - 1, false) }
+                            jumping = false
+                        },
+                    ) { Text("Go") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { jumping = false }, shape = RoundedCornerShape(10.dp)) { Text("Cancel") }
+                },
+            )
         }
         val opened = publication
         val fragment = epub
         val fraction = if (pages > 0) page.toDouble() / pages else readingProgress
-        val colors = MaterialTheme.colorScheme
         Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-                if (fraction != null) LinearProgressIndicator(progress = { fraction.toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), trackColor = colors.surfaceContainerHighest)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (pages > 0) {
-                        OutlinedButton({ jumping = true }, Modifier.heightIn(min = 48.dp)) {
-                            Text("$page / $pages")
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
-                        }
-                    } else if (ready && opened != null) {
-                        ChaptersButton(opened, readingLocation) { link ->
-                            if (fragment != null) fragment.go(link) else epubScroll?.go(link)
-                        }
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                    color = colors.primary,
+                    trackColor = colors.surfaceContainerHighest,
+                    drawStopIndicator = {},
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (pages > 0) {
+                    OutlinedButton(
+                        onClick = { jumping = true },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = colors.onSurface,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("$page / $pages", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
                     }
-                    Spacer(Modifier.weight(1f))
-                    fraction?.let {
-                        Text("${(it * 100).roundToInt()}% read", Modifier.padding(start = 8.dp),
-                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                } else if (ready && opened != null) {
+                    ChaptersButton(opened, readingLocation) { link ->
+                        if (fragment != null) fragment.go(link) else epubScroll?.go(link)
                     }
+                }
+                Spacer(Modifier.weight(1f))
+                if (ready) {
+                    AppearanceButton(
+                        appearance,
+                        ::changeAppearance,
+                        showFontSize = publication != null && publication?.metadata?.presentation?.layout != EpubLayout.FIXED,
+                        showPdfInversion = pdf != null,
+                        showReadingMode = true,
+                    )
+                }
+                fraction?.let {
+                    Text(
+                        "${(it * 100).roundToInt()}% read",
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
         }

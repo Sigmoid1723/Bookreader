@@ -68,12 +68,23 @@ internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: 
         fragment.isNotEmpty() && fragment in location?.locations?.fragments.orEmpty()
     } ?: lastChosen.takeIf { it in matching } ?: matching.firstOrNull() ?: -1
     var expanded by remember { mutableStateOf(false) }
+    val triggerColors = MaterialTheme.colorScheme
     Box {
-        OutlinedButton({ expanded = !expanded }, Modifier.heightIn(min = 48.dp)) {
-            Text("Chapters")
-            Spacer(Modifier.width(6.dp))
+        OutlinedButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.heightIn(min = 40.dp),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, triggerColors.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = triggerColors.surfaceContainerLow,
+                contentColor = triggerColors.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("Chapters", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.width(4.dp))
             Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null,
-                Modifier.size(18.dp))
+                Modifier.size(16.dp))
         }
         if (expanded) {
             val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
@@ -98,16 +109,15 @@ internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: 
                 val colors = MaterialTheme.colorScheme
                 val screen = LocalConfiguration.current
                 Surface(
-                    Modifier.width((screen.screenWidthDp.dp - 24.dp).coerceIn(160.dp, 360.dp)),
-                    shape = RoundedCornerShape(20.dp),
+                    Modifier.width((screen.screenWidthDp.dp - 24.dp).coerceIn(180.dp, 360.dp)),
+                    shape = RoundedCornerShape(14.dp),
                     color = colors.surfaceContainerLow,
                     border = BorderStroke(1.dp, colors.outlineVariant),
-                    shadowElevation = 8.dp,
+                    shadowElevation = 10.dp,
                 ) {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().background(colors.surfaceContainerHigh)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -115,27 +125,28 @@ internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: 
                             if (current >= 0) Text("${current + 1} of ${entries.size}", color = colors.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelMedium)
                         }
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                         LazyColumn(
                             Modifier.heightIn(max = (screen.screenHeightDp * .48f).dp)
                                 .selectableGroup(),
                             state = rememberLazyListState((current - 1).coerceAtLeast(0)),
-                            contentPadding = PaddingValues(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             items(entries.size) { index ->
                                 val (link, depth) = entries[index]
                                 val active = index == current
-                                val shape = RoundedCornerShape(10.dp)
+                                val shape = RoundedCornerShape(8.dp)
                                 Row(
                                     Modifier.fillMaxWidth().clip(shape)
-                                        .background(if (active) colors.primaryContainer else colors.surface)
+                                        .background(if (active) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                                         .selectable(active, role = Role.RadioButton) {
                                             lastChosen = index
                                             expanded = false
                                             onGo(link)
                                         }
-                                        .heightIn(min = 48.dp)
-                                        .padding(start = (12 + depth.coerceAtMost(4) * 10).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                                        .heightIn(min = 44.dp)
+                                        .padding(start = (12 + depth.coerceAtMost(4) * 10).dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -143,7 +154,7 @@ internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: 
                                         Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 3, overflow = TextOverflow.Ellipsis,
                                         color = if (active) colors.onPrimaryContainer else colors.onSurface)
-                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(18.dp),
+                                    if (active) Icon(Icons.Default.Check, null, Modifier.size(16.dp),
                                         tint = colors.onPrimaryContainer)
                                 }
                             }

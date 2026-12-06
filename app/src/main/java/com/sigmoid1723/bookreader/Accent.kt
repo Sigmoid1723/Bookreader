@@ -7,45 +7,45 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 internal enum class Accent(val label: String, val darkBrand: Color, val lightBrand: Color) {
-    GREEN("Pine", Color(0xFF225747), Color(0xFF99D4BD)),
-    BLUE("Indigo", Color(0xFF3D4D83), Color(0xFFBAC7F8)),
-    PURPLE("Plum", Color(0xFF5E4063), Color(0xFFDDB9E1)),
-    SEPIA("Walnut", Color(0xFF664731), Color(0xFFE8C0A2)),
-    CHARCOAL("Slate", Color(0xFF454F5B), Color(0xFFBFCADB));
+    GREEN("Pine", Color(0xFF164E3F), Color(0xFF92D6BE)),
+    BLUE("Indigo", Color(0xFF2A437A), Color(0xFFB4C7FF)),
+    PURPLE("Plum", Color(0xFF553864), Color(0xFFDFBAE9)),
+    SEPIA("Walnut", Color(0xFF62422B), Color(0xFFE8C0A0)),
+    CHARCOAL("Slate", Color(0xFF303844), Color(0xFFC6D0DE));
 
     val highlight get() = lerp(darkBrand, lightBrand, .65f)
 
     fun colors(darkMode: Boolean, secondary: Accent) = if (darkMode) {
         darkColorScheme(
             primary = lightBrand, onPrimary = Night,
-            primaryContainer = lerp(Night, darkBrand, .65f), onPrimaryContainer = LightInk,
+            primaryContainer = lerp(Night, darkBrand, .58f), onPrimaryContainer = LightInk,
             secondary = secondary.lightBrand, onSecondary = Night,
-            secondaryContainer = lerp(Night, secondary.darkBrand, .7f), onSecondaryContainer = LightInk,
+            secondaryContainer = lerp(Night, secondary.darkBrand, .62f), onSecondaryContainer = LightInk,
             background = Night, onBackground = LightInk,
-            surface = Night, onSurface = LightInk, onSurfaceVariant = Color(0xFFC6C9C6),
+            surface = Night, onSurface = LightInk, onSurfaceVariant = Color(0xFFA8B1BE),
             surfaceVariant = NightHigh, surfaceTint = lightBrand,
             surfaceDim = Night, surfaceBright = NightHighest,
-            surfaceContainerLowest = Color(0xFF101412), surfaceContainerLow = Color(0xFF1C221F),
-            surfaceContainer = Color(0xFF232A26), surfaceContainerHigh = NightHigh,
+            surfaceContainerLowest = Color(0xFF07080A), surfaceContainerLow = Color(0xFF12151A),
+            surfaceContainer = Color(0xFF171B21), surfaceContainerHigh = NightHigh,
             surfaceContainerHighest = NightHighest,
             inversePrimary = darkBrand, inverseSurface = Paper, inverseOnSurface = Ink,
-            outline = Color(0xFF919A94), outlineVariant = Color(0xFF46514B),
+            outline = Color(0xFF8D97A6), outlineVariant = Color(0xFF282F3A),
         )
     } else {
         lightColorScheme(
             primary = darkBrand, onPrimary = Paper,
-            primaryContainer = lerp(Paper, lightBrand, .50f), onPrimaryContainer = Ink,
+            primaryContainer = lerp(Paper, lightBrand, .42f), onPrimaryContainer = Ink,
             secondary = secondary.darkBrand, onSecondary = Paper,
-            secondaryContainer = lerp(Paper, secondary.lightBrand, .55f), onSecondaryContainer = Ink,
+            secondaryContainer = lerp(Paper, secondary.lightBrand, .46f), onSecondaryContainer = Ink,
             background = Paper, onBackground = Ink,
-            surface = Paper, onSurface = Ink, onSurfaceVariant = Color(0xFF505850),
-            surfaceVariant = Color(0xFFE7E8E1), surfaceTint = darkBrand,
-            surfaceDim = Color(0xFFE2E3DB), surfaceBright = Paper,
-            surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F5EF),
-            surfaceContainer = Color(0xFFEEEFE9), surfaceContainerHigh = Color(0xFFE8EBE4),
-            surfaceContainerHighest = Color(0xFFE1E5DE),
+            surface = Paper, onSurface = Ink, onSurfaceVariant = Color(0xFF4A5362),
+            surfaceVariant = Color(0xFFE5E9F0), surfaceTint = darkBrand,
+            surfaceDim = Color(0xFFE1E6EE), surfaceBright = Paper,
+            surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF3F5F8),
+            surfaceContainer = Color(0xFFECEFF4), surfaceContainerHigh = Color(0xFFE5E9F0),
+            surfaceContainerHighest = Color(0xFFDCE1E9),
             inversePrimary = lightBrand, inverseSurface = Night, inverseOnSurface = LightInk,
-            outline = Color(0xFF68736B), outlineVariant = Color(0xFFC2CAC1),
+            outline = Color(0xFF5A6473), outlineVariant = Color(0xFFD4DAE3),
         )
     }
 
@@ -64,9 +64,9 @@ internal const val SPEECH_HIGHLIGHT_ALPHA = 76
 
 internal val LocalAccent = staticCompositionLocalOf { Accent.GREEN }
 
-private val Paper = Color(0xFFFBFAF6)
-private val Ink = Color(0xFF212923)
-private val Night = Color(0xFF171C19)
-private val LightInk = Color(0xFFF0F3ED)
-private val NightHigh = Color(0xFF2D3530)
-private val NightHighest = Color(0xFF363F39)
+private val Paper = Color(0xFFFAFBFD)
+private val Ink = Color(0xFF0F1419)
+private val Night = Color(0xFF0B0D10)
+private val LightInk = Color(0xFFF2F5F9)
+private val NightHigh = Color(0xFF1F242C)
+private val NightHighest = Color(0xFF272E38)
