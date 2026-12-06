@@ -44,12 +44,25 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.preferences.FontFamily as EpubFontFamily
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 
 internal enum class ReadingMode(val label: String) {
     PAGED("Paged"),
     CONTINUOUS("Continuous scroll"),
+}
+
+internal enum class ReadingFont(
+    val label: String,
+    val cssFamily: String?,
+    val asset: String?,
+    val fallback: String,
+    val preview: FontFamily,
+) {
+    DEFAULT("Default", null, null, "serif", FontFamily.Serif),
+    SERIF("Serif", "Noto Serif", "reader-fonts/NotoSerif-Regular.ttf", "serif", FontFamily.Serif),
+    SANS_SERIF("Sans serif", "Noto Sans", "reader-fonts/NotoSans-Regular.ttf", "sans-serif", FontFamily.SansSerif),
 }
 
 internal enum class DisplayMode(val label: String) {
@@ -73,11 +86,13 @@ internal data class Appearance(
     val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
     val accent: Accent = Accent.GREEN,
     val secondary: Accent = Accent.PURPLE,
+    val font: ReadingFont = ReadingFont.DEFAULT,
 ) {
     fun pageTheme(configuration: Configuration) = if (theme.isDark(configuration)) Theme.DARK else Theme.LIGHT
 
-    fun preferences(configuration: Configuration) = EpubPreferences(
+    fun preferences(configuration: Configuration, fixedLayout: Boolean = false) = EpubPreferences(
         fontSize = percent / 100.0, theme = pageTheme(configuration), scroll = false,
+        fontFamily = font.cssFamily?.takeUnless { fixedLayout }?.let(::EpubFontFamily),
     )
 
     fun colors(configuration: Configuration): ColorScheme = accent.colors(theme.isDark(configuration), secondary)
@@ -95,6 +110,7 @@ internal data class Appearance(
         preferencesStore(context).edit()
             .putInt("size", percent).putString("theme", theme.name)
             .putBoolean("invert_pdf_colors", invertPdfColors)
+            .putString("font_family", font.name)
             .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
             .putString(ACCENT_KEY, accent.name).putString("secondary", secondary.name).apply()
     }
@@ -107,6 +123,7 @@ internal data class Appearance(
         fun load(context: Context): Appearance {
             val prefs = preferencesStore(context)
             val savedTheme = prefs.getString("theme", null)
+            val savedFont = prefs.getString("font_family", null)
             return Appearance(
                 percent = prefs.getInt("size", 100).coerceIn(75, 200),
                 theme = DisplayMode.entries.find { it.name == savedTheme } ?: DisplayMode.SYSTEM,
@@ -118,6 +135,7 @@ internal data class Appearance(
                 accent = Accent.fromPreference(prefs.getString(ACCENT_KEY, null))
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
                 secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
+                font = ReadingFont.entries.find { it.name == savedFont } ?: ReadingFont.DEFAULT,
             )
         }
     }
@@ -198,6 +216,7 @@ internal fun AppearanceButton(
                             if (showFontSize) {
                                 HorizontalDivider()
                                 FontSizePreview(choice) { choice = choice.copy(percent = it) }
+                                ReadingFontPicker(choice.font) { choice = choice.copy(font = it) }
                             }
                             if (showPdfInversion) {
                                 HorizontalDivider()
@@ -225,6 +244,32 @@ internal fun AppearanceButton(
                             ) { Text("Apply") }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingFontPicker(selected: ReadingFont, onSelect: (ReadingFont) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Font", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (font in ReadingFont.entries) {
+                val active = font == selected
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(shape)
+                        .background(if (active) colors.primaryContainer else colors.surface)
+                        .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(font) })
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(font.label, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = font.preview)
                 }
             }
         }
@@ -419,7 +464,7 @@ private fun FontSizePreview(choice: Appearance, onSizeChange: (Int) -> Unit) {
             "The path followed the river into the hills.",
             Modifier.fillMaxWidth().background(Color(pageTheme.backgroundColor), pageShape)
                 .border(1.dp, colors.outlineVariant, pageShape).padding(horizontal = 14.dp, vertical = 12.dp),
-            fontFamily = FontFamily.Serif,
+            fontFamily = choice.font.preview,
             fontSize = (16 * scale).sp,
             lineHeight = (22 * scale).sp,
             color = Color(pageTheme.contentColor),

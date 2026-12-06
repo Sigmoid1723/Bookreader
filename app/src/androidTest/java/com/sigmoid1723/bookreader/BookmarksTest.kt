@@ -95,22 +95,22 @@ class BookmarksTest {
             Appearance(percent = 100, textMode = initialMode).save(app)
             val middle = chapter.copy(locations = Locator.Locations(progression = 0.5))
             runBlocking { app.library.books.savePosition(book.id, middle.toJSON().toString(), 0.5) }
-            open(book).use {
+            val bookmark = open(book).use { reader ->
                 saveBookmark()
+                val saved = bookmarks(book).single()
+                selectReadingFont(device, ReadingFont.SANS_SERIF)
+                assertCharacterVisible(reader, saved, ReadingFont.SANS_SERIF)
+                saved
             }
-            val bookmark = bookmarks(book).single()
-            val locator = requireNotNull(Locator.fromJSON(JSONObject(bookmark.locator)))
-            val selector = requireNotNull(locator.locations["cssSelector"] as? String)
-            val offset = requireNotNull(locator.locations["bookmarkOffset"] as? Number).toInt()
-            assertTrue("The bookmark must be inside the long paragraph", offset > 100)
 
             for (mode in ReadingMode.entries) {
-                Appearance(percent = 155, textMode = mode).save(app)
+                val font = if (mode == ReadingMode.PAGED) ReadingFont.SERIF else ReadingFont.SANS_SERIF
+                Appearance(percent = 155, textMode = mode, font = font).save(app)
                 runBlocking { app.library.books.savePosition(book.id, start.toJSON().toString(), 0.0) }
                 open(book).use { reader ->
                     showBookmarks()
                     control(By.text(bookmark.label)).click()
-                    assertCharacterVisible(reader, locator.href.toString(), selector, offset)
+                    assertCharacterVisible(reader, bookmark, font)
                 }
             }
         } finally {
@@ -121,14 +121,20 @@ class BookmarksTest {
     }
 
     private fun assertCharacterVisible(
-        reader: ActivityScenario<ReaderActivity>, href: String, selector: String, offset: Int,
+        reader: ActivityScenario<ReaderActivity>, bookmark: Bookmark, font: ReadingFont,
     ) {
+        val locator = requireNotNull(Locator.fromJSON(JSONObject(bookmark.locator)))
+        val href = locator.href.toString()
+        val selector = requireNotNull(locator.locations["cssSelector"] as? String)
+        val offset = requireNotNull(locator.locations["bookmarkOffset"] as? Number).toInt()
+        assertTrue("The bookmark must be inside the long paragraph", offset > 100)
         val script = """
             (() => {
                 const visible = (doc, left = 0, top = 0) => {
                     if (!doc || !doc.location.pathname.endsWith(${JSONObject.quote(href)})) return false;
                     const node = doc.querySelector(${JSONObject.quote(selector)})?.firstChild;
                     if (!node || node.length <= $offset) return false;
+                    if (!doc.defaultView.getComputedStyle(node.parentElement).fontFamily.includes(${JSONObject.quote(font.cssFamily)})) return false;
                     const range = doc.createRange();
                     range.setStart(node, $offset);
                     range.setEnd(node, $offset + 1);

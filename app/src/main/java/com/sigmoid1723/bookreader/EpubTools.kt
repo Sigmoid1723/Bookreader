@@ -137,7 +137,7 @@ internal suspend fun EpubNavigatorFragment.goToBookmark(script: String, bookmark
     val progression = withTimeoutOrNull(2500) {
         var result: Double? = null
         while (result == null) {
-            if (evaluateJavascript("decodeURI(location.pathname).endsWith($path)") == "true") {
+            if (evaluateJavascript("decodeURI(location.pathname).endsWith($path) && document.fonts.status === 'loaded'") == "true") {
                 result = speechScript(script, call, ::evaluateJavascript)?.toDoubleOrNull()
             }
             if (result == null) delay(32)
@@ -211,6 +211,14 @@ internal suspend fun EpubNavigatorFragment.followSentence(
     }
     val progression = result?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: return
     if (canTurnPage()) go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.isSpeechVisible(script: String, passage: Locator, offset: Int): Boolean {
+    if (currentLocator.value.href != passage.href) return false
+    val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
+        .put(passage.text.before.orEmpty()).put(offset)
+    return speechScript(script, "wordVisible.apply(null,$args)", ::evaluateJavascript) == "true"
 }
 
 internal suspend fun WebView.evaluateSpeechJavascript(script: String): String? =

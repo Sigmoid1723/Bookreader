@@ -242,6 +242,11 @@ function createBookreaderSpeech(window, document) {
         return Array.from(sentenceRange(selector, quote, before)?.getClientRects() || []);
     }
 
+    function wordVisible(selector, quote, before, offset) {
+        const rect = sentenceRange(selector, quote, before, offset)?.getBoundingClientRect();
+        return !!rect?.width && rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight;
+    }
+
     function follow(selector, quote, before, word, session, visible, align, scrolling, rtl) {
         const range = sentenceRange(selector, quote, before, word);
         if (!range) return false;
@@ -274,5 +279,5 @@ function createBookreaderSpeech(window, document) {
     }
 
     return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects, searchRange, searchPage,
-        bookmarkRange, bookmarkPage};
+        bookmarkRange, bookmarkPage, wordVisible};
 }

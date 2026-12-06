@@ -227,6 +227,7 @@ class ReaderSmokeTest {
         fun toggleInversion(action: String) {
             revealReaderControls(device)
             requireNotNull(device.wait(Until.findObject(By.text("Appearance")), 10_000)).click()
+            assertFalse(device.hasObject(By.text("Font")))
             requireNotNull(device.wait(Until.findObject(By.text("Invert page colors")), 10_000)).click()
             requireNotNull(device.findObject(By.text(action))).click()
         }

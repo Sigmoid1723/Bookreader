@@ -161,6 +161,8 @@ internal class EpubScrollView(
         return locatorFromPosition(message) ?: position.value
     }
 
+    suspend fun isSpeechVisible(): Boolean = evaluateSpeechJavascript("window.bookreaderSpeechVisible?.()") == "true"
+
     fun release() {
         channel?.close()
         channel = null
@@ -219,6 +221,7 @@ internal class EpubScrollView(
             put("scrollOffset", message.optDouble("offset", 0.0))
             put("scrollWidth", message.optDouble("width", 0.0))
             put("scrollFont", message.optInt("font", 0))
+            message.optString("family").takeIf(String::isNotEmpty)?.let { put("scrollFontFamily", it) }
         }
         return base.copy(
             locations = base.locations.copy(
@@ -250,11 +253,15 @@ internal class EpubScrollView(
         .put("offset", locator?.locations?.get("scrollOffset"))
         .put("width", locator?.locations?.get("scrollWidth"))
         .put("font", locator?.locations?.get("scrollFont"))
+        .put("family", locator?.locations?.get("scrollFontFamily"))
 
     private fun pageStyle(appearance: Appearance): JSONObject {
         val theme = appearance.pageTheme(resources.configuration)
         fun cssColor(color: Int) = "#%06x".format(color and 0xffffff)
         return JSONObject().put("size", appearance.percent)
+            .put("family", appearance.font.cssFamily)
+            .put("fontUrl", appearance.font.asset?.let { "/$it" })
+            .put("fontFallback", appearance.font.fallback)
             .put("background", cssColor(theme.backgroundColor))
             .put("foreground", cssColor(theme.contentColor))
     }
@@ -273,6 +280,10 @@ internal class EpubScrollView(
             "$ORIGIN/speech.js" -> return response("application/javascript", speechScript.byteInputStream(), "UTF-8")
             "$ORIGIN/reader.js" -> return response("application/javascript", resources.openRawResource(R.raw.epub_scroll), "UTF-8")
         }
+        val fontAsset = ReadingFont.entries.firstNotNullOfOrNull { font ->
+            font.asset?.takeIf { uri.toString() == "$ORIGIN/$it" }
+        }
+        if (fontAsset != null) return response("font/ttf", context.assets.open(fontAsset))
         val href = bookHref(uri)
         val type = href?.let { publication.linkWithHref(it)?.mediaType }?.toString()
             ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.path.orEmpty().substringAfterLast('.').lowercase())

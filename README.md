@@ -19,11 +19,13 @@ Open **Voice** in the reader toolbar or beside **Speed** in **Playback controls*
 
 If Android has no compatible offline voice, tap **Speech settings** in the reader. In Android’s **Text-to-speech output** settings, choose a speech engine and use **Install voice data** to download a voice for the book’s language. Return to the reader and try **Read aloud** again.
 
-Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font size. Narration keeps its place and follows the new page breaks.
+Books open full screen. The floating playback menu appears in full screen while read-aloud is on, including when narration is paused. While reading silently, tap the page once to show the controls and again to hide them. Android Back also reveals hidden controls. The reader and playback controls overlay the book, so showing them or switching Read Aloud on or off preserves the page size and layout. While listening to a reflowable EPUB or TXT book, open **Appearance** beside the title to change the font or font size. Narration keeps its place and follows the new page breaks.
 
 While read-aloud is active, open **Sleep timer** from **Playback controls** or the reader toolbar. Choose **15 minutes**, **30 minutes**, or **60 minutes**. Choose **End of chapter** when the EPUB table of contents identifies the next chapter boundary. Open the timer again to change the selection or choose **Off**. The timer pauses narration with the screen off and saves the current word if the speech engine reports word positions. Engines that report only sentence progress resume from the saved sentence.
 
 Use **Appearance** in the library or reader to choose **System**, **Light**, or **Dark**. The mode applies to the shelf, controls, dialogs, and reflowable EPUB and TXT pages. Pick Pine, Indigo, Plum, Walnut, or Slate for both **Primary color** and **Secondary color**. The primary color styles actions and selected options. The secondary color changes the read-aloud highlight and shelf details. The dialog previews both settings before you tap **Apply**.
+
+In a reflowable EPUB or TXT book, choose **Default**, **Serif**, or **Sans serif** under **Appearance → Font**. Default keeps the book’s original styling. Serif and Sans serif use bundled Noto fonts with Android’s glyph fallback for other characters. The fonts work offline. The choice is saved across books and reading modes, independently of font size and theme. [Font license](app/src/main/assets/reader-fonts/OFL.txt)
 
 In the PDF reader, use **Invert page colors** to invert the page independently of the app theme. Bookreader remembers the switch across PDFs. Turn it off to restore the original colors for photos and diagrams. Fixed-layout EPUBs retain their original page colors.
 
@@ -100,6 +102,8 @@ Items are ordered from quickest to longest by estimated implementation effort.
 9. [x] **OCR for scanned PDFs.** Recognize Latin-script text offline for read-aloud, sentence taps, and highlights.
 
 ## Implementation checkpoint
+
+Reading fonts passed 23 instrumentation checks on an OPPO CPH2423 running Android 15 with Google’s speech engine, using `adb install -r` to preserve the original install timestamp. Both font tests verified offline Noto Serif and Noto Sans rendering, publisher-default restoration, search highlighting, and keeping the spoken word highlight and sleep timer across font changes in paged and continuous modes. Twenty-one regressions covered bookmarks across font sizes, reading fonts, and modes, in-book search, theme contrast, fixed-layout EPUBs, PDF page inversion, narration reflow across font-size changes, and the sample book and voice setup.
 
 The sample and voice setup passed 12 instrumentation checks on an offline Android 15 emulator. Three checks covered opening and narrating the sample from an empty shelf with eSpeak NG, opening speech settings with speech engines disabled, and opening speech settings when the installed engine had no voice for the book’s language. Nine regressions covered shelf migration, voice selection and preview, EPUB and PDF background playback, and the chapter sleep timer.
 

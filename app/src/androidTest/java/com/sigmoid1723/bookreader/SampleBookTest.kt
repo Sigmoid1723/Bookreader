@@ -134,6 +134,8 @@ class SampleBookTest {
 
     private fun exerciseSample() {
         val readAloud = control(By.desc("Read aloud"))
+        assertFalse(readAloud.isChecked)
+        assertFalse(device.hasObject(By.text("Read aloud")))
         assertStoryText()
         readAloud.click()
         await("No spoken sample passage") {
@@ -152,8 +154,11 @@ class SampleBookTest {
                 .filterIsInstance<ReaderActivity>().singleOrNull() ?: return@runBlocking false
             val reader = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
                 .singleOrNull()
-            val script = "Boolean(document.body?.textContent.includes('A lion slept in the shade') && " +
-                "document.body?.textContent.includes('Library of Congress'))"
+            val script = """(() => {
+                const text = [document, ...document.querySelectorAll('section iframe')]
+                    .map(node => (node.contentDocument || node).body?.textContent || '').join('\n');
+                return text.includes('A lion slept in the shade') && text.includes('Library of Congress');
+            })()"""
             val result = reader?.evaluateJavascript(script) ?: activity.window.decorView.descendants()
                 .filterIsInstance<EpubScrollView>().firstOrNull()?.evaluateSpeechJavascript(script)
             result == "true"

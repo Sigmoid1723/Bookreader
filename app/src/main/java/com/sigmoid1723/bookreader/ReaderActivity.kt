@@ -78,6 +78,7 @@ import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.preferences.FontFamily as EpubFontFamily
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -347,7 +348,8 @@ class ReaderActivity : FragmentActivity() {
         } else {
             val opened = publication ?: return
             val continuous = appearance.textMode == ReadingMode.CONTINUOUS
-            val layout = layoutKey(appearance, continuous)
+            val fixedLayout = opened.metadata.presentation.layout == EpubLayout.FIXED
+            val layout = layoutKey(appearance, continuous, fixedLayout)
             val initial = selected.locator?.let { json ->
                 val saved = JSONObject(json)
                 val locator = Locator.fromJSON(saved)
@@ -380,9 +382,21 @@ class ReaderActivity : FragmentActivity() {
             }
             val host = FragmentContainerView(this).apply { id = R.id.reader_container }
             container.addView(host)
+            val exactAnchor = initial?.takeIf { !fixedLayout && it.locations["bookmarkOffset"] != null }
+            val navigatorInitial = if (exactAnchor == null) initial else exactAnchor.copy(
+                locations = Locator.Locations(progression = exactAnchor.locations.progression), text = Locator.Text(),
+            )
+            val navigatorConfig = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
+            val font = appearance.font
+            if (!fixedLayout && font.cssFamily != null && font.asset != null) {
+                navigatorConfig.servedAssets += font.asset
+                navigatorConfig.addFontFamilyDeclaration(EpubFontFamily(font.cssFamily)) {
+                    addFontFace { addSource(font.asset, true) }
+                }
+            }
             val factory = EpubNavigatorFactory(opened).createFragmentFactory(
-                initial, initialPreferences = appearance.preferences(resources.configuration),
-                configuration = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
+                navigatorInitial, initialPreferences = appearance.preferences(resources.configuration, fixedLayout),
+                configuration = navigatorConfig,
             )
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
             fragment.addInputListener(object : InputListener {
@@ -394,20 +408,21 @@ class ReaderActivity : FragmentActivity() {
             epub = fragment
             supportFragmentManager.disablePagedOverscroll(fragment)
             supportFragmentManager.commitNow { add(host.id, fragment) }
-            readerReady(selected)
-            val fixedLayout = opened.metadata.presentation.layout == EpubLayout.FIXED
             positionJob = lifecycleScope.launch {
+                exactAnchor?.let { fragment.goToBookmark(speechScript, it) }
+                readerReady(selected)
                 var first = true
                 fragment.currentLocator.collect { locator ->
-                    val restoring = first && initial != null && locator == initial
+                    val restoring = first && navigatorInitial != null && locator == navigatorInitial
                     first = false
                     readingLocation = locator
                     if (restoring) {
                         val progress = if (fixedLayout) fragment.readingProgress(opened, locator)
                             else selected.progress ?: locator.locations.totalProgression
                         readingProgress = progress
-                        if (fixedLayout && progress != selected.progress) {
-                            library.books.savePosition(selected.id, selected.locator, progress)
+                        val savedPosition = selected.locator
+                        if (fixedLayout && progress != selected.progress && savedPosition != null) {
+                            library.books.savePosition(selected.id, savedPosition, progress)
                         }
                     } else {
                         val progress = fragment.readingProgress(opened, locator)
@@ -574,9 +589,10 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
-    private fun layoutKey(appearance: Appearance, continuous: Boolean): String = resources.configuration.run {
+    private fun layoutKey(appearance: Appearance, continuous: Boolean, fixed: Boolean): String = resources.configuration.run {
         val textLayout = if (continuous) "scroll" else "overlay"
-        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout"
+        val family = appearance.font.cssFamily?.takeUnless { fixed }?.let { "/$it" }.orEmpty()
+        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout$family"
     }
 
     private fun save(selected: Book, locator: String, progress: Double) {
@@ -636,13 +652,18 @@ class ReaderActivity : FragmentActivity() {
         if (choice == appearance) return
         val selected = book ?: return
         val navigator = epub
-        val changeTextMode = (navigator != null || epubScroll != null) && choice.textMode != appearance.textMode
-        val reflow = (navigator != null || epubScroll?.fixedLayout == false) && choice.percent != appearance.percent
+        val scrollReader = epubScroll
+        val changeTextMode = (navigator != null || scrollReader != null) && choice.textMode != appearance.textMode
+        val reflowable = publication?.let { it.metadata.presentation.layout != EpubLayout.FIXED } == true
+        val changeFont = reflowable && choice.font != appearance.font
+        val reflow = reflowable && (changeFont || choice.percent != appearance.percent)
         val repagePdf = pdf != null && choice.pdfMode != appearance.pdfMode
         if (changeTextMode || reflow || repagePdf) {
             lifecycleScope.launch {
                 positionJob?.cancelAndJoin()
-                val locator = navigator?.readingAnchor(speechScript) ?: epubScroll?.visiblePassage()
+                val locator = navigator?.let {
+                    if (changeFont) it.bookmarkAnchor(speechScript) else it.readingAnchor(speechScript)
+                } ?: scrollReader?.visiblePassage(bookmark = changeFont)
                 if (locator != null) {
                     val progress = navigator?.let { reader ->
                         publication?.let { reader.readingProgress(it, locator) }
@@ -651,8 +672,13 @@ class ReaderActivity : FragmentActivity() {
                 } else if (repagePdf && pages > 0) {
                     library.books.savePosition(selected.id, page.toString(), page.toDouble() / pages)
                 }
+                val state = ReadAloudService.state.value
+                val spoken = state.passage?.takeIf { changeFont && state.isListeningTo(selected) }
+                val followingSpeech = spoken != null && !searchActive && (
+                    navigator?.isSpeechVisible(speechScript, spoken, state.wordOffset)
+                        ?: scrollReader?.isSpeechVisible() ?: false)
                 choice.save(this@ReaderActivity)
-                switchingReadingMode = repagePdf || changeTextMode
+                switchingReadingMode = if (changeFont) !followingSpeech else repagePdf || changeTextMode
                 recreate()
             }
         } else {
@@ -743,7 +769,7 @@ class ReaderActivity : FragmentActivity() {
                 it.url().removeFragment().isEquivalent(location.href.removeFragment())
             }?.takeIf { it >= 0 }?.let { if (fixed) "Page ${it + 1}" else "Section ${it + 1}" }
             ?: "Saved spot"
-        val attributes = location.locations.otherLocations - listOf("scrollOffset", "scrollWidth", "scrollFont")
+        val attributes = location.locations.otherLocations - listOf("scrollOffset", "scrollWidth", "scrollFont", "scrollFontFamily")
         val target = location.copy(locations = location.locations.copy(
             fragments = if ("bookmarkOffset" in attributes) emptyList() else location.locations.fragments,
             otherLocations = attributes,
@@ -882,8 +908,7 @@ class ReaderActivity : FragmentActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (selected.id == SAMPLE_BOOK_ID && !enabled) Text("Read aloud")
-                else Icon(painterResource(R.drawable.speaker), contentDescription = null)
+                Icon(painterResource(R.drawable.speaker), contentDescription = null)
                 Switch(
                     checked = enabled,
                     onCheckedChange = { on -> if (on) startNarration(selected) else stopNarration(selected) },

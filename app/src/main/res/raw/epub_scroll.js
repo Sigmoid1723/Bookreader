@@ -43,7 +43,7 @@
         const top = topOf(page);
         const offset = Math.max(0, scrollY - top);
         return {
-            page: index, offset, width, font: style.size,
+            page: index, offset, width, font: style.size, family: style.family,
             fragment: jumpY === scrollY ? jumpTarget.fragment : undefined,
             progression: Math.min(1, offset / page.height),
             atEnd: atEnd && !!pages[pages.length - 1].tools,
@@ -73,9 +73,10 @@
     function setViewport(page, w, h) {
         if (!(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0)) return;
         if (w === page.width && h === page.height) return;
-        const anchor = pages[pageAt(scrollY)];
-        const offset = scrollY - topOf(anchor);
         const keepJump = scrollY === jumpY;
+        // The viewport can round onto the preceding section while a jump is at a chapter boundary.
+        const anchor = pages[keepJump ? jumpTarget.page : pageAt(scrollY)];
+        const offset = scrollY - topOf(anchor);
         page.width = w;
         page.height = h;
         size(page);
@@ -94,6 +95,13 @@
             html { font-size: ${style.size}% !important; text-size-adjust: none; }
             img, svg, video { max-width: 100%; }
             img, video { object-fit: contain; }
+            ${style.family ? `
+                @font-face { font-family: "${style.family}"; src: url("${style.fontUrl}"); }
+                :root { font-family: "${style.family}", ${style.fontFallback} !important; }
+                body, dd, div, dt, li, p, :is(b, cite, em, i, span, strong):not([lang]) {
+                    font-family: inherit !important;
+                }
+            ` : ""}
         `;
     }
 
@@ -157,10 +165,13 @@
         const scale = fixed ? width / page.width : 1;
         let offset = 0;
         if (fragment) offset = fragment.getBoundingClientRect().top * scale;
-        else if (!fixed && target.width === width && target.font === style.size) offset = target.offset;
-        else if (quote) {
+        else if (!fixed && target.width === width && target.font === style.size && target.family === style.family) {
+            offset = target.offset;
+        } else if (quote) {
             const inset = target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0;
             offset = quote.getBoundingClientRect().top * scale - inset;
+            // A saved viewport can reflow while the previous chapter is still being measured.
+            if (target.bookmarkOffset != null && target.offset != null) offset = Math.max(0, offset);
         }
         else if (element) offset = element.getBoundingClientRect().top * scale;
         else if (!fixed) offset = (target.progression || 0) * page.height;
@@ -184,8 +195,7 @@
             if (alignSpeech) go({...speech, narration: true});
             return;
         }
-        const range = page.tools.sentenceRange(speech.selector, speech.quote, speech.before, speech.offset);
-        const rect = range?.getBoundingClientRect();
+        const rect = spokenWordRect(page);
         const y = topOf(page) + (rect ? rect.top * (fixed ? width / page.width : 1) : 0);
         const visible = y >= scrollY && y < scrollY + innerHeight;
         if (!visible && (alignSpeech || (!fixed && spoken?.visible && spoken.scrollY === scrollY))) {
@@ -195,6 +205,18 @@
         }
         spoken = {visible: y >= scrollY && y < scrollY + innerHeight, scrollY};
     }
+
+    function spokenWordRect(page) {
+        return page.tools?.sentenceRange(speech.selector, speech.quote, speech.before, speech.offset)?.getBoundingClientRect();
+    }
+
+    window.bookreaderSpeechVisible = () => {
+        const page = pages[speech?.page];
+        const rect = page && spokenWordRect(page);
+        if (search.active || !rect?.width) return false;
+        const y = topOf(page) + rect.top;
+        return y < scrollY + innerHeight && y + rect.height > scrollY;
+    };
 
     function finishNavigation(page) {
         if (destination?.page !== page.index) return;
@@ -217,7 +239,7 @@
         frame.scrolling = "no";
         frame.src = page.url;
         page.frame = frame;
-        frame.addEventListener("load", () => {
+        frame.addEventListener("load", async () => {
             const doc = frame.contentDocument;
             if (page.frame !== frame || !doc?.documentElement) return;
             if (fixed) {
@@ -226,6 +248,10 @@
                 page.style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
                 (doc.head || doc.documentElement).append(page.style);
                 applyStyle(page);
+                if (style.family) {
+                    await doc.fonts.load(`16px "${style.family}"`).catch(() => {});
+                    if (page.frame !== frame) return;
+                }
                 measure(page);
                 if (doc.body) {
                     page.observer = new ResizeObserver(() => {
@@ -364,9 +390,9 @@
     addEventListener("scroll", schedule, {passive: true});
     addEventListener("resize", () => {
         if (!pages.length) return;
-        const anchor = pages[pageAt(scrollY)];
-        const relativeOffset = (scrollY - topOf(anchor)) / width;
         const keepJump = scrollY === jumpY;
+        const anchor = pages[keepJump ? jumpTarget.page : pageAt(scrollY)];
+        const relativeOffset = (scrollY - topOf(anchor)) / width;
         width = document.documentElement.clientWidth;
         for (const page of pages) size(page);
         if (!fixed) for (const page of loaded) if (page.tools) measure(page);
