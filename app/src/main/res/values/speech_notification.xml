@@ -1,6 +1,7 @@
 <resources>
-    <string name="speech_notification_elapsed">%1$s listened</string>
-    <string name="speech_notification_progress">%1$s listened, %2$d%%</string>
+    <string name="speech_notification_progress">%1$d%%</string>
+    <string name="speech_notification_estimate">%1$d%% · %2$s left of %3$s</string>
+    <string name="speech_notification_estimate_only">%1$s left of %2$s</string>
     <string name="previous_sentence">Previous sentence</string>
     <string name="next_sentence">Next sentence</string>
     <string name="previous_sentence_caption">Previous\nsentence</string>

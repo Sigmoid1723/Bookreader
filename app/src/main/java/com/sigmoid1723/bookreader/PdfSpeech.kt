@@ -6,8 +6,10 @@ import android.text.TextUtils
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.IOException
+import java.io.StringWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -46,6 +48,31 @@ internal object PdfSpeech {
                 val text = PdfPageTextStripper(collectBounds = false).extract(pdf, index)
                 visit(index + 1, text.paragraphs)
             }
+        }
+    }
+
+    suspend fun embeddedPageLengths(context: Context, file: File): DoubleArray =
+        document(context, file).use { pdf ->
+            checkPermissions(pdf)
+            DoubleArray(pdf.numberOfPages) { index ->
+                currentCoroutineContext().ensureActive()
+                val page = pdf.getPage(index)
+                if (!page.hasContents()) 0.0
+                else ListeningEstimate.countTextUnits(FastPageTextStripper().extract(pdf, page))
+            }
+        }
+
+    private class FastPageTextStripper : PDFTextStripper() {
+        fun extract(pdf: PDDocument, page: com.tom_roush.pdfbox.pdmodel.PDPage): String {
+            val writer = StringWriter()
+            document = pdf
+            output = writer
+            startPage = currentPageNo
+            endPage = currentPageNo
+            sortByPosition = false
+            lineSeparator = " "
+            processPage(page)
+            return writer.toString()
         }
     }
 

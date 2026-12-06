@@ -15,7 +15,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.Voice
-import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
@@ -50,6 +49,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.Language
+import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.getOrElse
 
 internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE, SLEEP_TIMER }
@@ -62,6 +62,7 @@ internal data class SpeechState(
     val wordOffset: Int = 0,
     val language: Locale? = null,
     val sleepTimer: SleepTimer = SleepTimer.OFF,
+    val sleepTimerDeadlineMs: Long? = null,
     val chapterTimerAvailable: Boolean = false,
     val needsVoiceSetup: Boolean = false,
 )
@@ -123,7 +124,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         timerJob = null
         deadline = null
         chapterRange = null
-        mutableState.update { it.copy(sleepTimer = SleepTimer.OFF) }
+        mutableState.update { it.copy(sleepTimer = SleepTimer.OFF, sleepTimerDeadlineMs = null) }
     }
     private val closeButton by lazy {
         mediaButton(closeApp, R.drawable.close, R.string.close_app, CommandButton.SLOT_OVERFLOW)
@@ -215,6 +216,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             }
             if (state.value.bookId != id) clearTimer()
             val chosenTimer = state.value.sleepTimer
+            val chosenDeadline = deadline
             timerJob?.cancel()
             timerJob = null
             currentRequest = startId
@@ -223,7 +225,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             playbackJob?.cancel()
             showLoadingNotification()
             mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
-                sleepTimer = chosenTimer)
+                sleepTimer = chosenTimer, sleepTimerDeadlineMs = chosenDeadline)
             playbackJob = scope.launch {
                 playbackLock.withLock { read(id, intent.getStringExtra("locator"), startId, opening) }
             }
@@ -363,11 +365,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     ?: return@select else null
                 clearTimer()
                 chapterRange = range
-                if (choice.minutes > 0) {
-                    deadline = SystemClock.elapsedRealtime() + sleepTimerDurationMillis(choice)
-                    countdown()
-                }
-                mutableState.update { it.copy(sleepTimer = choice) }
+                val end = if (choice.minutes > 0) SystemClock.elapsedRealtime() + sleepTimerDurationMillis(choice) else null
+                deadline = end
+                if (end != null) countdown()
+                mutableState.update { it.copy(sleepTimer = choice, sleepTimerDeadlineMs = end) }
             }
 
             prepareUtterance = prepare@{ text ->
@@ -408,7 +409,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     if (metadata.artworkData == null && metadata.artworkUri == null) {
                         launch { notificationArtwork(library, book)?.let(notificationPlayer::setCover) }
                     }
-                    updateListeningDetails(player, notificationPlayer)
+                    updateListeningDetails(library, book, publication, player, notificationPlayer)
                 }
                 val calls = launch(start = CoroutineStart.UNDISPATCHED) {
                     controls.monitorAudioMode(this@ReadAloudService)
@@ -523,40 +524,118 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         }
     }
 
-    private suspend fun updateListeningDetails(speech: AndroidTtsNavigator, notification: SpeechNotificationPlayer) {
+    private suspend fun updateListeningDetails(
+        library: Library,
+        book: Book,
+        publication: Publication,
+        speech: AndroidTtsNavigator,
+        notification: SpeechNotificationPlayer,
+    ) {
         val readingOrder = speech.readingOrder.items
         val sectionIndices = readingOrder.mapIndexed { index, item -> item.href to index }.toMap()
-        val progress = speech.location.map { location ->
-            val positions = location.utteranceLocator.locations
-            val fraction = positions.totalProgression ?: sectionIndices[location.href]?.let { index ->
-                (index + (positions.progression ?: 0.0)) / readingOrder.size
-            }
-            fraction?.let { (it.coerceIn(0.0, 1.0) * 100).toInt() }
-        }.distinctUntilChanged()
+        val bookLengthFlow = MutableStateFlow<BookReadingLength?>(null)
+        val rateTracker = SpeechRateTracker()
+        val utterances = speech.location
+            .map { Triple(it.href, it.utterance, it.utteranceLocator) }
+            .distinctUntilChanged()
+        val speeds = speech.settings.map { it.speed }.distinctUntilChanged()
         val playing = speech.playback.map {
             it.playWhenReady && it.state is TtsNavigator.State.Ready
         }.distinctUntilChanged()
 
-        var pausedElapsedMs = 0L
-        var playingSinceMs: Long? = null
-        combine(playing, progress, ::Pair).collectLatest { (isPlaying, percent) ->
-            val now = SystemClock.elapsedRealtime()
-            if (isPlaying) {
-                if (playingSinceMs == null) playingSinceMs = now
-            } else {
-                playingSinceMs?.let { pausedElapsedMs += now - it }
-                playingSinceMs = null
+        coroutineScope {
+            launch {
+                bookLengthFlow.value = ListeningEstimate.measure(this@ReadAloudService, library, book, publication)
             }
-            do {
-                val elapsed = pausedElapsedMs + (playingSinceMs?.let { SystemClock.elapsedRealtime() - it } ?: 0)
-                val time = DateUtils.formatElapsedTime(elapsed / 1000)
-                val details = if (percent == null) getString(R.string.speech_notification_elapsed, time)
-                else getString(R.string.speech_notification_progress, time, percent)
-                notification.updateListeningDetails(details)
-                if (isPlaying) delay(1000 - elapsed % 1000)
-            } while (isPlaying)
+            var lastHref: Url? = null
+            var lastProgression: Double? = null
+            var lastUtteranceLocator: Locator? = null
+            var lastUtteranceText: String? = null
+            var lastUtteranceStartMs: Long? = null
+            var lastUtteranceSpeed = speech.settings.value.speed
+            var wasPlaying = false
+            var spokenInBlock = 0.0
+            val blockOffsets = LinkedHashMap<Locator, Double>()
+
+            combine(utterances, speeds, playing, bookLengthFlow) { utterance, speed, isPlaying, bookLength ->
+                ListeningSnapshot(utterance.first, utterance.second, utterance.third, speed, isPlaying, bookLength)
+            }.collect { snapshot ->
+                val (href, utteranceText, utteranceLocator, speed, isPlaying, bookLength) = snapshot
+                val positions = utteranceLocator.locations
+                val utteranceChanged = href != lastHref || utteranceLocator != lastUtteranceLocator
+                if (utteranceChanged) {
+                    val prevText = lastUtteranceText
+                    val prevStart = lastUtteranceStartMs
+                    val prevUnits = prevText?.let(ListeningEstimate::countTextUnits) ?: 0.0
+                    if (wasPlaying && isPlaying && prevStart != null && lastUtteranceSpeed == speed) {
+                        rateTracker.record(prevUnits, SystemClock.elapsedRealtime() - prevStart, speed)
+                    }
+                    if (href != lastHref || positions.progression != lastProgression) {
+                        blockOffsets.clear()
+                        spokenInBlock = 0.0
+                        blockOffsets[utteranceLocator] = 0.0
+                    } else {
+                        val existing = blockOffsets[utteranceLocator]
+                        if (existing != null) {
+                            spokenInBlock = existing
+                        } else {
+                            spokenInBlock += prevUnits
+                            blockOffsets[utteranceLocator] = spokenInBlock
+                        }
+                    }
+                    lastHref = href
+                    lastProgression = positions.progression
+                    lastUtteranceLocator = utteranceLocator
+                    lastUtteranceText = utteranceText
+                    lastUtteranceSpeed = speed
+                    lastUtteranceStartMs = if (isPlaying) SystemClock.elapsedRealtime() else null
+                } else if (!isPlaying || !wasPlaying || speed != lastUtteranceSpeed) {
+                    lastUtteranceSpeed = speed
+                    lastUtteranceStartMs = null
+                }
+                wasPlaying = isPlaying
+
+                val sectionIndex = sectionIndices[href]
+                    ?: readingOrder.indexOfFirst { it.href.isEquivalent(href) }.takeIf { it >= 0 }
+                val percent: Int?
+                val remainingSeconds: Long?
+                val totalSeconds: Long?
+                if (bookLength != null && bookLength.totalUnits > 0.0) {
+                    val total = bookLength.totalUnits
+                    val completed = if (sectionIndex != null) {
+                        bookLength.completedUnits(sectionIndex, positions.progression ?: 0.0, spokenInBlock)
+                    } else {
+                        positions.totalProgression?.let { total * it.coerceIn(0.0, 1.0) }
+                    }
+                    val fraction = completed?.let { (it / total).coerceIn(0.0, 1.0) }
+                    percent = fraction?.let { (it * 100.0).toInt() }
+                    totalSeconds = rateTracker.estimatedSeconds(total, speed)
+                    remainingSeconds = completed?.let {
+                        rateTracker.estimatedSeconds((total - it).coerceAtLeast(0.0), speed)
+                    }
+                } else {
+                    val fraction = positions.totalProgression ?: sectionIndex?.let { index ->
+                        (index + (positions.progression ?: 0.0)) / readingOrder.size
+                    }
+                    percent = fraction?.let { (it.coerceIn(0.0, 1.0) * 100.0).toInt() }
+                    totalSeconds = null
+                    remainingSeconds = null
+                }
+                ListeningEstimate.formatNotificationDetails(
+                    this@ReadAloudService, percent, remainingSeconds, totalSeconds,
+                )?.let(notification::updateListeningDetails)
+            }
         }
     }
+
+    private data class ListeningSnapshot(
+        val href: Url,
+        val utterance: String,
+        val utteranceLocator: Locator,
+        val speed: Double,
+        val isPlaying: Boolean,
+        val bookLength: BookReadingLength?,
+    )
 
     private fun readerIntent(id: String): PendingIntent {
         val target = Intent(this, ReaderActivity::class.java).setData(Uri.fromParts("bookreader", id, null))

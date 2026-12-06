@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -74,6 +75,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -918,6 +920,8 @@ class ReaderActivity : FragmentActivity() {
         val speech by ReadAloudService.state.collectAsState()
         val status = if (speech.bookId == selected.id) speech.status else SpeechStatus.IDLE
         val enabled = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED, SpeechStatus.LOADING)
+        val timer = if (speech.bookId == selected.id) speech.sleepTimer else SleepTimer.OFF
+        val countdown = rememberSleepTimerCountdown(if (speech.bookId == selected.id) speech.sleepTimerDeadlineMs else null)
         val colors = MaterialTheme.colorScheme
         val chipShape = RoundedCornerShape(8.dp)
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
@@ -989,6 +993,31 @@ class ReaderActivity : FragmentActivity() {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
         }
+        if (enabled && timer != SleepTimer.OFF) {
+            var timerOpen by remember { mutableStateOf(false) }
+            Surface(
+                onClick = { timerOpen = true },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(painterResource(R.drawable.sleep_timer), null, Modifier.size(15.dp), tint = colors.onPrimaryContainer)
+                    Text(
+                        if (countdown != null) "Sleep timer · $countdown" else "Sleep timer · ${timer.label}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onPrimaryContainer,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (timerOpen) SleepTimerDialog(selected) { timerOpen = false }
+        }
         if (status == SpeechStatus.ERROR) speech.message?.let {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1008,6 +1037,11 @@ class ReaderActivity : FragmentActivity() {
         val status by remember(selected.id) { ReadAloudService.state.map {
             if (it.bookId == selected.id) it.status else SpeechStatus.IDLE
         }.distinctUntilChanged() }.collectAsState(initial = SpeechStatus.LOADING)
+        val timerState by remember(selected.id) { ReadAloudService.state.map {
+            if (it.bookId == selected.id) it.sleepTimer to it.sleepTimerDeadlineMs else SleepTimer.OFF to null
+        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to null)
+        val (timer, deadlineMs) = timerState
+        val countdown = rememberSleepTimerCountdown(deadlineMs)
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
         var choosingTimer by remember { mutableStateOf(false) }
@@ -1020,9 +1054,14 @@ class ReaderActivity : FragmentActivity() {
                     choosingSpeed = false
                     menuOpen = !menuOpen
                 },
-                modifier = Modifier.width(76.dp).semantics {
+                modifier = Modifier.widthIn(min = 76.dp).semantics {
                     contentDescription = "Playback controls"
-                    stateDescription = if (menuOpen) "Expanded" else "Collapsed"
+                    stateDescription = when {
+                        menuOpen -> "Expanded"
+                        countdown != null -> "Collapsed, sleep timer $countdown"
+                        timer != SleepTimer.OFF -> "Collapsed, sleep timer ${timer.label}"
+                        else -> "Collapsed"
+                    }
                 },
                 shape = CircleShape,
                 color = colors.surfaceContainerLow,
@@ -1041,6 +1080,27 @@ class ReaderActivity : FragmentActivity() {
                         Modifier.size(20.dp),
                         tint = if (status == SpeechStatus.PLAYING) colors.primary else colors.onSurface,
                     )
+                    if (countdown != null) {
+                        Icon(
+                            painterResource(R.drawable.sleep_timer),
+                            null,
+                            Modifier.size(15.dp),
+                            tint = colors.primary,
+                        )
+                        Text(
+                            countdown,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = colors.primary,
+                            maxLines = 1,
+                        )
+                    } else if (timer == SleepTimer.CHAPTER) {
+                        Icon(
+                            painterResource(R.drawable.sleep_timer),
+                            null,
+                            Modifier.size(15.dp),
+                            tint = colors.primary,
+                        )
+                    }
                     Icon(
                         if (menuOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         null,
@@ -1153,6 +1213,33 @@ class ReaderActivity : FragmentActivity() {
                                 modifier = Modifier.size(38.dp),
                             ) { Icon(painterResource(R.drawable.close), "Exit full screen", Modifier.size(18.dp)) }
                         }
+                        if (timer != SleepTimer.OFF) {
+                            Surface(
+                                onClick = {
+                                    menuOpen = false
+                                    choosingTimer = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(painterResource(R.drawable.sleep_timer), null, Modifier.size(16.dp), tint = colors.onPrimaryContainer)
+                                    Text(
+                                        if (countdown != null) "Sleep timer · $countdown" else "Sleep timer · ${timer.label}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = colors.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1162,17 +1249,40 @@ class ReaderActivity : FragmentActivity() {
     }
 
     @Composable
+    private fun rememberSleepTimerCountdown(deadlineMs: Long?): String? {
+        var remainingMs by remember(deadlineMs) {
+            mutableStateOf(deadlineMs?.let { (it - SystemClock.elapsedRealtime()).coerceAtLeast(0L) })
+        }
+        LaunchedEffect(deadlineMs) {
+            if (deadlineMs == null) {
+                remainingMs = null
+                return@LaunchedEffect
+            }
+            while (true) {
+                val left = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                remainingMs = left
+                if (left == 0L) break
+                val nextTick = left % 1000L
+                delay(if (nextTick == 0L) 1000L else nextTick)
+            }
+        }
+        return remainingMs?.let(::formatSleepTimerCountdown)
+    }
+
+    @Composable
     private fun SleepTimerButton(selected: Book, enabled: Boolean, onOpen: (() -> Unit)? = null) {
-        val timer by remember(selected.id) { ReadAloudService.state.map {
-            if (it.bookId == selected.id) it.sleepTimer else SleepTimer.OFF
-        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF)
+        val timerState by remember(selected.id) { ReadAloudService.state.map {
+            if (it.bookId == selected.id) it.sleepTimer to it.sleepTimerDeadlineMs else SleepTimer.OFF to null
+        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to null)
+        val (timer, deadlineMs) = timerState
+        val countdown = rememberSleepTimerCountdown(deadlineMs)
         var open by remember { mutableStateOf(false) }
         IconButton(
             enabled = enabled,
             onClick = onOpen ?: { open = true },
             modifier = Modifier.size(40.dp).semantics {
                 contentDescription = "Sleep timer"
-                stateDescription = timer.label
+                stateDescription = countdown?.let { "${timer.label}, $it remaining" } ?: timer.label
             },
         ) {
             Icon(
@@ -1192,8 +1302,11 @@ class ReaderActivity : FragmentActivity() {
     @Composable
     private fun SleepTimerDialog(selected: Book, onDismiss: () -> Unit) {
         val settings by remember(selected.id) { ReadAloudService.state.map {
-            if (it.bookId == selected.id) it.sleepTimer to it.chapterTimerAvailable else SleepTimer.OFF to false
-        }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to false)
+            if (it.bookId == selected.id) Triple(it.sleepTimer, it.chapterTimerAvailable, it.sleepTimerDeadlineMs)
+            else Triple(SleepTimer.OFF, false, null)
+        }.distinctUntilChanged() }.collectAsState(initial = Triple(SleepTimer.OFF, false, null))
+        val (activeTimer, chapterAvailable, deadlineMs) = settings
+        val countdown = rememberSleepTimerCountdown(deadlineMs)
         val colors = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -1202,9 +1315,9 @@ class ReaderActivity : FragmentActivity() {
             title = { Text("Sleep timer", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SleepTimer.entries.filter { it != SleepTimer.CHAPTER || settings.second || settings.first == it }
+                    SleepTimer.entries.filter { it != SleepTimer.CHAPTER || chapterAvailable || activeTimer == it }
                         .forEach { option ->
-                            val active = settings.first == option
+                            val active = activeTimer == option
                             val rowShape = RoundedCornerShape(10.dp)
                             TextButton(
                                 onClick = {
@@ -1226,6 +1339,15 @@ class ReaderActivity : FragmentActivity() {
                                     color = if (active) colors.onPrimaryContainer else colors.onSurface,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
+                                if (active && countdown != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        countdown,
+                                        color = colors.onPrimaryContainer,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                 }

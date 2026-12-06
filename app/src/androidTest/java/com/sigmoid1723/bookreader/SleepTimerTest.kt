@@ -14,6 +14,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.UUID
+import java.util.regex.Pattern
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -102,6 +103,39 @@ class SleepTimerTest {
         Thread.sleep(20_000)
         assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
         assertEquals(listOf(1_800_000L, 3_600_000L), selectedDurations)
+    }
+
+    @Test fun countdownDisplaysLiveInFloatingPillToolbarAndDialog() = withTextBook { book, _ ->
+        useShortCountdowns { 25_000L }
+        start(book)
+        openTimer()
+        click(By.text("15 minutes"))
+        val active = awaitState { it.sleepTimer == SleepTimer.FIFTEEN && it.sleepTimerDeadlineMs != null }
+        assertNotNull(active.sleepTimerDeadlineMs)
+
+        val countdownPattern = Pattern.compile("\\d{2}:\\d{2}")
+        val firstCountdown = requireNotNull(device.wait(Until.findObject(By.text(countdownPattern)), 5_000)) {
+            "Missing sleep timer countdown in floating playback pill"
+        }.text
+        Thread.sleep(2_200)
+        val secondCountdown = requireNotNull(device.wait(Until.findObject(By.text(countdownPattern)), 5_000)) {
+            "Missing updated sleep timer countdown in floating playback pill"
+        }.text
+        assertTrue("Expected countdown to decrease: $firstCountdown -> $secondCountdown", secondCountdown < firstCountdown)
+
+        val bannerPattern = Pattern.compile("Sleep timer · \\d{2}:\\d{2}")
+        click(By.desc("Playback controls"))
+        assertTrue("Missing countdown in playback menu", device.wait(Until.hasObject(By.text(bannerPattern)), 5_000))
+        click(timerButton)
+        assertTrue("Missing countdown in sleep timer dialog", device.wait(Until.hasObject(By.text(countdownPattern)), 5_000))
+        click(By.text("Done"))
+
+        device.pressBack()
+        assertTrue("Missing countdown in reader toolbar", device.wait(Until.hasObject(By.text(bannerPattern)), 5_000))
+        click(timerButton)
+        click(By.text("Off"))
+        awaitState { it.sleepTimer == SleepTimer.OFF && it.sleepTimerDeadlineMs == null }
+        assertTrue(device.wait(Until.gone(By.text(bannerPattern)), 5_000))
     }
 
     @Test fun chapterTimerPausesBeforeSpeakingTheNextChapter() = withBook("epub", { file ->

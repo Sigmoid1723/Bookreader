@@ -371,13 +371,23 @@ class PdfSpeechTest {
         }
     }
 
-    @Test fun mediaNotificationShowsBookProgressAndPausesTheListeningTimer() {
+    @Test fun mediaNotificationShowsBookCompletionEstimateAndUpdatesWithSpeed() {
         val book = fixture("river-survey.pdf")
         val oldSpeed = prefs.getFloat("speed", 1f)
         prefs.edit().putFloat("speed", .5f).apply()
         val manager = app.getSystemService(NotificationManager::class.java)
         fun notificationText() = manager.activeNotifications
             .firstOrNull()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val estimateRegex = Regex("""^(\d{1,3})% · (<1m|\d+s|\d+h \d+m|\d+h|\d+m) left of (<1m|\d+s|\d+h \d+m|\d+h|\d+m)$""")
+        fun parseSeconds(token: String): Long = when {
+            token == "<1m" -> 30L
+            token.endsWith("s") -> token.removeSuffix("s").toLong()
+            else -> {
+                val hours = Regex("""(\d+)h""").find(token)?.groupValues?.get(1)?.toLong() ?: 0L
+                val minutes = Regex("""(\d+)m""").find(token)?.groupValues?.get(1)?.toLong() ?: 0L
+                hours * 3600L + minutes * 60L
+            }
+        }
         var controller: MediaController? = null
         try {
             open(book).use { scene ->
@@ -392,11 +402,15 @@ class PdfSpeechTest {
                 instrumentation.runOnMainSync { details = media.mediaMetadata.artist?.toString() }
                 return details
             }
-            await("Notification did not show elapsed time and book position") {
-                val details = mediaText()
-                val percent = details?.substringAfter(" listened, ")?.removeSuffix("%")?.toIntOrNull()
-                details != null && percent != null && percent in 66..99 && !details.startsWith("00:00") &&
-                    notificationText() == details
+            var slowTotal = 0L
+            await("Notification did not show progress and completion time estimate") {
+                val details = mediaText() ?: return@await false
+                val match = estimateRegex.matchEntire(details) ?: return@await false
+                val percent = match.groupValues[1].toInt()
+                val remaining = parseSeconds(match.groupValues[2])
+                val total = parseSeconds(match.groupValues[3])
+                slowTotal = total
+                percent in 1..99 && remaining in 1..total && notificationText() == details
             }
             await("Media session did not publish the PDF cover") {
                 var hasArtwork = false
@@ -409,17 +423,19 @@ class PdfSpeechTest {
                 instrumentation.runOnMainSync { isPlaying = media.isPlaying }
                 !isPlaying && ReadAloudService.state.value.status == SpeechStatus.PAUSED
             }
-            // The session and notification can still deliver the final tick after the pause event.
             SystemClock.sleep(1500)
             val paused = requireNotNull(mediaText())
             SystemClock.sleep(1250)
             assertEquals(paused, mediaText())
             assertEquals(paused, notificationText())
-            instrumentation.runOnMainSync { media.play() }
-            await("Listening time did not resume") {
-                val details = mediaText()
-                details != null && details.substringBefore(" listened") > paused.substringBefore(" listened") &&
-                    notificationText() == details
+
+            prefs.edit().putFloat("speed", 2f).apply()
+            ReadAloudService.send(app, book.id, SpeechCommand.SPEED)
+            await("Notification estimate did not shorten at 2x speed") {
+                val details = mediaText() ?: return@await false
+                val match = estimateRegex.matchEntire(details) ?: return@await false
+                val fastTotal = parseSeconds(match.groupValues[3])
+                fastTotal in 1 until slowTotal && notificationText() == details
             }
         } finally {
             instrumentation.runOnMainSync { controller?.release() }

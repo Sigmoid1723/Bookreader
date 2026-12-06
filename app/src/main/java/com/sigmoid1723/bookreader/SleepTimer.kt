@@ -1,5 +1,6 @@
 package com.sigmoid1723.bookreader
 
+import android.text.format.DateUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -20,6 +21,11 @@ internal enum class SleepTimer(val label: String, val minutes: Int = 0) {
     THIRTY("30 minutes", 30),
     SIXTY("60 minutes", 60),
     CHAPTER("End of chapter"),
+}
+
+internal fun formatSleepTimerCountdown(remainingMs: Long): String {
+    val seconds = ((remainingMs + 999L) / 1000L).coerceAtLeast(0L)
+    return DateUtils.formatElapsedTime(seconds)
 }
 
 @OptIn(ExperimentalReadiumApi::class)
