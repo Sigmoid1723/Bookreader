@@ -53,8 +53,10 @@ internal fun searchPublication(publication: Publication, query: String) = flow {
     }
 }.flowOn(Dispatchers.IO)
 
+private val SEARCH_WHITESPACE = Regex("\\s+")
+
 internal fun searchPdf(context: Context, file: File, query: String) = flow {
-    val words = query.split(Regex("\\s+"))
+    val words = query.split(SEARCH_WHITESPACE)
     val pattern = words.joinToString("\\s+", transform = Regex::escape).toRegex(RegexOption.IGNORE_CASE)
     PdfSpeech.forEachEmbeddedPage(context, file) { page, paragraphs ->
         val matches = buildList {

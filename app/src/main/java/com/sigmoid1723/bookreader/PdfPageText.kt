@@ -14,7 +14,7 @@ internal class PdfPageText(
     private val bounds: List<Pair<IntRange, RectF>>,
     private val language: String?
 ) {
-    private val blocks = Regex("[^\n]+").findAll(text).filter { it.value.isNotBlank() }.toList()
+    private val blocks = NON_NEWLINE.findAll(text).filter { it.value.isNotBlank() }.toList()
     val paragraphs = blocks.map { it.value.trim() }
 
     fun sentenceAt(page: Int, x: Float, y: Float): Locator? {
@@ -24,9 +24,8 @@ internal class PdfPageText(
         val index = blocks.indexOfFirst { hit.first.first in it.range }
         if (index < 0) return null
         val paragraph = blocks[index]
-        val whitespace = Regex("[\\s\\u00a0]+")
-        val text = paragraph.value.replace(whitespace, " ").trimStart()
-        val offset = paragraph.value.take(hit.first.first - paragraph.range.first).replace(whitespace, " ").trimStart().length
+        val text = paragraph.value.replace(WHITESPACE_NBSP, " ").trimStart()
+        val offset = paragraph.value.take(hit.first.first - paragraph.range.first).replace(WHITESPACE_NBSP, " ").trimStart().length
         val block = PdfSpeech.locator(page).copyWithLocations(otherLocations = mapOf("cssSelector" to "#p$index"))
         return SpeechPassage.sentenceAt(block, text, offset, language)
     }
@@ -43,7 +42,7 @@ internal class PdfPageText(
         val index = selector.substringAfterLast("#p").toIntOrNull() ?: return emptyList()
         val paragraph = blocks.getOrNull(index) ?: return emptyList()
         val quote = locator.text.highlight?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
-        val pattern = quote.split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }.toRegex()
+        val pattern = quote.split(WHITESPACE).joinToString("\\s+") { Regex.escape(it) }.toRegex()
         val before = locator.text.before.orEmpty().trimEnd()
         val matches = pattern.findAll(paragraph.value)
         val match = matches.firstOrNull { before.isEmpty() || paragraph.value.take(it.range.first).trimEnd().endsWith(before) }
@@ -51,6 +50,12 @@ internal class PdfPageText(
         val start = paragraph.range.first + match.range.first
         val end = paragraph.range.first + match.range.last
         return bounds.filter { (range, _) -> range.first <= end && range.last >= start }.map { it.second }
+    }
+
+    private companion object {
+        val NON_NEWLINE = Regex("[^\n]+")
+        val WHITESPACE_NBSP = Regex("[\\s\\u00a0]+")
+        val WHITESPACE = Regex("\\s+")
     }
 }
 

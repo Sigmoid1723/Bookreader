@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.text.Layout
 import android.text.StaticLayout
@@ -89,7 +90,12 @@ internal class ShelfCovers(private val context: Context, private val library: Li
                 directory.mkdirs()
                 val temp = File.createTempFile("cover-", ".tmp", directory)
                 try {
-                    if (temp.outputStream().use { cover.compress(Bitmap.CompressFormat.PNG, 100, it) }) {
+                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSLESS
+                    } else {
+                        Bitmap.CompressFormat.PNG
+                    }
+                    if (temp.outputStream().use { cover.compress(format, 80, it) }) {
                         temp.renameTo(cached)
                     }
                 } finally {

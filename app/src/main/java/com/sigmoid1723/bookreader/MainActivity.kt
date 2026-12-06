@@ -389,8 +389,9 @@ private fun LibraryScreen(
     }
     val filterByStar = starredOnly && !showRecent
     val visibleBooks = remember(sectionBooks, query, filterByStar) {
+        val trimmed = query.trim()
         sectionBooks.filter { (!filterByStar || it.starred) &&
-            (it.title.contains(query.trim(), ignoreCase = true) || it.author.contains(query.trim(), ignoreCase = true)) }
+            (trimmed.isEmpty() || it.title.contains(trimmed, ignoreCase = true) || it.author.contains(trimmed, ignoreCase = true)) }
     }
     val recent = remember(sectionBooks) {
         sectionBooks.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null }
@@ -858,12 +859,9 @@ private fun ReadingPanel(
 private fun BookFileDetails(book: Book, color: Color = LocalContentColor.current) {
     val context = LocalContext.current
     val library = (context.applicationContext as BookreaderApp).library
-    var sizeBytes by remember(library, book.id, book.format) { mutableStateOf<Long?>(null) }
+    var sizeBytes by remember(library, book.id, book.format) { mutableStateOf(library.cachedFileSize(book)) }
     LaunchedEffect(library, book.id, book.format) {
-        sizeBytes = withContext(Dispatchers.IO) {
-            val file = library.file(book)
-            file.length().takeIf { it > 0L || file.isFile }
-        }
+        if (sizeBytes == null) sizeBytes = library.fileSize(book)
     }
     val size = sizeBytes?.let { Formatter.formatShortFileSize(context, it) }
     Text(if (size == null) book.format else "${book.format}, $size",

@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -201,8 +202,21 @@ class Library(private val context: Context, val books: BookDao) {
         )
     )
     private val shelfMutex = Mutex()
+    // Imported files are content-addressed and immutable, so their byte lengths stay constant.
+    private val fileSizes = ConcurrentHashMap<String, Long>()
 
     fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    internal fun cachedFileSize(book: Book): Long? = fileSizes[book.id]
+
+    internal suspend fun fileSize(book: Book): Long? = fileSizes[book.id] ?: withContext(Dispatchers.IO) {
+        val target = file(book)
+        val length = target.length()
+        if (length > 0L || target.isFile) {
+            fileSizes[book.id] = length
+            length
+        } else null
+    }
 
     internal suspend fun openSample(): Book = withContext(Dispatchers.IO) {
         shelfMutex.withLock {
@@ -281,7 +295,7 @@ class Library(private val context: Context, val books: BookDao) {
                 val digest = MessageDigest.getInstance("SHA-256")
                 val input = resolver.openInputStream(uri) ?: throw IOException("The file is unavailable.")
                 DigestInputStream(input, digest).use { source ->
-                    temp.outputStream().use { destination -> source.copyTo(destination) }
+                    temp.outputStream().use { destination -> source.copyTo(destination, COPY_BUFFER_BYTES) }
                 }
                 val id = digest.digest().joinToString("") { "%02x".format(it) }
                 val existing = books.findForImport(id)
@@ -302,7 +316,9 @@ class Library(private val context: Context, val books: BookDao) {
                         publication.close()
                     }
                 }
-                if (!temp.renameTo(file(book))) throw IOException("The book could not be saved.")
+                val saved = file(book)
+                if (!temp.renameTo(saved)) throw IOException("The book could not be saved.")
+                fileSizes[book.id] = saved.length()
                 if (existing != null) return@withLock placeOnShelf(existing, imported)
                 val entry = book.copy(imported = imported)
                 books.insert(entry)
@@ -332,5 +348,9 @@ class Library(private val context: Context, val books: BookDao) {
         } catch (_: RuntimeException) {
             null
         }
+    }
+
+    private companion object {
+        const val COPY_BUFFER_BYTES = 64 * 1024
     }
 }

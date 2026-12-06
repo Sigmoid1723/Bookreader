@@ -1,0 +1,25 @@
+# Keep annotations and WebView JS bridges (used by Readium navigator and Compose)
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Keep native JNI bindings and data classes accessed from native PDFium / AndroidPdfViewer code
+-keep class com.shockwave.pdfium.** { *; }
+-keep class com.github.barteksc.pdfviewer.** { *; }
+-keep class org.readium.adapter.pdfium.** { *; }
+
+# Keep Readium publication/navigator reflection, Parcelables, and JS bridge classes
+-keep class org.readium.r2.navigator.** { *; }
+-keep class org.readium.r2.shared.publication.** { *; }
+
+# Keep PDFBox / BouncyCastle classes referenced reflectively
+-keep class org.bouncycastle.jce.provider.BouncyCastleProvider { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.AES$* { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn com.tom_roush.fontbox.**
+-dontwarn org.readium.**
+-dontwarn javax.imageio.**
+-dontwarn java.awt.**

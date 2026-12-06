@@ -17,6 +17,8 @@ import java.util.concurrent.ExecutionException
 internal object PdfOcr {
     // Imported file paths are content-addressed. Share recent results between narration and the reader.
     private val pages = LruCache<Pair<File, Int>, PdfPageText>(8)
+    // Reuse one on-device recognizer across pages instead of reloading the native pipeline per page.
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     // Runs on the IO dispatcher. Serialize recognition to keep only one OCR bitmap in memory.
     @Synchronized
@@ -28,9 +30,7 @@ internal object PdfOcr {
         val renderer = PDFRenderer(pdf).apply { isSubsamplingAllowed = true }
         val bitmap = renderer.renderImage(index, scale, ImageType.RGB)
         try {
-            val result = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { recognizer ->
-                Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
-            }
+            val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
             return pageText(result, bitmap.width, bitmap.height, pdf.documentCatalog.language)
                 .also { pages.put(key, it) }
         } catch (e: ExecutionException) {
