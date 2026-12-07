@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -124,11 +125,20 @@ private suspend fun TextToSpeech.preview(context: Context, sample: String, voice
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-        .setAudioAttributes(attributes)
-        .setOnAudioFocusChangeListener { if (it < 0) finished.complete(false) }
-        .build()
-    if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+    val focusListener = AudioManager.OnAudioFocusChangeListener { if (it < 0) finished.complete(false) }
+    val focusRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener(focusListener)
+            .build()
+    } else null
+    val focusGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        audio.requestAudioFocus(focusRequest!!)
+    } else {
+        @Suppress("DEPRECATION")
+        audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+    }
+    if (focusGranted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
     try {
         val id = UUID.randomUUID().toString()
         setAudioAttributes(attributes)
@@ -149,7 +159,12 @@ private suspend fun TextToSpeech.preview(context: Context, sample: String, voice
     } finally {
         stop()
         setOnUtteranceProgressListener(null)
-        audio.abandonAudioFocusRequest(focus)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audio.abandonAudioFocusRequest(focusRequest!!)
+        } else {
+            @Suppress("DEPRECATION")
+            audio.abandonAudioFocus(focusListener)
+        }
     }
 }
 

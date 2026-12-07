@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -77,19 +79,23 @@ internal fun CustomSpeedDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 480
     var draft by remember(currentSpeed) { mutableFloatStateOf(SpeechSpeed.sanitize(currentSpeed)) }
     val canDecrease = draft > SpeechSpeed.MIN + 0.001f
     val canIncrease = draft < SpeechSpeed.MAX - 0.001f
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = !compactHeight),
+        modifier = if (compactHeight) Modifier.padding(horizontal = 24.dp, vertical = 8.dp).widthIn(max = 460.dp)
+            else Modifier,
         shape = RoundedCornerShape(16.dp),
         containerColor = colors.surfaceContainerLow,
         title = { Text("Custom speed", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 12.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -100,7 +106,8 @@ internal fun CustomSpeedDialog(
                         onClick = { draft = SpeechSpeed.stepBy(draft, -1) },
                         enabled = canDecrease,
                         shape = CircleShape,
-                        modifier = Modifier.size(44.dp).semantics { contentDescription = "Decrease speech speed" },
+                        modifier = Modifier.size(if (compactHeight) 40.dp else 44.dp)
+                            .semantics { contentDescription = "Decrease speech speed" },
                     ) {
                         Text(
                             "−",
@@ -112,7 +119,8 @@ internal fun CustomSpeedDialog(
                         Text(
                             SpeechSpeed.format(draft),
                             modifier = Modifier.semantics { contentDescription = "Selected speed ${SpeechSpeed.format(draft)}" },
-                            style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+                            style = (if (compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall)
+                                .copy(fontFeatureSettings = "tnum"),
                             color = colors.primary,
                             maxLines = 1,
                         )
@@ -127,7 +135,8 @@ internal fun CustomSpeedDialog(
                         onClick = { draft = SpeechSpeed.stepBy(draft, 1) },
                         enabled = canIncrease,
                         shape = CircleShape,
-                        modifier = Modifier.size(44.dp).semantics { contentDescription = "Increase speech speed" },
+                        modifier = Modifier.size(if (compactHeight) 40.dp else 44.dp)
+                            .semantics { contentDescription = "Increase speech speed" },
                     ) {
                         Text(
                             "+",
@@ -147,17 +156,18 @@ internal fun CustomSpeedDialog(
                     },
                 )
 
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(if (compactHeight) 6.dp else 8.dp)) {
                     val chipShape = RoundedCornerShape(8.dp)
-                    SpeechSpeed.QUICK_CHIPS.chunked(4).forEach { row ->
+                    val perRow = if (compactHeight) 8 else 4
+                    SpeechSpeed.QUICK_CHIPS.chunked(perRow).forEach { row ->
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 5.dp else 8.dp),
                         ) {
                             row.forEach { preset ->
                                 val active = abs(draft - preset) < 0.001f
                                 Box(
-                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                                    modifier = Modifier.weight(1f).heightIn(min = if (compactHeight) 36.dp else 42.dp)
                                         .clip(chipShape)
                                         .background(if (active) colors.primaryContainer else colors.surfaceContainer)
                                         .border(
@@ -166,15 +176,17 @@ internal fun CustomSpeedDialog(
                                             shape = chipShape,
                                         )
                                         .selectable(active, role = Role.RadioButton, onClick = { draft = preset })
-                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                        .padding(horizontal = if (compactHeight) 2.dp else 4.dp, vertical = if (compactHeight) 6.dp else 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         SpeechSpeed.format(preset),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        style = (if (compactHeight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
+                                            .copy(fontFeatureSettings = "tnum"),
                                         color = if (active) colors.onPrimaryContainer else colors.onSurface,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }

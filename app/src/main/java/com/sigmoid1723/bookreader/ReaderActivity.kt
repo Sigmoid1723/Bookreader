@@ -1,7 +1,9 @@
 package com.sigmoid1723.bookreader
 
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -97,9 +100,18 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderActivity : FragmentActivity() {
     private enum class VoiceDialogSource { TOOLBAR, PLAYBACK }
+    private data class SpeechFollowUpdate(
+        val status: SpeechStatus,
+        val passage: Locator?,
+        val wordOffset: Int,
+        val accent: Accent,
+    )
 
     companion object {
         const val BOOK_ID = "book_id"
+        internal const val DEFAULT_SPEECH_BROWSE_IDLE_MS = 7_000L
+        // Instrumentation can shorten the idle timeout while exercising real browsing recovery.
+        internal var speechBrowseIdleTimeoutMs = DEFAULT_SPEECH_BROWSE_IDLE_MS
         private const val FULL_SCREEN = "full_screen"
         private const val SWITCHING_READING_MODE = "switching_reading_mode"
         private const val PLAYBACK_X = "floating_playback_x"
@@ -141,6 +153,18 @@ class ReaderActivity : FragmentActivity() {
     private var fullScreen = true
     private var switchingReadingMode = false
     private var skipInitialSpeechAlignment = false
+    private var speechFollowDeferred = false
+    private var userInteracting = false
+    private var forceSpeechAlign = false
+    private var browseResumeJob: Job? = null
+    private var recenterJob: Job? = null
+    private var latestSpeechStatus = SpeechStatus.IDLE
+    private var latestSpeechPassage: Locator? = null
+    private var latestSpeechWordOffset = 0
+    private var lastPdfOffsetX = Float.NaN
+    private var lastPdfOffsetY = Float.NaN
+    private var pendingProgrammaticEpubTarget: Locator? = null
+    private var programmaticEpubUntilMs = 0L
     private var speechSpeed by mutableFloatStateOf(SpeechSpeed.DEFAULT)
     private var searchActive by mutableStateOf(false)
     private var searchSelection by mutableIntStateOf(0)
@@ -160,7 +184,7 @@ class ReaderActivity : FragmentActivity() {
         super.onCreate(null)
         enableEdgeToEdge()
         root = FrameLayout(this)
-        container = FrameLayout(this)
+        container = ReaderContainer()
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val speechSettings = ReadAloudService.settings(this)
         speechSpeed = SpeechSpeed.sanitize(speechSettings.getFloat("speed", SpeechSpeed.DEFAULT))
@@ -243,11 +267,18 @@ class ReaderActivity : FragmentActivity() {
         if (ready && error == null) updateFullScreen(!fullScreen)
     }
 
+    private fun animatorsEnabled(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.animation.ValueAnimator.areAnimatorsEnabled()
+        } else {
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+        }
+
     private fun updateFullScreen(enabled: Boolean) {
         if (enabled && searchActive) closeSearch()
         fullScreen = enabled
         updateReaderBackground()
-        if (!enabled && !header.isVisible && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (!enabled && !header.isVisible && animatorsEnabled()) {
             for (bar in listOf(header, footer)) {
                 bar.alpha = 0f
                 bar.animate().alpha(1f).setDuration(160).start()
@@ -274,8 +305,11 @@ class ReaderActivity : FragmentActivity() {
         val selected = book ?: return
         tapJob = lifecycleScope.launch {
             val locator = target()
-            if (listening && locator != null) ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, locator)
-            else onPageTap()
+            if (listening && locator != null) {
+                clearBrowseDeferral()
+                forceSpeechAlign = true
+                ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, locator)
+            } else onPageTap()
         }
     }
 
@@ -341,10 +375,27 @@ class ReaderActivity : FragmentActivity() {
                     links.handleLinkEvent(event)
                 }
                 .onLoad { count -> pages = count; readerReady(selected) }
+                .onPageScroll { _, _ ->
+                    val x = viewer.currentXOffset
+                    val y = viewer.currentYOffset
+                    if (viewer.programmaticMove || !ready) {
+                        lastPdfOffsetX = x
+                        lastPdfOffsetY = y
+                    } else if (lastPdfOffsetX.isNaN() ||
+                        kotlin.math.abs(x - lastPdfOffsetX) > 2f ||
+                        kotlin.math.abs(y - lastPdfOffsetY) > 2f
+                    ) {
+                        lastPdfOffsetX = x
+                        lastPdfOffsetY = y
+                        onUserBrowsed()
+                    }
+                }
                 .onPageChange { index, count ->
+                    val previousPage = page
                     pages = count
                     page = index + 1
                     viewer.contentDescription = "PDF page $page of $count"
+                    if (ready && !viewer.programmaticMove && page != previousPage) onUserBrowsed()
                     if (count > 0) save(selected, page.toString(), page.toDouble() / count)
                 }
                 .onError {
@@ -372,6 +423,7 @@ class ReaderActivity : FragmentActivity() {
                 val reader = EpubScrollView(this, opened, initial, speechScript, appearance,
                     onTap = { locator -> handleTap { locator } },
                     onReady = { if (!isDestroyed) readerReady(selected) },
+                    onUserScroll = ::onUserBrowsed,
                 )
                 epubScroll = reader
                 container.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -421,6 +473,7 @@ class ReaderActivity : FragmentActivity() {
                 var first = true
                 fragment.currentLocator.collect { locator ->
                     val restoring = first && navigatorInitial != null && locator == navigatorInitial
+                    val previousLocation = readingLocation
                     first = false
                     readingLocation = locator
                     if (restoring) {
@@ -432,6 +485,9 @@ class ReaderActivity : FragmentActivity() {
                             library.books.savePosition(selected.id, savedPosition, progress)
                         }
                     } else {
+                        if (previousLocation != null && previousLocation != locator && !consumeProgrammaticEpubNavigation(locator)) {
+                            onUserBrowsed()
+                        }
                         val progress = fragment.readingProgress(opened, locator)
                         if (fragment.currentLocator.value != locator) return@collect
                         readingProgress = progress
@@ -457,34 +513,246 @@ class ReaderActivity : FragmentActivity() {
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
     }
 
+    private fun currentTopInset(): Int =
+        if (header.isVisible) (header.bottom - container.top - container.paddingTop).coerceAtLeast(0) else 0
+
+    private fun currentBottomInset(): Int =
+        if (footer.isVisible) (container.bottom - container.paddingBottom - footer.top).coerceAtLeast(0) else 0
+
+    private fun clearBrowseDeferral() {
+        browseResumeJob?.cancel()
+        browseResumeJob = null
+        recenterJob?.cancel()
+        recenterJob = null
+        userInteracting = false
+        speechFollowDeferred = false
+    }
+
+    private fun onUserInteractionStart() {
+        pdf?.cancelAutoCenter()
+        epubScroll?.cancelAutoScroll()
+        pendingProgrammaticEpubTarget = null
+        programmaticEpubUntilMs = 0L
+        if (!ready || !listening || searchActive) return
+        userInteracting = true
+        speechFollowDeferred = true
+        browseResumeJob?.cancel()
+        browseResumeJob = null
+        recenterJob?.cancel()
+        recenterJob = null
+    }
+
+    private fun onUserInteractionEnd() {
+        if (!userInteracting) return
+        userInteracting = false
+        scheduleBrowseResume()
+    }
+
+    private fun onUserBrowsed() {
+        if (!ready || !listening || searchActive) return
+        pdf?.cancelAutoCenter()
+        epubScroll?.cancelAutoScroll()
+        pendingProgrammaticEpubTarget = null
+        programmaticEpubUntilMs = 0L
+        speechFollowDeferred = true
+        recenterJob?.cancel()
+        recenterJob = null
+        scheduleBrowseResume()
+    }
+
+    private fun scheduleBrowseResume() {
+        browseResumeJob?.cancel()
+        browseResumeJob = null
+        if (!speechFollowDeferred || searchActive || userInteracting || !listening) return
+        if (latestSpeechStatus != SpeechStatus.PLAYING) return
+        browseResumeJob = lifecycleScope.launch {
+            delay(speechBrowseIdleTimeoutMs)
+            if (!speechFollowDeferred || searchActive || userInteracting || !listening) return@launch
+            if (latestSpeechStatus != SpeechStatus.PLAYING) return@launch
+            speechFollowDeferred = false
+            recenterOnSpeech(animate = animatorsEnabled())
+        }
+    }
+
+    private fun markProgrammaticEpubNavigation(target: Locator) {
+        pendingProgrammaticEpubTarget = target
+        programmaticEpubUntilMs = SystemClock.elapsedRealtime() + 1_000L
+    }
+
+    private fun consumeProgrammaticEpubNavigation(locator: Locator): Boolean {
+        val expected = pendingProgrammaticEpubTarget ?: return false
+        if (SystemClock.elapsedRealtime() > programmaticEpubUntilMs) {
+            pendingProgrammaticEpubTarget = null
+            programmaticEpubUntilMs = 0L
+            return false
+        }
+        if (!locator.href.removeFragment().isEquivalent(expected.href.removeFragment())) return false
+        val expectedProg = expected.locations.progression
+        val actualProg = locator.locations.progression
+        if (expectedProg != null && actualProg != null && kotlin.math.abs(actualProg - expectedProg) > 0.025) {
+            return false
+        }
+        if (expectedProg != null) {
+            pendingProgrammaticEpubTarget = null
+            programmaticEpubUntilMs = 0L
+        }
+        return true
+    }
+
+    private fun speechTargetLocator(passage: Locator, wordOffset: Int): Locator {
+        val quote = passage.text.highlight.orEmpty()
+        if (quote.isEmpty()) return passage
+        val offset = wordOffset.coerceIn(0, (quote.length - 1).coerceAtLeast(0))
+        return passage.copy(text = Locator.Text(
+            before = passage.text.before.orEmpty() + quote.take(offset),
+            highlight = quote.drop(offset).take(32),
+            after = quote.drop(offset + 32) + passage.text.after.orEmpty(),
+        ))
+    }
+
+    private suspend fun centerPdfOnSpeech(
+        selected: Book,
+        viewer: PdfReadingView,
+        passage: Locator,
+        spokenPage: Int,
+        wordOffset: Int,
+        animate: Boolean,
+    ) {
+        val layout = pdfText(selected, spokenPage)
+        val rects = if (highlightedPage == spokenPage && decorated == passage && highlight.isNotEmpty()) highlight
+            else layout?.rectangles(passage).orEmpty()
+        highlightedPage = spokenPage
+        highlight = rects
+        viewer.invalidate()
+        if (searchActive || speechFollowDeferred) return
+        val topInset = currentTopInset()
+        val bottomInset = currentBottomInset()
+        val wordRect = if (viewer.isHighlightTallerThanViewport(spokenPage, rects, topInset, bottomInset)) {
+            layout?.wordRectangle(passage, wordOffset)
+        } else null
+        val applied = viewer.centerOnHighlight(spokenPage, rects, wordRect, topInset, bottomInset, animate)
+        if (!applied) {
+            viewer.post {
+                if (!isDestroyed && !searchActive && !speechFollowDeferred && highlightedPage == spokenPage) {
+                    viewer.centerOnHighlight(
+                        spokenPage, highlight, wordRect,
+                        currentTopInset(), currentBottomInset(), animate = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun recenterOnSpeech(animate: Boolean) {
+        val selected = book ?: return
+        val passage = latestSpeechPassage ?: return
+        if (searchActive || !listening) return
+        val offset = latestSpeechWordOffset
+        val accentColor = appearance.secondary.highlight.toArgb()
+        epubScroll?.follow(
+            passage, offset, align = true, color = accentColor,
+            follow = true, animate = animate,
+            topInsetPx = currentTopInset(), bottomInsetPx = currentBottomInset(),
+        )
+        epub?.let { reader ->
+            speechPageSession++
+            val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+            if (fixed) {
+                if (passage.href != reader.currentLocator.value.href) {
+                    markProgrammaticEpubNavigation(passage)
+                    reader.go(passage, animated = false)
+                }
+            } else if (passage.href != reader.currentLocator.value.href) {
+                val target = speechTargetLocator(passage, offset)
+                markProgrammaticEpubNavigation(target)
+                reader.go(target, animated = false)
+            } else {
+                recenterJob?.cancel()
+                recenterJob = lifecycleScope.launch {
+                    reader.followSentence(
+                        speechScript, passage, offset, speechPageSession, align = true,
+                        canTurnPage = { !searchActive && !speechFollowDeferred },
+                        onNavigate = ::markProgrammaticEpubNavigation,
+                    )
+                }
+            }
+        }
+        pdf?.let { viewer ->
+            val spokenPage = passage.href.toString().removePrefix("page-").removeSuffix(".html").toIntOrNull()
+            if (spokenPage != null && spokenPage in 1..pages) {
+                recenterJob?.cancel()
+                recenterJob = lifecycleScope.launch {
+                    centerPdfOnSpeech(selected, viewer, passage, spokenPage, offset, animate)
+                }
+            }
+        }
+    }
+
     private suspend fun followSpeech(selected: Book) {
         var spokenHref: Url? = null
         var decoratedAccent: Accent? = null
         ReadAloudService.state.map { state ->
             updateListening(state.isListeningTo(selected))
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
-            if (state.bookId == selected.id && state.status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED))
-                state.passage to state.wordOffset else null to 0
-        }.distinctUntilChanged().combine(snapshotFlow { appearance.secondary }) { (passage, offset), accent ->
-            Triple(passage, offset, accent)
-        }.collect { (passage, offset, accent) ->
+            val status = if (state.bookId == selected.id) state.status else SpeechStatus.IDLE
+            val active = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED)
+            Triple(status, if (active) state.passage else null, if (active) state.wordOffset else 0)
+        }.distinctUntilChanged().combine(snapshotFlow { appearance.secondary }) { (status, passage, offset), accent ->
+            SpeechFollowUpdate(status, passage, offset, accent)
+        }.collect { (status, passage, offset, accent) ->
+            val previousStatus = latestSpeechStatus
+            latestSpeechStatus = status
+            latestSpeechPassage = passage
+            latestSpeechWordOffset = offset
+
+            if (status !in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED)) {
+                clearBrowseDeferral()
+            } else if (status == SpeechStatus.PAUSED) {
+                browseResumeJob?.cancel()
+                browseResumeJob = null
+            }
+
+            val resumedPlayback = status == SpeechStatus.PLAYING && previousStatus == SpeechStatus.PAUSED && !searchActive
+            if (resumedPlayback && speechFollowDeferred) {
+                clearBrowseDeferral()
+            }
+
             val changedResource = passage?.href != spokenHref
-            val align = changedResource && !skipInitialSpeechAlignment
-            skipInitialSpeechAlignment = false
+            val skippedInitial = changedResource && skipInitialSpeechAlignment
+            if (skippedInitial) {
+                skipInitialSpeechAlignment = false
+                speechFollowDeferred = true
+                scheduleBrowseResume()
+            }
+            val align = (changedResource && !skippedInitial) || resumedPlayback || forceSpeechAlign
+            forceSpeechAlign = false
             if (changedResource) {
                 spokenHref = passage?.href
                 speechPageSession++
             }
+            val canFollow = !searchActive && !speechFollowDeferred
+            val animate = animatorsEnabled() && !align
             epub?.let { reader ->
-                if (passage != null && !searchActive) {
+                if (passage != null && canFollow) {
                     if (align && passage.href != reader.currentLocator.value.href) {
-                        reader.go(passage, animated = false)
+                        val target = if (publication?.metadata?.presentation?.layout == EpubLayout.FIXED) passage
+                            else speechTargetLocator(passage, offset)
+                        markProgrammaticEpubNavigation(target)
+                        reader.go(target, animated = false)
                     } else if (publication?.metadata?.presentation?.layout != EpubLayout.FIXED) {
-                        reader.followSentence(speechScript, passage, offset, speechPageSession, align = align) { !searchActive }
+                        reader.followSentence(
+                            speechScript, passage, offset, speechPageSession, align = align,
+                            canTurnPage = { !searchActive && !speechFollowDeferred },
+                            onNavigate = ::markProgrammaticEpubNavigation,
+                        )
                     }
                 }
             }
-            epubScroll?.follow(passage, offset, align, accent.highlight.toArgb())
+            epubScroll?.follow(
+                passage, offset, align = align, color = accent.highlight.toArgb(),
+                follow = canFollow, animate = animate,
+                topInsetPx = currentTopInset(), bottomInsetPx = currentBottomInset(),
+            )
             if (decorated != passage || decoratedAccent != accent) {
                 updateSpeechDecoration(passage, accent)
                 decoratedAccent = accent
@@ -492,11 +760,34 @@ class ReaderActivity : FragmentActivity() {
             pdf?.let { viewer ->
                 val spokenPage = passage?.href?.toString()?.removePrefix("page-")?.removeSuffix(".html")?.toIntOrNull()
                 if (spokenPage != null && spokenPage in 1..pages) {
-                    if (!searchActive && align && page != spokenPage) viewer.jumpTo(spokenPage - 1, false)
-                    if (decorated != passage) {
+                    val sentenceChanged = decorated != passage || highlightedPage != spokenPage
+                    if (sentenceChanged) {
                         highlightedPage = spokenPage
                         highlight = pdfText(selected, spokenPage)?.rectangles(requireNotNull(passage)).orEmpty()
                         viewer.invalidate()
+                    }
+                    if (canFollow) {
+                        val topInset = currentTopInset()
+                        val bottomInset = currentBottomInset()
+                        val tall = viewer.isHighlightTallerThanViewport(spokenPage, highlight, topInset, bottomInset)
+                        if (align || sentenceChanged || tall) {
+                            val wordRect = if (tall) pdfText(selected, spokenPage)?.wordRectangle(requireNotNull(passage), offset)
+                                else null
+                            val applied = viewer.centerOnHighlight(
+                                spokenPage, highlight, wordRect, topInset, bottomInset,
+                                animate = animate,
+                            )
+                            if (!applied) {
+                                viewer.post {
+                                    if (!isDestroyed && !searchActive && !speechFollowDeferred && highlightedPage == spokenPage) {
+                                        viewer.centerOnHighlight(
+                                            spokenPage, highlight, wordRect,
+                                            currentTopInset(), currentBottomInset(), animate = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     highlight = emptyList()
@@ -553,6 +844,46 @@ class ReaderActivity : FragmentActivity() {
     private fun savePlaybackPosition() {
         ReadAloudService.settings(this).edit()
             .putFloat(PLAYBACK_X, playbackPosition.x).putFloat(PLAYBACK_Y, playbackPosition.y).apply()
+    }
+
+    private inner class ReaderContainer : FrameLayout(this@ReaderActivity) {
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var dragging = false
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragging = false
+                    downX = ev.x
+                    downY = ev.y
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (!dragging) {
+                        dragging = true
+                        onUserInteractionStart()
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging) {
+                        val dx = ev.x - downX
+                        val dy = ev.y - downY
+                        if (dx * dx + dy * dy > touchSlop * touchSlop) {
+                            dragging = true
+                            onUserInteractionStart()
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        onUserInteractionEnd()
+                    }
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
     }
 
     private inner class PlaybackOverlay : FrameLayout(this@ReaderActivity) {
@@ -703,23 +1034,41 @@ class ReaderActivity : FragmentActivity() {
         pdf?.invalidate()
         finding = false
         searchActive = false
+        clearBrowseDeferral()
         val state = ReadAloudService.state.value
         val selected = book ?: return
         val passage = state.passage ?: return
         if (!state.isListeningTo(selected)) return
+        latestSpeechStatus = state.status
+        latestSpeechPassage = passage
+        latestSpeechWordOffset = state.wordOffset
         epubScroll?.showSearch(false, null)
-        epubScroll?.go(passage)
-        epubScroll?.follow(passage, state.wordOffset, true, appearance.secondary.highlight.toArgb())
+        epubScroll?.follow(
+            passage, state.wordOffset, align = true, color = appearance.secondary.highlight.toArgb(),
+            follow = true, animate = false,
+            topInsetPx = currentTopInset(), bottomInsetPx = currentBottomInset(),
+        )
         epub?.let { reader ->
-            val offset = state.wordOffset.coerceIn(0, (passage.text.highlight.orEmpty().length - 1).coerceAtLeast(0))
-            val quote = passage.text.highlight.orEmpty()
-            val target = if (quote.isEmpty()) passage else passage.copy(text = Locator.Text(
-                before = passage.text.before.orEmpty() + quote.take(offset),
-                highlight = quote.drop(offset).take(32), after = quote.drop(offset + 32) + passage.text.after.orEmpty()))
+            val target = if (publication?.metadata?.presentation?.layout == EpubLayout.FIXED) passage
+                else speechTargetLocator(passage, state.wordOffset)
+            markProgrammaticEpubNavigation(target)
             reader.go(target, animated = false)
         }
         passage.href.toString().removePrefix("page-").removeSuffix(".html").toIntOrNull()?.let { number ->
-            pdf?.jumpTo(number - 1, false)
+            pdf?.let { viewer ->
+                if (number in 1..pages) {
+                    val rects = if (highlightedPage == number && highlight.isNotEmpty()) highlight else emptyList()
+                    if (rects.isNotEmpty()) {
+                        viewer.centerOnHighlight(number, rects, null, currentTopInset(), currentBottomInset(), animate = false)
+                    } else {
+                        viewer.runProgrammatic { viewer.jumpTo(number - 1, false) }
+                        recenterJob?.cancel()
+                        recenterJob = lifecycleScope.launch {
+                            centerPdfOnSpeech(selected, viewer, passage, number, state.wordOffset, animate = false)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -735,8 +1084,8 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
             pdfMatchRects = bounds
-            if (bounds.isEmpty()) viewer.jumpTo(position.page - 1, false)
-            else viewer.jumpToMatch(position.page, bounds.first(), header.height, footer.height)
+            if (bounds.isEmpty()) viewer.runProgrammatic { viewer.jumpTo(position.page - 1, false) }
+            else viewer.jumpToMatch(position.page, bounds.first(), currentTopInset(), currentBottomInset())
             viewer.invalidate()
         }
     }
@@ -793,6 +1142,7 @@ class ReaderActivity : FragmentActivity() {
     private fun openBookmark(bookmark: Bookmark) {
         showingBookmarks = false
         bookmarkJump?.cancel()
+        onUserBrowsed()
         if (pdf != null) {
             bookmark.locator.toIntOrNull()?.takeIf { it in 1..pages }?.let { pdf?.jumpTo(it - 1, false) }
             return
@@ -864,6 +1214,7 @@ class ReaderActivity : FragmentActivity() {
                     if (ready) {
                         IconButton(onClick = {
                             tapJob?.cancel()
+                            clearBrowseDeferral()
                             searchActive = true
                             finding = true
                         }) {
@@ -975,7 +1326,8 @@ class ReaderActivity : FragmentActivity() {
                 DropdownMenu(
                     expanded = speedOpen,
                     onDismissRequest = { speedOpen = false },
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.width(248.dp),
+                    shape = RoundedCornerShape(14.dp),
                     containerColor = colors.surfaceContainerLow,
                     border = BorderStroke(1.dp, colors.outlineVariant),
                 ) {
@@ -1130,18 +1482,21 @@ class ReaderActivity : FragmentActivity() {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(244.dp),
+                modifier = Modifier.width(248.dp),
                 shape = RoundedCornerShape(16.dp),
                 containerColor = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
                 if (choosingSpeed) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { choosingSpeed = false }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls", Modifier.size(20.dp))
+                        IconButton(
+                            onClick = { choosingSpeed = false },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls", Modifier.size(19.dp))
                         }
                         Text("Speed", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                     }
@@ -1166,7 +1521,11 @@ class ReaderActivity : FragmentActivity() {
                         ) {
                             IconButton(
                                 enabled = canNavigate,
-                                onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE) },
+                                onClick = {
+                                    clearBrowseDeferral()
+                                    forceSpeechAlign = true
+                                    ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE)
+                                },
                             ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
                             FilledIconButton(
                                 enabled = canNavigate,
@@ -1179,7 +1538,11 @@ class ReaderActivity : FragmentActivity() {
                             ) { PlaybackIcon(status) }
                             IconButton(
                                 enabled = canNavigate,
-                                onClick = { ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE) },
+                                onClick = {
+                                    clearBrowseDeferral()
+                                    forceSpeechAlign = true
+                                    ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE)
+                                },
                             ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
                             FilledTonalIconButton(
                                 onClick = {
@@ -1437,51 +1800,84 @@ class ReaderActivity : FragmentActivity() {
     private fun SpeedOptions(
         selected: Book,
         status: SpeechStatus,
-        textAlign: TextAlign = TextAlign.Start,
         onCustom: () -> Unit,
         onSelected: () -> Unit,
     ) {
         val colors = MaterialTheme.colorScheme
-        for (value in SpeechSpeed.PRESETS) {
-            val active = kotlin.math.abs(value - speechSpeed) < 0.001f
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        speedLabel(value),
-                        Modifier.fillMaxWidth(),
-                        textAlign = textAlign,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active) colors.primary else colors.onSurface,
-                    )
-                },
-                trailingIcon = if (active) {
-                    { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.primary) }
-                } else null,
-                modifier = Modifier.semantics { this.selected = active },
-                onClick = {
-                    setSpeechSpeed(selected, status, value)
-                    onSelected()
-                },
-            )
-        }
+        val chipShape = RoundedCornerShape(9.dp)
         val customActive = !SpeechSpeed.isPreset(speechSpeed)
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (customActive) "Custom (${speedLabel(speechSpeed)})" else "Custom…",
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val rows = SpeechSpeed.PRESETS.chunked(3)
+            rows.forEachIndexed { rowIndex, row ->
+                Row(
                     Modifier.fillMaxWidth(),
-                    textAlign = textAlign,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (customActive) colors.primary else colors.onSurface,
-                )
-            },
-            trailingIcon = if (customActive) {
-                { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.primary) }
-            } else null,
-            modifier = Modifier.semantics { this.selected = customActive },
-            onClick = onCustom,
-        )
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (value in row) {
+                        val active = kotlin.math.abs(value - speechSpeed) < 0.001f
+                        Row(
+                            modifier = Modifier.weight(1f).heightIn(min = 38.dp).clip(chipShape)
+                                .background(if (active) colors.primaryContainer else colors.surfaceContainer)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) colors.primary else colors.outlineVariant,
+                                    shape = chipShape,
+                                )
+                                .clickable {
+                                    setSpeechSpeed(selected, status, value)
+                                    onSelected()
+                                }
+                                .semantics { this.selected = active }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                speedLabel(value),
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            if (active) {
+                                Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.onPrimaryContainer)
+                            }
+                        }
+                    }
+                    if (rowIndex == rows.lastIndex) {
+                        Row(
+                            modifier = Modifier.weight((3 - row.size).coerceAtLeast(1).toFloat())
+                                .heightIn(min = 38.dp).clip(chipShape)
+                                .background(if (customActive) colors.primaryContainer else colors.surfaceContainer)
+                                .border(
+                                    width = if (customActive) 1.5.dp else 1.dp,
+                                    color = if (customActive) colors.primary else colors.outlineVariant,
+                                    shape = chipShape,
+                                )
+                                .clickable(onClick = onCustom)
+                                .semantics { this.selected = customActive }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (customActive) "Custom (${speedLabel(speechSpeed)})" else "Custom…",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = if (customActive) colors.onPrimaryContainer else colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (customActive) {
+                                Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.onPrimaryContainer)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun setSpeechSpeed(selected: Book, status: SpeechStatus, value: Float) {
@@ -1495,6 +1891,8 @@ class ReaderActivity : FragmentActivity() {
 
     private fun startNarration(selected: Book) {
         tapJob?.cancel()
+        clearBrowseDeferral()
+        forceSpeechAlign = true
         updateFullScreen(true)
         tapJob = lifecycleScope.launch {
             val prefs = ReadAloudService.settings(this@ReaderActivity)
@@ -1559,6 +1957,7 @@ class ReaderActivity : FragmentActivity() {
                         enabled = target != null,
                         shape = RoundedCornerShape(10.dp),
                         onClick = {
+                            onUserBrowsed()
                             target?.let { pdf?.jumpTo(it - 1, false) }
                             jumping = false
                         },
@@ -1606,6 +2005,7 @@ class ReaderActivity : FragmentActivity() {
                     }
                 } else if (ready && opened != null) {
                     ChaptersButton(opened, readingLocation) { link ->
+                        onUserBrowsed()
                         if (fragment != null) fragment.go(link) else epubScroll?.go(link)
                     }
                 }
@@ -1642,6 +2042,9 @@ class ReaderActivity : FragmentActivity() {
 
     override fun onStop() {
         voiceDialogSource = null
+        clearBrowseDeferral()
+        pdf?.cancelAutoCenter()
+        epubScroll?.cancelAutoScroll()
         super.onStop()
     }
 }

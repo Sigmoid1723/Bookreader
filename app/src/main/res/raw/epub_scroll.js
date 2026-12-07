@@ -13,6 +13,58 @@
     let destination;
     let width;
     let jumpY;
+    let programmaticScrollY = null;
+    let scrollAnimId = null;
+    let lastUserScrollSent = 0;
+    let lastCenteredKey = null;
+
+    function cancelSmoothScroll() {
+        if (scrollAnimId !== null) {
+            cancelAnimationFrame(scrollAnimId);
+            scrollAnimId = null;
+        }
+    }
+
+    function setScrollY(y) {
+        cancelSmoothScroll();
+        scrollTo(0, Math.max(0, y));
+        programmaticScrollY = Math.round(scrollY);
+    }
+
+    function smoothScrollTo(targetY, animate) {
+        cancelSmoothScroll();
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        const clamped = Math.max(0, Math.min(maxScroll, targetY));
+        const startY = scrollY;
+        const delta = clamped - startY;
+        if (Math.abs(delta) < 2 || !animate || Math.abs(delta) > innerHeight * 1.5) {
+            setScrollY(clamped);
+            return;
+        }
+        const duration = 220;
+        const startTime = performance.now();
+        function step(now) {
+            const t = Math.min(1, (now - startTime) / duration);
+            const eased = 1 - Math.pow(1 - t, 3);
+            scrollTo(0, startY + delta * eased);
+            programmaticScrollY = Math.round(scrollY);
+            if (t < 1) {
+                scrollAnimId = requestAnimationFrame(step);
+            } else {
+                scrollAnimId = null;
+                scrollTo(0, clamped);
+                programmaticScrollY = Math.round(scrollY);
+                schedule();
+            }
+        }
+        scrollAnimId = requestAnimationFrame(step);
+    }
+
+    function visibleViewport() {
+        const top = Math.max(0, Number(speech?.topInset) || 0);
+        const bottom = Math.max(top + 1, innerHeight - Math.max(0, Number(speech?.bottomInset) || 0));
+        return {top, bottom, height: bottom - top, center: (top + bottom) / 2};
+    }
 
     function send(type, details = {}) {
         channel.postMessage(JSON.stringify({type, ...details}));
@@ -80,7 +132,7 @@
         page.width = w;
         page.height = h;
         size(page);
-        if (page.index < anchor.index) scrollTo(0, topOf(anchor) + offset);
+        if (page.index < anchor.index) setScrollY(topOf(anchor) + offset);
         if (keepJump) jumpY = scrollY;
     }
 
@@ -130,14 +182,14 @@
         const key = details && JSON.stringify([details.selector, details.quote, details.before, details.color]);
         if (!force && page.speechKey === key) return;
         page.speechKey = key;
-        page.highlight.replaceChildren();
+        page.highlight.textContent = "";
         if (!details || !page.tools) return;
         page.highlight.style.setProperty("--speech-color", details.color);
         drawQuote(page, page.highlight, details);
     }
 
     function renderSearch(page) {
-        page.searchHighlight.replaceChildren();
+        page.searchHighlight.textContent = "";
         if (page.tools && search.match?.page === page.index)
             drawQuote(page, page.searchHighlight, search.match);
     }
@@ -168,14 +220,20 @@
         else if (!fixed && target.width === width && target.font === style.size && target.family === style.family) {
             offset = target.offset;
         } else if (quote) {
-            const inset = target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0;
-            offset = quote.getBoundingClientRect().top * scale - inset;
-            // A saved viewport can reflow while the previous chapter is still being measured.
-            if (target.bookmarkOffset != null && target.offset != null) offset = Math.max(0, offset);
+            if (target.narration) {
+                const view = visibleViewport();
+                const qr = quote.getBoundingClientRect();
+                offset = (qr.top + qr.height / 2) * scale - view.center;
+            } else {
+                const inset = target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0;
+                offset = quote.getBoundingClientRect().top * scale - inset;
+                // A saved viewport can reflow while the previous chapter is still being measured.
+                if (target.bookmarkOffset != null && target.offset != null) offset = Math.max(0, offset);
+            }
         }
         else if (element) offset = element.getBoundingClientRect().top * scale;
         else if (!fixed) offset = (target.progression || 0) * page.height;
-        scrollTo(0, topOf(page) + (Number.isFinite(offset) ? offset : 0));
+        setScrollY(topOf(page) + (Number.isFinite(offset) ? offset : 0));
         jumpY = scrollY;
         jumpTarget = target;
     }
@@ -184,26 +242,69 @@
         try { return doc?.querySelector(selector); } catch (_) { return null; }
     }
 
+    function spokenSentenceMetrics(page) {
+        const scale = fixed ? width / page.width : 1;
+        const rects = page.tools?.sentenceRects(speech.selector, speech.quote, speech.before) || [];
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        for (const rect of rects) {
+            if (rect.height <= 0) continue;
+            if (rect.top < minTop) minTop = rect.top;
+            if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+        }
+        if (minTop < Infinity && maxBottom > -Infinity) {
+            const top = topOf(page) + minTop * scale;
+            const bottom = topOf(page) + maxBottom * scale;
+            return {top, bottom, height: bottom - top, center: (top + bottom) / 2};
+        }
+        const rect = spokenWordRect(page);
+        if (!rect) return null;
+        const top = topOf(page) + rect.top * scale;
+        const bottom = topOf(page) + rect.bottom * scale;
+        return {top, bottom, height: bottom - top, center: (top + bottom) / 2};
+    }
+
     function followSpeech(alignSpeech) {
         if (search.active || !speech) {
             spoken = null;
+            lastCenteredKey = null;
+            return;
+        }
+        if (speech.follow === false) {
             return;
         }
         const page = pages[speech.page];
         if (!page) return;
         if (!page.tools) {
-            if (alignSpeech) go({...speech, narration: true});
+            go({...speech, narration: true});
             return;
         }
-        const rect = spokenWordRect(page);
-        const y = topOf(page) + (rect ? rect.top * (fixed ? width / page.width : 1) : 0);
-        const visible = y >= scrollY && y < scrollY + innerHeight;
-        if (!visible && (alignSpeech || (!fixed && spoken?.visible && spoken.scrollY === scrollY))) {
-            scrollTo(0, Math.max(0, y - (fixed ? 0 : innerHeight * 0.15)));
-            jumpY = undefined;
-            schedule();
+        const view = visibleViewport();
+        const scale = fixed ? width / page.width : 1;
+        const sentence = spokenSentenceMetrics(page);
+        const sentenceKey = JSON.stringify([speech.page, speech.selector, speech.quote, speech.before]);
+        const isNewSentence = sentenceKey !== lastCenteredKey;
+        const tallSentence = Boolean(sentence && sentence.height > view.height * 0.85);
+        let focusY;
+        if (tallSentence) {
+            const wordRect = spokenWordRect(page);
+            focusY = wordRect ? topOf(page) + (wordRect.top + wordRect.height / 2) * scale : sentence.center;
+        } else if (sentence) {
+            focusY = sentence.center;
+        } else {
+            focusY = topOf(page);
         }
-        spoken = {visible: y >= scrollY && y < scrollY + innerHeight, scrollY};
+        if (alignSpeech || isNewSentence || tallSentence) {
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+            const targetY = Math.max(0, Math.min(maxScroll, focusY - view.center));
+            lastCenteredKey = sentenceKey;
+            if (Math.abs(scrollY - targetY) >= 2) {
+                jumpY = undefined;
+                smoothScrollTo(targetY, Boolean(speech.animate));
+                schedule();
+            }
+        }
+        spoken = {visible: true, scrollY};
     }
 
     function spokenWordRect(page) {
@@ -303,8 +404,8 @@
             page.frame.remove();
             page.frame = null;
             page.tools = null;
-            page.highlight.replaceChildren();
-            page.searchHighlight.replaceChildren();
+            page.highlight.textContent = "";
+            page.searchHighlight.textContent = "";
             loaded.delete(page);
         }
         if (scrollY !== jumpY) jumpY = undefined;
@@ -361,13 +462,20 @@
             const {type, value} = JSON.parse(event.data);
             if (type === "go") go(value);
             if (type === "search") {
+                if (!value.active && !value.match && !search.active && !search.match) return;
                 search = value;
                 if (search.active && destination?.narration) destination = null;
+                if (search.active) cancelSmoothScroll();
                 spoken = null;
+                lastCenteredKey = null;
                 for (const page of loaded) {
                     renderSpeech(page);
                     renderSearch(page);
                 }
+            }
+            if (type === "cancelScroll") {
+                cancelSmoothScroll();
+                programmaticScrollY = null;
             }
             if (type === "speech") {
                 const previous = speech?.page;
@@ -387,7 +495,30 @@
     });
 
     addEventListener("click", () => { if (ready) send("tap"); });
-    addEventListener("scroll", schedule, {passive: true});
+    addEventListener("touchstart", () => {
+        cancelSmoothScroll();
+        programmaticScrollY = null;
+    }, {passive: true});
+    addEventListener("wheel", () => {
+        cancelSmoothScroll();
+        programmaticScrollY = null;
+    }, {passive: true});
+    addEventListener("scroll", () => {
+        if (programmaticScrollY !== null && Math.abs(Math.round(scrollY) - programmaticScrollY) <= 1) {
+            schedule();
+            return;
+        }
+        if (ready && !destination) {
+            cancelSmoothScroll();
+            programmaticScrollY = null;
+            const now = Date.now();
+            if (now - lastUserScrollSent >= 180) {
+                lastUserScrollSent = now;
+                send("userScroll");
+            }
+        }
+        schedule();
+    }, {passive: true});
     addEventListener("resize", () => {
         if (!pages.length) return;
         const keepJump = scrollY === jumpY;
@@ -396,10 +527,13 @@
         width = document.documentElement.clientWidth;
         for (const page of pages) size(page);
         if (!fixed) for (const page of loaded) if (page.tools) measure(page);
-        scrollTo(0, topOf(anchor) + relativeOffset * width);
+        setScrollY(topOf(anchor) + relativeOffset * width);
         if (keepJump) jumpY = scrollY;
-        for (const page of loaded) renderSpeech(page, true);
+        for (const page of loaded) {
+            renderSpeech(page, true);
             renderSearch(page);
+        }
+        if (speech && speech.follow !== false && !search.active) followSpeech(true);
         schedule();
     });
 })();

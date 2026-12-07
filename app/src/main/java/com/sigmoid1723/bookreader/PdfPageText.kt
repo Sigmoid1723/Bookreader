@@ -37,19 +37,30 @@ internal class PdfPageText(
         return bounds.filter { (glyph, _) -> glyph.first <= range.last && glyph.last >= range.first }.map { it.second }
     }
 
-    fun rectangles(locator: Locator): List<RectF> {
-        val selector = locator.locations["cssSelector"] as? String ?: return emptyList()
-        val index = selector.substringAfterLast("#p").toIntOrNull() ?: return emptyList()
-        val paragraph = blocks.getOrNull(index) ?: return emptyList()
-        val quote = locator.text.highlight?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+    private fun sentenceRange(locator: Locator): IntRange? {
+        val selector = locator.locations["cssSelector"] as? String ?: return null
+        val index = selector.substringAfterLast("#p").toIntOrNull() ?: return null
+        val paragraph = blocks.getOrNull(index) ?: return null
+        val quote = locator.text.highlight?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val pattern = quote.split(WHITESPACE).joinToString("\\s+") { Regex.escape(it) }.toRegex()
         val before = locator.text.before.orEmpty().trimEnd()
         val matches = pattern.findAll(paragraph.value)
         val match = matches.firstOrNull { before.isEmpty() || paragraph.value.take(it.range.first).trimEnd().endsWith(before) }
-            ?: pattern.find(paragraph.value) ?: return emptyList()
-        val start = paragraph.range.first + match.range.first
-        val end = paragraph.range.first + match.range.last
-        return bounds.filter { (range, _) -> range.first <= end && range.last >= start }.map { it.second }
+            ?: pattern.find(paragraph.value) ?: return null
+        return (paragraph.range.first + match.range.first)..(paragraph.range.first + match.range.last)
+    }
+
+    fun rectangles(locator: Locator): List<RectF> {
+        val sentence = sentenceRange(locator) ?: return emptyList()
+        return bounds.filter { (range, _) -> range.first <= sentence.last && range.last >= sentence.first }.map { it.second }
+    }
+
+    fun wordRectangle(locator: Locator, wordOffset: Int): RectF? {
+        val sentence = sentenceRange(locator) ?: return null
+        val target = (sentence.first + wordOffset.coerceAtLeast(0)).coerceIn(sentence.first, sentence.last)
+        return bounds.firstOrNull { (range, _) -> target in range }?.second
+            ?: bounds.filter { (range, _) -> range.first <= sentence.last && range.last >= sentence.first }
+                .minByOrNull { (range, _) -> abs(range.first - target) }?.second
     }
 
     private companion object {

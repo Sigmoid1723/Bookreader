@@ -192,6 +192,7 @@ internal suspend fun EpubNavigatorFragment.followSentence(
     session: Long,
     align: Boolean,
     canTurnPage: () -> Boolean,
+    onNavigate: (Locator) -> Unit = {},
 ) {
     val visible = passage.href == currentLocator.value.href
     val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
@@ -210,7 +211,11 @@ internal suspend fun EpubNavigatorFragment.followSentence(
         speechScript(script, call, web::evaluateSpeechJavascript)
     }
     val progression = result?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: return
-    if (canTurnPage()) go(passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression)), animated = false)
+    if (canTurnPage()) {
+        val target = passage.copy(text = Locator.Text(), locations = Locator.Locations(progression = progression))
+        onNavigate(target)
+        go(target, animated = false)
+    }
 }
 
 @OptIn(ExperimentalReadiumApi::class)

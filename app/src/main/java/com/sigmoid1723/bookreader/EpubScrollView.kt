@@ -40,6 +40,7 @@ internal class EpubScrollView(
     appearance: Appearance,
     private val onTap: (Locator?) -> Unit,
     private val onReady: () -> Unit,
+    private val onUserScroll: () -> Unit = {},
 ) : WebView(context) {
     private companion object {
         const val ORIGIN = "https://bookreader.invalid"
@@ -132,8 +133,18 @@ internal class EpubScrollView(
         send("search", value)
     }
 
-    fun follow(passage: Locator?, offset: Int, align: Boolean, color: Int) {
+    fun follow(
+        passage: Locator?,
+        offset: Int,
+        align: Boolean,
+        color: Int,
+        follow: Boolean = true,
+        animate: Boolean = false,
+        topInsetPx: Int = 0,
+        bottomInsetPx: Int = 0,
+    ) {
         if (passage == null && pendingSpeech == JSONObject.NULL) return
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
         pendingSpeech = passage?.let {
             JSONObject().put("page", indexOf(it.href))
                 .put("selector", it.locations["cssSelector"])
@@ -141,10 +152,18 @@ internal class EpubScrollView(
                 .put("before", it.text.before.orEmpty())
                 .put("offset", offset)
                 .put("align", align)
+                .put("follow", follow)
+                .put("animate", animate)
+                .put("topInset", topInsetPx / density)
+                .put("bottomInset", bottomInsetPx / density)
                 .put("color", "rgba(${Color.red(color)}, ${Color.green(color)}, " +
                     "${Color.blue(color)}, ${SPEECH_HIGHLIGHT_ALPHA / 255f})")
         } ?: JSONObject.NULL
         send("speech", pendingSpeech)
+    }
+
+    fun cancelAutoScroll() {
+        send("cancelScroll", JSONObject.NULL)
     }
 
     fun setAppearance(appearance: Appearance) {
@@ -184,12 +203,14 @@ internal class EpubScrollView(
                 sentenceAtHit(publication, locator, message.optJSONObject("hit"))
             })
             "link" -> openLink(Uri.parse(message.optString("href")))
+            "userScroll" -> onUserScroll()
         }
     }
 
     private fun openLink(uri: Uri) {
         val index = indexOf(bookHref(uri))
         if (index >= 0) {
+            onUserScroll()
             go(index, JSONObject().put("page", index).put("fragment", uri.fragment))
         } else if (uri.scheme in listOf("https", "http") && uri.host != Uri.parse(ORIGIN).host) {
             try {

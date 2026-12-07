@@ -19,7 +19,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.sigmoid1723.bookreader"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 36
         versionCode = 3
         versionName = "0.1.2"
@@ -32,6 +32,8 @@ android {
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }

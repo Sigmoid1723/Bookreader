@@ -145,6 +145,72 @@ class SpeechSpeedTest {
         }
     }
 
+    @Test fun landscapeSpeedMenuKeepsCustomFullyOnScreenInToolbarAndPlaybackControls() {
+        val file = File(app.cacheDir, "harbour.epub")
+        instrumentation.context.assets.open("harbour.epub").use { source ->
+            file.outputStream().use { source.copyTo(it) }
+        }
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        val oldSpeed = prefs.takeIf { it.contains("speed") }?.getFloat("speed", 1f)
+        val oldBookmark = prefs.getString(book.id, null)
+        prefs.edit().putFloat("speed", 1f).remove(book.id).apply()
+        try {
+            device.setOrientationLeft()
+            SystemClock.sleep(500)
+            fun assertFullyOnScreen(label: String, obj: UiObject2) {
+                val bounds = obj.visibleBounds
+                assertTrue(
+                    "$label was clipped or off-screen in landscape: $bounds vs ${device.displayWidth}x${device.displayHeight}",
+                    bounds.width() > 0 && bounds.height() > 0 &&
+                        bounds.left >= 0 && bounds.top >= 0 &&
+                        bounds.right <= device.displayWidth && bounds.bottom <= device.displayHeight,
+                )
+            }
+            ActivityScenario.launch<ReaderActivity>(
+                Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id),
+            ).use {
+                revealReaderControls(device)
+                control(By.desc("Speech speed")).click()
+                val toolbarCustom = control(By.text("Custom…"))
+                assertFullyOnScreen("Toolbar Custom… option", toolbarCustom)
+                toolbarCustom.click()
+                val applyBtn = control(By.text("Apply"))
+                val chip3 = control(By.text("3×"))
+                assertFullyOnScreen("Landscape Custom speed 3× chip", chip3)
+                assertFullyOnScreen("Landscape Custom speed Apply button", applyBtn)
+                chip3.click()
+                applyBtn.click()
+                await("Landscape toolbar custom speed did not save") { prefs.getFloat("speed", 1f) == 3.0f }
+
+                control(By.desc("Read aloud")).click()
+                await("Narration did not start in landscape") {
+                    ReadAloudService.state.value.status == SpeechStatus.PLAYING
+                }
+                control(By.desc("Playback controls")).click()
+                control(By.desc("Speech speed")).click()
+                val floatingCustom = control(By.text("Custom (3×)"))
+                assertFullyOnScreen("Floating controls Custom (3×) option", floatingCustom)
+                floatingCustom.click()
+                val chip25 = control(By.text("2.5×"))
+                val apply2 = control(By.text("Apply"))
+                assertFullyOnScreen("Landscape floating Custom 2.5× chip", chip25)
+                assertFullyOnScreen("Landscape floating Custom Apply button", apply2)
+                chip25.click()
+                apply2.click()
+                await("Landscape floating custom speed did not save") { prefs.getFloat("speed", 1f) == 2.5f }
+            }
+        } finally {
+            app.stopService(Intent(app, ReadAloudService::class.java))
+            prefs.edit().apply {
+                if (oldSpeed == null) remove("speed") else putFloat("speed", oldSpeed)
+                if (oldBookmark == null) remove(book.id) else putString(book.id, oldBookmark)
+            }.apply()
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+            file.delete()
+        }
+    }
+
     private fun control(selector: BySelector): UiObject2 =
         requireNotNull(device.wait(Until.findObject(selector), 10_000)) { "Missing $selector" }
 

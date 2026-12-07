@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
@@ -684,14 +685,19 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     private fun showLoadingNotification() {
         val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(channel, "Read aloud", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(channel, "Read aloud", NotificationManager.IMPORTANCE_LOW))
+        }
         val notification = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.bookreader_notification).setContentTitle("Opening read-aloud…").setOnlyAlertOnce(true)
             .addAction(closeNotificationAction())
             .build()
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else 0
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
-            notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            notification, serviceType)
     }
 
     private fun closeNotificationAction(): NotificationCompat.Action {
