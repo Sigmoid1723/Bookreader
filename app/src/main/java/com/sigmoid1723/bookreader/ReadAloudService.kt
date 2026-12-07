@@ -661,7 +661,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         media.release()
     }
 
-    private fun speechSpeed() = settings(this).getFloat("speed", 1f)
+    private fun speechSpeed() = SpeechSpeed.sanitize(settings(this).getFloat("speed", SpeechSpeed.DEFAULT))
 
     private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
 

@@ -23,28 +23,25 @@ internal class SpeechNotificationPlayer(player: Player, private val speech: Andr
     private val metadataChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
     private val timelineChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_TIMELINE_CHANGED).build())
     private val positionChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_POSITION_DISCONTINUITY).build())
+    private val playbackParametersChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED).build())
     private var listeningDetails: String? = null
     private var cover: ByteArray? = null
     private var bookDurationMs: Long? = null
     private var anchorPositionMs: Long? = null
     private var anchorRealtimeMs: Long? = null
-    private var trackedSpeed: Float = player.playbackParameters.speed
+    private var activePlaybackParameters: PlaybackParameters = player.playbackParameters
+    private var trackedSpeed: Float = activePlaybackParameters.speed
 
     private val progressSync = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val current = interpolatedPositionMs() ?: return
             anchorPositionMs = current
             anchorRealtimeMs = if (isPlaying) SystemClock.elapsedRealtime() else null
-            trackedSpeed = playbackParameters.speed
+            trackedSpeed = activePlaybackParameters.speed
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-            val current = interpolatedPositionMs()
-            if (current != null) {
-                anchorPositionMs = current
-                anchorRealtimeMs = if (isPlaying) SystemClock.elapsedRealtime() else null
-            }
-            trackedSpeed = playbackParameters.speed
+            syncPlaybackParameters(playbackParameters)
         }
     }
 
@@ -54,6 +51,22 @@ internal class SpeechNotificationPlayer(player: Player, private val speech: Andr
 
     fun skipSentence(forward: Boolean) {
         if (forward) speech.skipToNextUtterance() else speech.skipToPreviousUtterance()
+    }
+
+    override fun getPlaybackParameters(): PlaybackParameters = activePlaybackParameters
+
+    override fun setPlaybackSpeed(speed: Float) {
+        setPlaybackParameters(activePlaybackParameters.withSpeed(speed))
+    }
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+        val previous = activePlaybackParameters
+        super.setPlaybackParameters(playbackParameters)
+        if (playbackParameters == previous) return
+        syncPlaybackParameters(playbackParameters)
+        // Readium 3.1.2's TtsSessionAdapter omits launchIn() on playbackParametersState,
+        // so MediaSession listeners would otherwise miss live speed changes.
+        notifyPlaybackParametersChanged(playbackParameters)
     }
 
     override fun addListener(listener: Player.Listener) {
@@ -85,7 +98,7 @@ internal class SpeechNotificationPlayer(player: Player, private val speech: Andr
         if (clampedPosition != null) {
             anchorPositionMs = clampedPosition
             anchorRealtimeMs = if (isPlaying) SystemClock.elapsedRealtime() else null
-            trackedSpeed = playbackParameters.speed
+            trackedSpeed = activePlaybackParameters.speed
         } else if (validDuration == null) {
             anchorPositionMs = null
             anchorRealtimeMs = null
@@ -167,6 +180,23 @@ internal class SpeechNotificationPlayer(player: Player, private val speech: Andr
         for (listener in listeners.toList()) {
             listener.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
             listener.onEvents(this, timelineChanged)
+        }
+    }
+
+    private fun syncPlaybackParameters(playbackParameters: PlaybackParameters) {
+        val current = interpolatedPositionMs()
+        if (current != null) {
+            anchorPositionMs = current
+            anchorRealtimeMs = if (isPlaying) SystemClock.elapsedRealtime() else null
+        }
+        activePlaybackParameters = playbackParameters
+        trackedSpeed = playbackParameters.speed
+    }
+
+    private fun notifyPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+        for (listener in listeners.toList()) {
+            listener.onPlaybackParametersChanged(playbackParameters)
+            listener.onEvents(this, playbackParametersChanged)
         }
     }
 

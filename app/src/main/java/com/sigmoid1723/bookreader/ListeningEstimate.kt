@@ -213,7 +213,7 @@ internal object ListeningEstimate {
             val showSpeed = kotlin.math.abs(speed - 1.0) >= 0.01
             return when {
                 percent != null && showSpeed -> {
-                    val speedLabel = speed.toFloat().toString().removeSuffix(".0") + "×"
+                    val speedLabel = SpeechSpeed.format(speed)
                     context.getString(R.string.speech_notification_remaining_speed, percent, remaining, speedLabel)
                 }
                 percent != null -> context.getString(R.string.speech_notification_remaining, percent, remaining)

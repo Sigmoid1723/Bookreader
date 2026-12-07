@@ -141,7 +141,7 @@ class ReaderActivity : FragmentActivity() {
     private var fullScreen = true
     private var switchingReadingMode = false
     private var skipInitialSpeechAlignment = false
-    private var speechSpeed by mutableFloatStateOf(1f)
+    private var speechSpeed by mutableFloatStateOf(SpeechSpeed.DEFAULT)
     private var searchActive by mutableStateOf(false)
     private var searchSelection by mutableIntStateOf(0)
     private var searchMatch by mutableStateOf<BookSearchMatch?>(null)
@@ -163,7 +163,7 @@ class ReaderActivity : FragmentActivity() {
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val speechSettings = ReadAloudService.settings(this)
-        speechSpeed = speechSettings.getFloat("speed", 1f)
+        speechSpeed = SpeechSpeed.sanitize(speechSettings.getFloat("speed", SpeechSpeed.DEFAULT))
         playbackPosition = Offset(speechSettings.getFloat(PLAYBACK_X, 1f), speechSettings.getFloat(PLAYBACK_Y, 1f))
         header = ComposeView(this).apply {
             isClickable = true
@@ -956,6 +956,7 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
             var speedOpen by remember { mutableStateOf(false) }
+            var customSpeedOpen by remember { mutableStateOf(false) }
             Box {
                 OutlinedButton(
                     shape = chipShape,
@@ -978,8 +979,24 @@ class ReaderActivity : FragmentActivity() {
                     containerColor = colors.surfaceContainerLow,
                     border = BorderStroke(1.dp, colors.outlineVariant),
                 ) {
-                    SpeedOptions(selected, status) { speedOpen = false }
+                    SpeedOptions(
+                        selected, status,
+                        onCustom = {
+                            speedOpen = false
+                            customSpeedOpen = true
+                        },
+                    ) { speedOpen = false }
                 }
+            }
+            if (customSpeedOpen) {
+                CustomSpeedDialog(
+                    currentSpeed = speechSpeed,
+                    onApply = { value ->
+                        setSpeechSpeed(selected, status, value)
+                        customSpeedOpen = false
+                    },
+                    onDismiss = { customSpeedOpen = false },
+                )
             }
             OutlinedButton(
                 shape = chipShape,
@@ -1044,6 +1061,7 @@ class ReaderActivity : FragmentActivity() {
         val countdown = rememberSleepTimerCountdown(deadlineMs)
         var menuOpen by remember { mutableStateOf(false) }
         var choosingSpeed by remember { mutableStateOf(false) }
+        var choosingCustomSpeed by remember { mutableStateOf(false) }
         var choosingTimer by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
         val colors = MaterialTheme.colorScheme
@@ -1128,7 +1146,14 @@ class ReaderActivity : FragmentActivity() {
                         Text("Speed", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                     }
                     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                    SpeedOptions(selected, status) { menuOpen = false }
+                    SpeedOptions(
+                        selected, status,
+                        onCustom = {
+                            menuOpen = false
+                            choosingSpeed = false
+                            choosingCustomSpeed = true
+                        },
+                    ) { menuOpen = false }
                 } else {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1242,6 +1267,16 @@ class ReaderActivity : FragmentActivity() {
                         }
                     }
                 }
+            }
+            if (choosingCustomSpeed) {
+                CustomSpeedDialog(
+                    currentSpeed = speechSpeed,
+                    onApply = { value ->
+                        setSpeechSpeed(selected, status, value)
+                        choosingCustomSpeed = false
+                    },
+                    onDismiss = { choosingCustomSpeed = false },
+                )
             }
             if (choosingTimer) SleepTimerDialog(selected) { choosingTimer = false }
             if (voiceDialogSource == VoiceDialogSource.PLAYBACK) BookVoiceDialog(selected)
@@ -1403,12 +1438,12 @@ class ReaderActivity : FragmentActivity() {
         selected: Book,
         status: SpeechStatus,
         textAlign: TextAlign = TextAlign.Start,
+        onCustom: () -> Unit,
         onSelected: () -> Unit,
     ) {
         val colors = MaterialTheme.colorScheme
-        for (step in 2..8) {
-            val value = step * .25f
-            val active = value == speechSpeed
+        for (value in SpeechSpeed.PRESETS) {
+            val active = kotlin.math.abs(value - speechSpeed) < 0.001f
             DropdownMenuItem(
                 text = {
                     Text(
@@ -1429,11 +1464,30 @@ class ReaderActivity : FragmentActivity() {
                 },
             )
         }
+        val customActive = !SpeechSpeed.isPreset(speechSpeed)
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (customActive) "Custom (${speedLabel(speechSpeed)})" else "Custom…",
+                    Modifier.fillMaxWidth(),
+                    textAlign = textAlign,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (customActive) colors.primary else colors.onSurface,
+                )
+            },
+            trailingIcon = if (customActive) {
+                { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.primary) }
+            } else null,
+            modifier = Modifier.semantics { this.selected = customActive },
+            onClick = onCustom,
+        )
     }
 
     private fun setSpeechSpeed(selected: Book, status: SpeechStatus, value: Float) {
-        speechSpeed = value
-        ReadAloudService.settings(this).edit().putFloat("speed", value).apply()
+        val sanitized = SpeechSpeed.sanitize(value)
+        speechSpeed = sanitized
+        ReadAloudService.settings(this).edit().putFloat("speed", sanitized).apply()
         if (status != SpeechStatus.IDLE && status != SpeechStatus.ERROR) {
             ReadAloudService.send(this, selected.id, SpeechCommand.SPEED)
         }
@@ -1476,7 +1530,7 @@ class ReaderActivity : FragmentActivity() {
         else -> "Resume"
     }
 
-    private fun speedLabel(speed: Float): String = speed.toString().removeSuffix(".0") + "×"
+    private fun speedLabel(speed: Float): String = SpeechSpeed.format(speed)
 
     @Composable
     private fun ReadingFooter() {
