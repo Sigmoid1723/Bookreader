@@ -96,6 +96,7 @@
         const offset = Math.max(0, scrollY - top);
         return {
             page: index, offset, width, font: style.size, family: style.family,
+            lineHeight: style.lineHeight, marginPx: style.marginPx,
             fragment: jumpY === scrollY ? jumpTarget.fragment : undefined,
             progression: Math.min(1, offset / page.height),
             atEnd: atEnd && !!pages[pages.length - 1].tools,
@@ -152,6 +153,19 @@
                 :root { font-family: "${style.family}", ${style.fontFallback} !important; }
                 body, dd, div, dt, li, p, :is(b, cite, em, i, span, strong):not([lang]) {
                     font-family: inherit !important;
+                }
+            ` : ""}
+            ${style.lineHeight != null ? `
+                :root { line-height: ${style.lineHeight} !important; }
+                body, dd, div, dt, li, p { line-height: inherit !important; }
+            ` : ""}
+            ${style.marginPx != null ? `
+                body {
+                    box-sizing: border-box !important;
+                    margin-left: 0 !important;
+                    margin-right: 0 !important;
+                    padding-left: ${style.marginPx}px !important;
+                    padding-right: ${style.marginPx}px !important;
                 }
             ` : ""}
         `;
@@ -217,7 +231,9 @@
         const scale = fixed ? width / page.width : 1;
         let offset = 0;
         if (fragment) offset = fragment.getBoundingClientRect().top * scale;
-        else if (!fixed && target.width === width && target.font === style.size && target.family === style.family) {
+        else if (!fixed && target.width === width && target.font === style.size && target.family === style.family &&
+            (target.lineHeight ?? null) === (style.lineHeight ?? null) &&
+            (target.marginPx ?? null) === (style.marginPx ?? null)) {
             offset = target.offset;
         } else if (quote) {
             if (target.narration) {

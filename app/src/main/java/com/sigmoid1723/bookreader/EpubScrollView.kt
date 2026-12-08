@@ -243,6 +243,12 @@ internal class EpubScrollView(
             put("scrollWidth", message.optDouble("width", 0.0))
             put("scrollFont", message.optInt("font", 0))
             message.optString("family").takeIf(String::isNotEmpty)?.let { put("scrollFontFamily", it) }
+            if (message.has("lineHeight") && !message.isNull("lineHeight")) {
+                put("scrollLineHeight", message.optDouble("lineHeight"))
+            }
+            if (message.has("marginPx") && !message.isNull("marginPx")) {
+                put("scrollMarginPx", message.optInt("marginPx"))
+            }
         }
         return base.copy(
             locations = base.locations.copy(
@@ -275,6 +281,8 @@ internal class EpubScrollView(
         .put("width", locator?.locations?.get("scrollWidth"))
         .put("font", locator?.locations?.get("scrollFont"))
         .put("family", locator?.locations?.get("scrollFontFamily"))
+        .put("lineHeight", locator?.locations?.get("scrollLineHeight"))
+        .put("marginPx", locator?.locations?.get("scrollMarginPx"))
 
     private fun pageStyle(appearance: Appearance): JSONObject {
         val theme = appearance.pageTheme(resources.configuration)
@@ -283,6 +291,8 @@ internal class EpubScrollView(
             .put("family", appearance.font.cssFamily)
             .put("fontUrl", appearance.font.asset?.let { "/$it" })
             .put("fontFallback", appearance.font.fallback)
+            .put("lineHeight", appearance.lineSpacing.cssLineHeight)
+            .put("marginPx", appearance.pageMargins.scrollPaddingPx)
             .put("background", cssColor(theme.backgroundColor))
             .put("foreground", cssColor(theme.contentColor))
     }

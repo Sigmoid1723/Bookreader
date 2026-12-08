@@ -21,6 +21,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -67,6 +68,93 @@ class ReadingFontTest {
                 control(By.desc("Close search")).click()
                 selectReadingFont(device, ReadingFont.DEFAULT)
                 assertBerth(reader, "monospace")
+            }
+        }
+    }
+
+    @Test fun extraOfflineFontsRenderAndPersistInBothModes() = withBook("epub", { file ->
+        ZipInputStream(instrumentation.context.assets.open("harbour.epub")).use { input ->
+            ZipOutputStream(file.outputStream()).use { output ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val bytes = input.readBytes()
+                    output.putNextEntry(if (entry.name == "mimetype") ZipEntry(entry) else ZipEntry(entry.name))
+                    output.write(if (entry.name == "quay.xhtml") String(bytes, Charsets.UTF_8)
+                        .replace("id=\"berth29\">At berth 29,", "id=\"farther-berth\">At the farther berth,")
+                        .replace("<body>", "<body><p id=\"berth29\">At berth 29, (${file.name}) the tide was coming in.</p>")
+                        .toByteArray() else bytes)
+                    output.closeEntry()
+                }
+            }
+        }
+    }) { book ->
+        for (mode in ReadingMode.entries) {
+            Appearance(textMode = mode, percent = 100, theme = DisplayMode.LIGHT).save(app)
+            resetPosition(book, lastResource = true)
+            open(book).use { reader ->
+                selectReadingFont(device, ReadingFont.BOOK_SERIF)
+                assertBerth(reader, "Crimson Text")
+                await("Book serif did not persist") {
+                    Appearance.load(app).font == ReadingFont.BOOK_SERIF
+                }
+            }
+            open(book).use { reader ->
+                assertBerth(reader, "Crimson Text")
+                selectReadingFont(device, ReadingFont.HYPERLEGIBLE)
+                assertBerth(reader, "Atkinson Hyperlegible")
+                await("Hyperlegible did not persist") {
+                    Appearance.load(app).font == ReadingFont.HYPERLEGIBLE
+                }
+            }
+            open(book).use { reader ->
+                assertBerth(reader, "Atkinson Hyperlegible")
+            }
+        }
+    }
+
+    @Test fun lineSpacingAndPageMarginsApplyAndPersistInBothModes() = withBook("epub", { file ->
+        ZipInputStream(instrumentation.context.assets.open("harbour.epub")).use { input ->
+            ZipOutputStream(file.outputStream()).use { output ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val bytes = input.readBytes()
+                    output.putNextEntry(if (entry.name == "mimetype") ZipEntry(entry) else ZipEntry(entry.name))
+                    output.write(if (entry.name == "quay.xhtml") String(bytes, Charsets.UTF_8)
+                        .replace("</head>", "<style>p { font-family: monospace; }</style></head>")
+                        .replace("id=\"berth29\">At berth 29,", "id=\"farther-berth\">At the farther berth,")
+                        .replace("<body>", "<body><p id=\"berth29\">At berth 29, (${file.name}) " +
+                            "the tide was coming in slowly along the stone pier while lanterns reflected on the water.</p>")
+                        .toByteArray() else bytes)
+                    output.closeEntry()
+                }
+            }
+        }
+    }) { book ->
+        for (mode in ReadingMode.entries) {
+            Appearance(textMode = mode, percent = 100, theme = DisplayMode.LIGHT).save(app)
+            resetPosition(book, lastResource = true)
+            val baselineLeft: Double
+            open(book).use { reader ->
+                assertBerth(reader, "monospace")
+                baselineLeft = readBerthMetrics(reader).first
+                selectTypography(device, lineSpacing = LineSpacing.WIDE, pageMargins = PageMargins.EXTRA_WIDE)
+                assertBerthTypography(reader, expectedRatio = 1.8, minLeftPx = baselineLeft + 12.0)
+                await("Line spacing and margins did not persist") {
+                    val saved = Appearance.load(app)
+                    saved.lineSpacing == LineSpacing.WIDE && saved.pageMargins == PageMargins.EXTRA_WIDE &&
+                        saved.font == ReadingFont.DEFAULT && saved.percent == 100
+                }
+            }
+            open(book).use { reader ->
+                assertBerthTypography(reader, expectedRatio = 1.8, minLeftPx = baselineLeft + 12.0)
+                selectTypography(device, lineSpacing = LineSpacing.COMPACT, pageMargins = PageMargins.NARROW)
+                assertBerthTypography(reader, expectedRatio = 1.2, maxLeftPx = baselineLeft - 2.0)
+                selectTypography(device, lineSpacing = LineSpacing.DEFAULT, pageMargins = PageMargins.STANDARD)
+                assertBerth(reader, "monospace")
+                await("Default typography did not restore") {
+                    val saved = Appearance.load(app)
+                    saved.lineSpacing == LineSpacing.DEFAULT && saved.pageMargins == PageMargins.STANDARD
+                }
             }
         }
     }
@@ -137,6 +225,71 @@ class ReadingFontTest {
             range.setEnd(p.firstChild, 12);
             return shown(range.getBoundingClientRect(), x, y) $search;
         """)
+    }
+
+    private fun readBerthMetrics(reader: ActivityScenario<ReaderActivity>): Pair<Double, Double> {
+        val script = """(() => {
+            const inspect = (doc) => {
+                const p = doc?.getElementById('berth29');
+                if (!p) return null;
+                const style = doc.defaultView.getComputedStyle(p);
+                const fontSize = parseFloat(style.fontSize);
+                const lineHeight = parseFloat(style.lineHeight);
+                const rect = p.getBoundingClientRect();
+                if (!(rect.width > 0 && fontSize > 0)) return null;
+                return { left: rect.left, ratio: Number.isFinite(lineHeight) ? lineHeight / fontSize : -1 };
+            };
+            const frames = [...document.querySelectorAll('section iframe')];
+            const found = inspect(document) || frames.map(f => inspect(f.contentDocument)).find(Boolean);
+            return found ? JSON.stringify(found) : 'null';
+        })()"""
+        var metrics: Pair<Double, Double>? = null
+        await("Could not read berth 29 typography metrics") {
+            reader.onActivity { activity ->
+                activity.findViewById<ViewGroup>(android.R.id.content).descendants.filterIsInstance<WebView>()
+                    .filter { it.isShown }.forEach { web ->
+                        web.evaluateJavascript(script) { raw ->
+                            val unquoted = raw?.takeIf { it != "null" && it.startsWith("\"") }
+                                ?.let { runCatching { JSONObject(JSONArray("[$it]").getString(0)) }.getOrNull() }
+                            if (unquoted != null) {
+                                metrics = unquoted.getDouble("left") to unquoted.getDouble("ratio")
+                            }
+                        }
+                    }
+            }
+            metrics != null
+        }
+        return requireNotNull(metrics)
+    }
+
+    private fun assertBerthTypography(
+        reader: ActivityScenario<ReaderActivity>,
+        expectedRatio: Double,
+        minLeftPx: Double? = null,
+        maxLeftPx: Double? = null,
+    ) {
+        val leftCheck = buildString {
+            if (minLeftPx != null) append(" && left >= $minLeftPx")
+            if (maxLeftPx != null) append(" && left <= $maxLeftPx")
+        }
+        assertRendered(
+            reader,
+            "EPUB berth 29 typography ratio=$expectedRatio minLeft=$minLeftPx maxLeft=$maxLeftPx",
+            """
+                const p = doc.getElementById('berth29');
+                if (!p) return false;
+                const style = doc.defaultView.getComputedStyle(p);
+                const fontSize = parseFloat(style.fontSize);
+                const lineHeight = parseFloat(style.lineHeight);
+                if (!(fontSize > 0 && Number.isFinite(lineHeight))) return false;
+                const ratio = lineHeight / fontSize;
+                const left = p.getBoundingClientRect().left;
+                const range = doc.createRange();
+                range.setStart(p.firstChild, 0);
+                range.setEnd(p.firstChild, 12);
+                return Math.abs(ratio - $expectedRatio) <= 0.12 $leftCheck && shown(range.getBoundingClientRect(), x, y);
+            """,
+        )
     }
 
     private fun assertSpeechHighlight(reader: ActivityScenario<ReaderActivity>, family: String, paused: SpeechState? = null) {

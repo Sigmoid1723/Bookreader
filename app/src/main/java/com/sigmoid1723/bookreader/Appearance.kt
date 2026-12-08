@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,7 +67,33 @@ internal enum class ReadingFont(
 ) {
     DEFAULT("Default", "Book’s original typeface", null, null, "serif", FontFamily.Serif),
     SERIF("Serif", "Noto Serif · Editorial reading", "Noto Serif", "reader-fonts/NotoSerif-Regular.ttf", "serif", FontFamily.Serif),
+    BOOK_SERIF("Book serif", "Crimson Text · Classic print", "Crimson Text", "reader-fonts/CrimsonText-Regular.ttf", "serif", FontFamily.Serif),
     SANS_SERIF("Sans serif", "Noto Sans · Clean geometric", "Noto Sans", "reader-fonts/NotoSans-Regular.ttf", "sans-serif", FontFamily.SansSerif),
+    HYPERLEGIBLE("Hyperlegible", "Atkinson Hyperlegible · High clarity", "Atkinson Hyperlegible", "reader-fonts/AtkinsonHyperlegible-Regular.ttf", "sans-serif", FontFamily.SansSerif),
+}
+
+internal enum class LineSpacing(
+    val label: String,
+    val activeLabel: String,
+    val cssLineHeight: Double?,
+    val previewMultiplier: Float,
+) {
+    DEFAULT("Auto", "Book default", null, 1.38f),
+    COMPACT("1.2×", "1.2×", 1.2, 1.2f),
+    COMFORTABLE("1.5×", "1.5×", 1.5, 1.5f),
+    WIDE("1.8×", "1.8×", 1.8, 1.8f),
+}
+
+internal enum class PageMargins(
+    val label: String,
+    val readiumFactor: Double?,
+    val scrollPaddingPx: Int?,
+    val previewPaddingDp: Int,
+) {
+    NARROW("Narrow", 0.5, 4, 6),
+    STANDARD("Standard", null, null, 14),
+    WIDE("Wide", 1.5, 28, 22),
+    EXTRA_WIDE("Extra", 2.0, 44, 30),
 }
 
 internal enum class DisplayMode(val label: String) {
@@ -90,12 +118,19 @@ internal data class Appearance(
     val accent: Accent = Accent.GREEN,
     val secondary: Accent = Accent.PURPLE,
     val font: ReadingFont = ReadingFont.DEFAULT,
+    val lineSpacing: LineSpacing = LineSpacing.DEFAULT,
+    val pageMargins: PageMargins = PageMargins.STANDARD,
 ) {
     fun pageTheme(configuration: Configuration) = if (theme.isDark(configuration)) Theme.DARK else Theme.LIGHT
 
     fun preferences(configuration: Configuration, fixedLayout: Boolean = false) = EpubPreferences(
-        fontSize = percent / 100.0, theme = pageTheme(configuration), scroll = false,
+        fontSize = percent / 100.0,
+        theme = pageTheme(configuration),
+        scroll = false,
         fontFamily = font.cssFamily?.takeUnless { fixedLayout }?.let(::EpubFontFamily),
+        lineHeight = lineSpacing.cssLineHeight?.takeUnless { fixedLayout },
+        publisherStyles = if (!fixedLayout && lineSpacing.cssLineHeight != null) false else null,
+        pageMargins = pageMargins.readiumFactor?.takeUnless { fixedLayout },
     )
 
     fun colors(configuration: Configuration): ColorScheme = accent.colors(theme.isDark(configuration), secondary)
@@ -114,6 +149,8 @@ internal data class Appearance(
             .putInt("size", percent).putString("theme", theme.name)
             .putBoolean("invert_pdf_colors", invertPdfColors)
             .putString("font_family", font.name)
+            .putString("line_spacing", lineSpacing.name)
+            .putString("page_margins", pageMargins.name)
             .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
             .putString(ACCENT_KEY, accent.name).putString("secondary", secondary.name).apply()
     }
@@ -139,6 +176,10 @@ internal data class Appearance(
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
                 secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
                 font = ReadingFont.entries.find { it.name == savedFont } ?: ReadingFont.DEFAULT,
+                lineSpacing = LineSpacing.entries.find { it.name == prefs.getString("line_spacing", null) }
+                    ?: LineSpacing.DEFAULT,
+                pageMargins = PageMargins.entries.find { it.name == prefs.getString("page_margins", null) }
+                    ?: PageMargins.STANDARD,
             )
         }
     }
@@ -331,6 +372,10 @@ internal fun AppearanceButton(
                                     FontSizePreview(choice) { choice = choice.copy(percent = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                     ReadingFontPicker(choice) { choice = choice.copy(font = it) }
+                                    HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
+                                    LineSpacingPicker(choice.lineSpacing) { choice = choice.copy(lineSpacing = it) }
+                                    HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
+                                    PageMarginsPicker(choice.pageMargins) { choice = choice.copy(pageMargins = it) }
                                 }
                             }
                             SectionCard {
@@ -406,6 +451,16 @@ private fun SectionHeader(title: String, activeValue: String? = null) {
 }
 
 @Composable
+private fun ReadingFont.previewFontFamily(): FontFamily {
+    val context = LocalContext.current
+    return remember(this) {
+        asset?.let { path ->
+            runCatching { FontFamily(Font(path, context.assets)) }.getOrNull()
+        } ?: preview
+    }
+}
+
+@Composable
 @OptIn(ExperimentalReadiumApi::class)
 private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -417,8 +472,9 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
         Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (font in ReadingFont.entries) {
                 val active = font == choice.font
+                val fontFamily = font.previewFontFamily()
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(itemShape)
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(itemShape)
                         .background(if (active) colors.primaryContainer else colors.surfaceContainerLow)
                         .border(
                             if (active) 1.5.dp else 1.dp,
@@ -426,12 +482,12 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                             itemShape,
                         )
                         .selectable(active, role = Role.RadioButton, onClick = { onSelect(font) })
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
-                        Modifier.size(36.dp).clip(badgeShape)
+                        Modifier.size(34.dp).clip(badgeShape)
                             .background(Color(pageTheme.backgroundColor))
                             .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), badgeShape),
                         contentAlignment = Alignment.Center,
@@ -439,8 +495,8 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                         Text(
                             "Aa",
                             Modifier.clearAndSetSemantics {},
-                            fontFamily = font.preview,
-                            fontSize = 17.sp,
+                            fontFamily = fontFamily,
+                            fontSize = 16.sp,
                             color = Color(pageTheme.contentColor),
                         )
                     }
@@ -448,7 +504,7 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                         Text(
                             font.label,
                             style = MaterialTheme.typography.titleMedium,
-                            fontFamily = font.preview,
+                            fontFamily = fontFamily,
                             color = if (active) colors.onPrimaryContainer else colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -472,6 +528,74 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                     } else {
                         Box(Modifier.size(20.dp).border(1.5.dp, colors.outline.copy(alpha = 0.55f), CircleShape))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LineSpacingPicker(selected: LineSpacing, onSelect: (LineSpacing) -> Unit) {
+    SegmentedOptionPicker(
+        title = "Line spacing",
+        activeValue = selected.activeLabel,
+        options = LineSpacing.entries,
+        selected = selected,
+        labelOf = { it.label },
+        onSelect = onSelect,
+    )
+}
+
+@Composable
+private fun PageMarginsPicker(selected: PageMargins, onSelect: (PageMargins) -> Unit) {
+    SegmentedOptionPicker(
+        title = "Page margins",
+        activeValue = selected.label,
+        options = PageMargins.entries,
+        selected = selected,
+        labelOf = { it.label },
+        onSelect = onSelect,
+    )
+}
+
+@Composable
+private fun <T> SegmentedOptionPicker(
+    title: String,
+    activeValue: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val trackShape = RoundedCornerShape(10.dp)
+    val itemShape = RoundedCornerShape(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(title, activeValue)
+        Row(
+            Modifier.fillMaxWidth().background(colors.surfaceContainerLow, trackShape)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.65f), trackShape)
+                .padding(3.dp).selectableGroup().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            for (option in options) {
+                val active = option == selected
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 42.dp).clip(itemShape)
+                        .background(if (active) colors.primaryContainer else Color.Transparent)
+                        .then(if (active) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), itemShape) else Modifier)
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(option) })
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        labelOf(option),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -668,17 +792,22 @@ private fun FontSizePreview(choice: Appearance, onSizeChange: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scale = choice.percent / 100f
     val pageTheme = choice.pageTheme(LocalConfiguration.current)
+    val previewFont = choice.font.previewFontFamily()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val pageShape = RoundedCornerShape(10.dp)
-        Text(
-            "The path followed the river into the hills.",
+        Box(
             Modifier.fillMaxWidth().background(Color(pageTheme.backgroundColor), pageShape)
-                .border(1.dp, colors.outlineVariant, pageShape).padding(horizontal = 14.dp, vertical = 12.dp),
-            fontFamily = choice.font.preview,
-            fontSize = (16 * scale).sp,
-            lineHeight = (22 * scale).sp,
-            color = Color(pageTheme.contentColor),
-        )
+                .border(1.dp, colors.outlineVariant, pageShape)
+                .padding(horizontal = choice.pageMargins.previewPaddingDp.dp, vertical = 12.dp),
+        ) {
+            Text(
+                "The path followed the river into the hills. Warm lanterns glowed along the quay.",
+                fontFamily = previewFont,
+                fontSize = (15 * scale).sp,
+                lineHeight = (15 * scale * choice.lineSpacing.previewMultiplier).sp,
+                color = Color(pageTheme.contentColor),
+            )
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Font size",

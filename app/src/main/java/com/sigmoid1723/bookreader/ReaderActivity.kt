@@ -929,8 +929,12 @@ class ReaderActivity : FragmentActivity() {
 
     private fun layoutKey(appearance: Appearance, continuous: Boolean, fixed: Boolean): String = resources.configuration.run {
         val textLayout = if (continuous) "scroll" else "overlay"
-        val family = appearance.font.cssFamily?.takeUnless { fixed }?.let { "/$it" }.orEmpty()
-        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout$family"
+        val typography = if (fixed) "" else buildString {
+            appearance.font.cssFamily?.let { append("/$it") }
+            appearance.lineSpacing.cssLineHeight?.let { append("/lh$it") }
+            appearance.pageMargins.readiumFactor?.let { append("/pm$it") }
+        }
+        "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout$typography"
     }
 
     private fun save(selected: Book, locator: String, progress: Double) {
@@ -993,15 +997,19 @@ class ReaderActivity : FragmentActivity() {
         val scrollReader = epubScroll
         val changeTextMode = (navigator != null || scrollReader != null) && choice.textMode != appearance.textMode
         val reflowable = publication?.let { it.metadata.presentation.layout != EpubLayout.FIXED } == true
-        val changeFont = reflowable && choice.font != appearance.font
-        val reflow = reflowable && (changeFont || choice.percent != appearance.percent)
+        val changeTypography = reflowable && (
+            choice.font != appearance.font ||
+            choice.lineSpacing != appearance.lineSpacing ||
+            choice.pageMargins != appearance.pageMargins
+        )
+        val reflow = reflowable && (changeTypography || choice.percent != appearance.percent)
         val repagePdf = pdf != null && choice.pdfMode != appearance.pdfMode
         if (changeTextMode || reflow || repagePdf) {
             lifecycleScope.launch {
                 positionJob?.cancelAndJoin()
                 val locator = navigator?.let {
-                    if (changeFont) it.bookmarkAnchor(speechScript) else it.readingAnchor(speechScript)
-                } ?: scrollReader?.visiblePassage(bookmark = changeFont)
+                    if (changeTypography) it.bookmarkAnchor(speechScript) else it.readingAnchor(speechScript)
+                } ?: scrollReader?.visiblePassage(bookmark = changeTypography)
                 if (locator != null) {
                     val progress = navigator?.let { reader ->
                         publication?.let { reader.readingProgress(it, locator) }
@@ -1011,12 +1019,12 @@ class ReaderActivity : FragmentActivity() {
                     library.books.savePosition(selected.id, page.toString(), page.toDouble() / pages)
                 }
                 val state = ReadAloudService.state.value
-                val spoken = state.passage?.takeIf { changeFont && state.isListeningTo(selected) }
+                val spoken = state.passage?.takeIf { changeTypography && state.isListeningTo(selected) }
                 val followingSpeech = spoken != null && !searchActive && (
                     navigator?.isSpeechVisible(speechScript, spoken, state.wordOffset)
                         ?: scrollReader?.isSpeechVisible() ?: false)
                 choice.save(this@ReaderActivity)
-                switchingReadingMode = if (changeFont) !followingSpeech else repagePdf || changeTextMode
+                switchingReadingMode = if (changeTypography) !followingSpeech else repagePdf || changeTextMode
                 recreate()
             }
         } else {
@@ -1125,7 +1133,9 @@ class ReaderActivity : FragmentActivity() {
                 it.url().removeFragment().isEquivalent(location.href.removeFragment())
             }?.takeIf { it >= 0 }?.let { if (fixed) "Page ${it + 1}" else "Section ${it + 1}" }
             ?: "Saved spot"
-        val attributes = location.locations.otherLocations - listOf("scrollOffset", "scrollWidth", "scrollFont", "scrollFontFamily")
+        val attributes = location.locations.otherLocations - listOf(
+            "scrollOffset", "scrollWidth", "scrollFont", "scrollFontFamily", "scrollLineHeight", "scrollMarginPx",
+        )
         val target = location.copy(locations = location.locations.copy(
             fragments = if ("bookmarkOffset" in attributes) emptyList() else location.locations.fragments,
             otherLocations = attributes,

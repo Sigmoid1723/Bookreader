@@ -1,6 +1,12 @@
 Noto Sans and Noto Serif, version 2.004
 Copyright 2015 Google LLC. All Rights Reserved.
 
+Atkinson Hyperlegible, version 1.006
+Copyright 2020 Braille Institute of America, Inc.
+
+Crimson Text
+Copyright 2010 The Crimson Text Project Authors (https://github.com/googlefonts/Crimson)
+
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 
 PREAMBLE
