@@ -632,7 +632,7 @@ class EpubFeaturesTest {
         }
         fun chooseAccent(accent: Accent, title: String = "Primary color") {
             val option = By.desc("$title: ${accent.label}")
-            repeat(3) {
+            repeat(6) {
                 device.findObject(option)?.let { it.click(); return }
                 control(By.scrollable(true).pkg(app.packageName)).scroll(Direction.DOWN, .65f)
             }

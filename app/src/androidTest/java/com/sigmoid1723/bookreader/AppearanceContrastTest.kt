@@ -17,7 +17,9 @@ class AppearanceContrastTest {
     @Test
     @OptIn(ExperimentalReadiumApi::class)
     fun everyColorPairKeepsTextLegibleInLightAndDark() {
-        assertEquals(5, Accent.entries.size)
+        assertEquals(8, Accent.entries.size)
+        assertContrast("Theme.SEPIA ink on paper",
+            Color(Theme.SEPIA.contentColor), Color(Theme.SEPIA.backgroundColor), 4.5)
         for (dark in listOf(false, true)) {
             for (primary in Accent.entries) {
                 for (secondary in Accent.entries) {
@@ -45,6 +47,8 @@ class AppearanceContrastTest {
                     val highlight = secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f)
                     assertContrast(name, Color(page.contentColor),
                         highlight.compositeOver(Color(page.backgroundColor)), 4.5)
+                    assertContrast(name, Color(Theme.SEPIA.contentColor),
+                        highlight.compositeOver(Color(Theme.SEPIA.backgroundColor)), 4.5)
                     assertContrast(name, if (dark) Color.White else Color.Black,
                         highlight.compositeOver(if (dark) Color.Black else Color.White), 4.5)
                     assertContrast(name, colors.outline, colors.surfaceContainer, 3.0)
@@ -60,6 +64,9 @@ class AppearanceContrastTest {
         assertEquals(Accent.BLUE, Accent.fromPreference("SKY"))
         assertEquals(Accent.GREEN, Accent.fromPreference("LIME"))
         assertEquals(Accent.CHARCOAL, Accent.fromPreference("SLATE"))
+        assertEquals(Accent.TEAL, Accent.fromPreference("TEAL"))
+        assertEquals(Accent.CRIMSON, Accent.fromPreference("CRIMSON"))
+        assertEquals(Accent.OLIVE, Accent.fromPreference("OLIVE"))
     }
 
     private fun assertContrast(name: String, foreground: Color, background: Color, minimum: Double) {

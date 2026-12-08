@@ -8,9 +8,12 @@ import androidx.compose.ui.graphics.lerp
 
 internal enum class Accent(val label: String, val darkBrand: Color, val lightBrand: Color) {
     GREEN("Pine", Color(0xFF164E3F), Color(0xFF92D6BE)),
+    TEAL("Teal", Color(0xFF144B5C), Color(0xFF8ED1E5)),
     BLUE("Indigo", Color(0xFF2A437A), Color(0xFFB4C7FF)),
     PURPLE("Plum", Color(0xFF553864), Color(0xFFDFBAE9)),
+    CRIMSON("Crimson", Color(0xFF7A2638), Color(0xFFF5B5C2)),
     SEPIA("Walnut", Color(0xFF62422B), Color(0xFFE8C0A0)),
+    OLIVE("Olive", Color(0xFF474E1C), Color(0xFFC9D291)),
     CHARCOAL("Slate", Color(0xFF303844), Color(0xFFC6D0DE));
 
     val highlight get() = lerp(darkBrand, lightBrand, .65f)

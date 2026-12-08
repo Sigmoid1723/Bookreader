@@ -108,6 +108,14 @@ internal enum class DisplayMode(val label: String) {
     }
 }
 
+internal enum class PageTone(
+    val label: String,
+    val description: String,
+) {
+    MATCH_APP("Match app", "Follows app theme"),
+    SEPIA("Warm paper", "Sepia reading page"),
+}
+
 @OptIn(ExperimentalReadiumApi::class)
 internal data class Appearance(
     val percent: Int = 100,
@@ -120,12 +128,17 @@ internal data class Appearance(
     val font: ReadingFont = ReadingFont.DEFAULT,
     val lineSpacing: LineSpacing = LineSpacing.DEFAULT,
     val pageMargins: PageMargins = PageMargins.STANDARD,
+    val pageTone: PageTone = PageTone.MATCH_APP,
 ) {
-    fun pageTheme(configuration: Configuration) = if (theme.isDark(configuration)) Theme.DARK else Theme.LIGHT
+    fun pageTheme(configuration: Configuration, fixedLayout: Boolean = false): Theme = when {
+        !fixedLayout && pageTone == PageTone.SEPIA -> Theme.SEPIA
+        theme.isDark(configuration) -> Theme.DARK
+        else -> Theme.LIGHT
+    }
 
     fun preferences(configuration: Configuration, fixedLayout: Boolean = false) = EpubPreferences(
         fontSize = percent / 100.0,
-        theme = pageTheme(configuration),
+        theme = pageTheme(configuration, fixedLayout),
         scroll = false,
         fontFamily = font.cssFamily?.takeUnless { fixedLayout }?.let(::EpubFontFamily),
         lineHeight = lineSpacing.cssLineHeight?.takeUnless { fixedLayout },
@@ -151,6 +164,7 @@ internal data class Appearance(
             .putString("font_family", font.name)
             .putString("line_spacing", lineSpacing.name)
             .putString("page_margins", pageMargins.name)
+            .putString("page_tone", pageTone.name)
             .putString("text_mode", textMode.name).putString("pdf_mode", pdfMode.name)
             .putString(ACCENT_KEY, accent.name).putString("secondary", secondary.name).apply()
     }
@@ -180,6 +194,8 @@ internal data class Appearance(
                     ?: LineSpacing.DEFAULT,
                 pageMargins = PageMargins.entries.find { it.name == prefs.getString("page_margins", null) }
                     ?: PageMargins.STANDARD,
+                pageTone = PageTone.entries.find { it.name == prefs.getString("page_tone", null) }
+                    ?: PageTone.MATCH_APP,
             )
         }
     }
@@ -337,6 +353,7 @@ internal fun AppearanceButton(
                             Text(
                                 buildString {
                                     append(choice.theme.label)
+                                    if (showFontSize && choice.pageTone != PageTone.MATCH_APP) append(" · ${choice.pageTone.label}")
                                     if (showFontSize) append(" · ${choice.percent}%")
                                 },
                                 Modifier.clearAndSetSemantics {},
@@ -371,6 +388,8 @@ internal fun AppearanceButton(
                                 SectionCard {
                                     FontSizePreview(choice) { choice = choice.copy(percent = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
+                                    PageTonePicker(choice) { choice = choice.copy(pageTone = it) }
+                                    HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                     ReadingFontPicker(choice) { choice = choice.copy(font = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                     LineSpacingPicker(choice.lineSpacing) { choice = choice.copy(lineSpacing = it) }
@@ -382,7 +401,7 @@ internal fun AppearanceButton(
                                 AccentPicker("Primary color", choice.accent) { choice = choice.copy(accent = it) }
                                 HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                 AccentPicker("Secondary color", choice.secondary) { choice = choice.copy(secondary = it) }
-                                HighlightPreview(choice)
+                                HighlightPreview(choice, usePageTone = showFontSize)
                             }
                         }
                         HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.7f))
@@ -663,7 +682,7 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
         ) {
             for (theme in DisplayMode.entries) {
                 val active = theme == choice.theme
-                val preview = choice.copy(theme = theme)
+                val preview = choice.copy(theme = theme, pageTone = PageTone.MATCH_APP)
                 val swatchColors = preview.colors(configuration)
                 val pageTheme = preview.pageTheme(configuration)
                 Column(
@@ -716,6 +735,87 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
 }
 
 @Composable
+@OptIn(ExperimentalReadiumApi::class)
+private fun PageTonePicker(choice: Appearance, onSelect: (PageTone) -> Unit) {
+    val configuration = LocalConfiguration.current
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    val previewFont = choice.font.previewFontFamily()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader("Page tone", choice.pageTone.label)
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (tone in PageTone.entries) {
+                val active = tone == choice.pageTone
+                val tonePage = choice.copy(pageTone = tone).pageTheme(configuration)
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape)
+                        .background(if (active) colors.primaryContainer else colors.surfaceContainerLow)
+                        .border(
+                            if (active) 1.5.dp else 1.dp,
+                            if (active) colors.primary else colors.outlineVariant,
+                            shape,
+                        )
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(tone) })
+                        .padding(5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                            .background(Color(tonePage.backgroundColor))
+                            .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            .heightIn(min = 34.dp).padding(horizontal = 4.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Aa",
+                            Modifier.clearAndSetSemantics {},
+                            fontFamily = previewFont,
+                            fontSize = 17.sp,
+                            color = Color(tonePage.contentColor),
+                        )
+                        if (active) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).size(16.dp)
+                                    .background(colors.primary, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(11.dp), tint = colors.onPrimary)
+                            }
+                        }
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            tone.label,
+                            textAlign = TextAlign.Center,
+                            color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            tone.description,
+                            Modifier.clearAndSetSemantics {},
+                            textAlign = TextAlign.Center,
+                            color = if (active) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
@@ -724,7 +824,7 @@ private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val columns = ((maxWidth + 6.dp) / (54.dp * fontScale + 6.dp)).toInt()
-                .coerceIn(2, Accent.entries.size)
+                .coerceIn(2, 4)
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (row in Accent.entries.chunked(columns)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -768,9 +868,9 @@ private fun AccentPicker(title: String, selected: Accent, onSelect: (Accent) -> 
 
 @Composable
 @OptIn(ExperimentalReadiumApi::class)
-private fun HighlightPreview(choice: Appearance) {
+private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
     val colors = MaterialTheme.colorScheme
-    val page = choice.pageTheme(LocalConfiguration.current)
+    val page = choice.pageTheme(LocalConfiguration.current, fixedLayout = !usePageTone)
     val frameShape = RoundedCornerShape(10.dp)
     val tint = choice.secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f).compositeOver(Color(page.backgroundColor))
     Box(

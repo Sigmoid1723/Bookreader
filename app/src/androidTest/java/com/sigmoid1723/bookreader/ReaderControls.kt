@@ -32,12 +32,12 @@ internal fun findInAppearance(device: UiDevice, label: String): androidx.test.ui
         val cx = bounds.centerX()
         val lowY = bounds.top + (bounds.height() * 0.72f).toInt()
         val highY = bounds.top + (bounds.height() * 0.36f).toInt()
-        repeat(6) {
+        repeat(8) {
             if (device.hasObject(target)) return@repeat
             device.drag(cx, lowY, cx, highY, 30)
             device.waitForIdle(2_000)
         }
-        repeat(6) {
+        repeat(8) {
             if (device.hasObject(target)) return@repeat
             device.drag(cx, highY, cx, lowY, 30)
             device.waitForIdle(2_000)
@@ -49,6 +49,12 @@ internal fun findInAppearance(device: UiDevice, label: String): androidx.test.ui
 internal fun selectReadingFont(device: UiDevice, font: ReadingFont) {
     openAppearanceDialog(device)
     findInAppearance(device, font.label).click()
+    requireNotNull(device.wait(Until.findObject(By.text("Apply")), 15_000)).click()
+}
+
+internal fun selectPageTone(device: UiDevice, tone: PageTone) {
+    openAppearanceDialog(device)
+    findInAppearance(device, tone.label).click()
     requireNotNull(device.wait(Until.findObject(By.text("Apply")), 15_000)).click()
 }
 

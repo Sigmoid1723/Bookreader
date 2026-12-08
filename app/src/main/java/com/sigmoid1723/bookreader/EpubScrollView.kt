@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.InternalReadiumApi
 import org.readium.r2.shared.publication.Link
@@ -285,7 +286,7 @@ internal class EpubScrollView(
         .put("marginPx", locator?.locations?.get("scrollMarginPx"))
 
     private fun pageStyle(appearance: Appearance): JSONObject {
-        val theme = appearance.pageTheme(resources.configuration)
+        val theme = appearance.pageTheme(resources.configuration, fixedLayout)
         fun cssColor(color: Int) = "#%06x".format(color and 0xffffff)
         return JSONObject().put("size", appearance.percent)
             .put("family", appearance.font.cssFamily)
@@ -295,6 +296,7 @@ internal class EpubScrollView(
             .put("marginPx", appearance.pageMargins.scrollPaddingPx)
             .put("background", cssColor(theme.backgroundColor))
             .put("foreground", cssColor(theme.contentColor))
+            .put("sepia", theme == Theme.SEPIA)
     }
 
     private fun bookHref(uri: Uri): Url? {

@@ -168,6 +168,10 @@
                     padding-right: ${style.marginPx}px !important;
                 }
             ` : ""}
+            ${style.sepia ? `
+                body *:not(a) { color: inherit !important; background-color: transparent !important; }
+                img, svg { background-color: transparent !important; mix-blend-mode: multiply; }
+            ` : ""}
         `;
     }
 
