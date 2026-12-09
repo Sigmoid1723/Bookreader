@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -26,6 +27,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.core.view.isVisible
@@ -150,6 +152,8 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
+    private lateinit var headerShadow: View
+    private lateinit var footerShadow: View
     private lateinit var jumpReturnOverlay: ComposeView
     private lateinit var playbackControls: PlaybackOverlay
     private var playbackPosition = Offset(1f, 1f)
@@ -240,6 +244,19 @@ class ReaderActivity : FragmentActivity() {
                 }
             }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
+        headerShadow = View(this).apply {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        footerShadow = View(this).apply {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val shadowHeight = (12f * resources.displayMetrics.density).roundToInt()
+        root.addView(headerShadow, FrameLayout.LayoutParams(MATCH_PARENT, shadowHeight, Gravity.TOP))
+        root.addView(footerShadow, FrameLayout.LayoutParams(MATCH_PARENT, shadowHeight, Gravity.BOTTOM))
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         root.addView(playbackControls, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -249,7 +266,11 @@ class ReaderActivity : FragmentActivity() {
         )
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
         playbackControls.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
-        footer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeJumpReturnOverlay() }
+        header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeChromeShadows() }
+        footer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            placeJumpReturnOverlay()
+            placeChromeShadows()
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar()
@@ -261,6 +282,7 @@ class ReaderActivity : FragmentActivity() {
             placePlaybackButton()
             footer.setPadding(bars.left, 0, bars.right, bars.bottom)
             placeJumpReturnOverlay()
+            placeChromeShadows()
             insets
         }
         fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
@@ -321,14 +343,22 @@ class ReaderActivity : FragmentActivity() {
         fullScreen = enabled
         headerVisible = !enabled
         updateReaderBackground()
-        if (!enabled && !header.isVisible && animatorsEnabled()) {
-            for (bar in listOf(header, footer)) {
+        val chromeViews = listOf(header, footer, headerShadow, footerShadow)
+        if (enabled) {
+            for (bar in chromeViews) {
+                bar.animate().cancel()
+                bar.alpha = 1f
+            }
+        } else if (!header.isVisible && animatorsEnabled()) {
+            for (bar in chromeViews) {
+                bar.animate().cancel()
                 bar.alpha = 0f
                 bar.animate().alpha(1f).setDuration(160).start()
             }
         }
         header.isVisible = !enabled
         footer.isVisible = !enabled
+        placeChromeShadows()
         playbackControls.isVisible = enabled && ready && listening
         placeJumpReturnOverlay()
         fullScreenBack.isEnabled = enabled
@@ -1066,6 +1096,24 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun updateChromeShadows(dark: Boolean) {
+        val colors = if (dark) {
+            intArrayOf(0x52000000, 0x1A000000, Color.TRANSPARENT)
+        } else {
+            intArrayOf(0x24000000, 0x0A000000, Color.TRANSPARENT)
+        }
+        headerShadow.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors)
+        footerShadow.background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, colors)
+    }
+
+    private fun placeChromeShadows() {
+        if (!::headerShadow.isInitialized || !::footerShadow.isInitialized) return
+        headerShadow.translationY = header.height.toFloat()
+        headerShadow.isVisible = !fullScreen && header.height > 0
+        footerShadow.translationY = -footer.height.toFloat()
+        footerShadow.isVisible = !fullScreen && footer.height > 0
+    }
+
     private fun applyAppearance(choice: Appearance) {
         if (choice.invertPdfColors != appearance.invertPdfColors) {
             pdf?.apply {
@@ -1076,9 +1124,10 @@ class ReaderActivity : FragmentActivity() {
         appearance = choice
         val configuration = resources.configuration
         val colors = choice.colors(configuration)
-        val chrome = colors.surfaceContainer.toArgb()
+        val chrome = colors.surfaceContainerHigh.toArgb()
         header.setBackgroundColor(chrome)
         footer.setBackgroundColor(chrome)
+        updateChromeShadows(choice.theme.isDark(configuration))
         updateReaderBackground()
         choice.applyWindowAppearance(window)
     }
@@ -1393,7 +1442,6 @@ class ReaderActivity : FragmentActivity() {
                 )
             }
             if (ready && (!searchActive || finding || listening)) book?.let { SpeechControls(it) }
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
             error?.let {
                 Text(
                     it,
@@ -1403,6 +1451,7 @@ class ReaderActivity : FragmentActivity() {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            HorizontalDivider(thickness = 1.dp, color = colors.outline.copy(alpha = 0.34f))
         }
     }
 
@@ -1496,7 +1545,7 @@ class ReaderActivity : FragmentActivity() {
                     modifier = Modifier.width(248.dp),
                     shape = RoundedCornerShape(14.dp),
                     containerColor = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.34f)),
                 ) {
                     SpeedOptions(
                         selected, status,
@@ -1606,10 +1655,10 @@ class ReaderActivity : FragmentActivity() {
                     }
                 },
                 shape = CircleShape,
-                color = colors.surfaceContainerLow,
+                color = colors.surfaceContainerHigh,
                 contentColor = colors.onSurface,
-                border = BorderStroke(1.dp, if (status == SpeechStatus.PLAYING) colors.primary else colors.outlineVariant),
-                shadowElevation = 4.dp,
+                border = BorderStroke(1.25.dp, if (status == SpeechStatus.PLAYING) colors.primary else colors.outline.copy(alpha = 0.55f)),
+                shadowElevation = 6.dp,
             ) {
                 Row(
                     Modifier.heightIn(min = 44.dp).padding(horizontal = 10.dp),
@@ -1657,7 +1706,7 @@ class ReaderActivity : FragmentActivity() {
                 modifier = Modifier.width(248.dp),
                 shape = RoundedCornerShape(16.dp),
                 containerColor = colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, colors.outlineVariant),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.34f)),
             ) {
                 if (choosingSpeed) {
                     Row(
@@ -2472,7 +2521,7 @@ class ReaderActivity : FragmentActivity() {
         val stateLabel = if (remainingLabel != null) "$displayPercent% read, $remainingLabel" else "$displayPercent% read"
 
         Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+            HorizontalDivider(thickness = 1.dp, color = colors.outline.copy(alpha = 0.34f))
             if (displayFraction != null) {
                 ReaderProgressScrubber(
                     value = sliderValue,

@@ -52,6 +52,7 @@ class AppearanceContrastTest {
                     assertContrast(name, if (dark) Color.White else Color.Black,
                         highlight.compositeOver(if (dark) Color.Black else Color.White), 4.5)
                     assertContrast(name, colors.outline, colors.surfaceContainer, 3.0)
+                    assertContrast(name, colors.outline, colors.surfaceContainerHigh, 3.0)
                 }
             }
         }

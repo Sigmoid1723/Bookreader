@@ -362,7 +362,7 @@ internal fun ReaderProgressScrubber(
                         Modifier.size(thumbSize)
                             .clip(CircleShape)
                             .background(if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f))
-                            .border(1.5.dp, colors.surfaceContainer, CircleShape),
+                            .border(1.5.dp, colors.surfaceContainerHigh, CircleShape),
                     )
                 }
             },
@@ -370,7 +370,7 @@ internal fun ReaderProgressScrubber(
                 val fill = sliderState.value.coerceIn(0f, 1f)
                 Box(
                     Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                        .background(colors.surfaceContainerHighest),
+                        .background(colors.onSurface.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (fill > 0f) {

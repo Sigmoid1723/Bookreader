@@ -112,7 +112,7 @@ internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: 
                     Modifier.width((screen.screenWidthDp.dp - 24.dp).coerceIn(180.dp, 360.dp)),
                     shape = RoundedCornerShape(14.dp),
                     color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.34f)),
                     shadowElevation = 10.dp,
                 ) {
                     Column {

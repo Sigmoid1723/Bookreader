@@ -663,7 +663,7 @@ class EpubFeaturesTest {
                     navigator = reader.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
                     val chrome = views(reader.window.decorView).filterIsInstance<ComposeView>()
                         .filter { it.isShown }.mapNotNull { (it.background as? ColorDrawable)?.color }.toList()
-                    val expected = dark.colors(reader.resources.configuration).surfaceContainer.toArgb()
+                    val expected = dark.colors(reader.resources.configuration).surfaceContainerHigh.toArgb()
                     assertTrue("Charcoal dark mode should use a raised tone for both reader bars",
                         chrome.count { it == expected } == 2)
                     assertEquals(Theme.DARK, navigator.settings.value.theme)

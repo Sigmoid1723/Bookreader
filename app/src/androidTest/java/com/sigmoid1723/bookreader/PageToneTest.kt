@@ -42,7 +42,7 @@ class PageToneTest {
             secondary = Accent.CRIMSON,
             pageTone = PageTone.MATCH_APP,
         )
-        val expectedChrome = darkAppearance.colors(app.resources.configuration).surfaceContainer.toArgb()
+        val expectedChrome = darkAppearance.colors(app.resources.configuration).surfaceContainerHigh.toArgb()
 
         for (mode in ReadingMode.entries) {
             darkAppearance.copy(textMode = mode).save(app)
