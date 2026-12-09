@@ -108,72 +108,74 @@ class ReaderSmokeTest {
     }
 
     @Test fun pdfOpensAndRestoresPage() {
-        val file = File(app.cacheDir, "platforms.pdf")
-        val document = PdfDocument()
+        val originalAppearance = Appearance.load(app)
         try {
-            for (i in 1..3) {
-                val page = document.startPage(PdfDocument.PageInfo.Builder(360, 480, i).create())
-                page.canvas.drawText("Platform $i", 20f, 40f, Paint().apply { textSize = 20f })
-                document.finishPage(page)
-            }
-            file.outputStream().use(document::writeTo)
-        } finally {
-            document.close()
-        }
-        val book = runBlocking { library.import(Uri.fromFile(file)) }
-        assertEquals("PDF", book.format)
-        launch(book).use { scene ->
-            lateinit var viewer: PDFView
-            eventually {
-                var loaded = false
-                scene.onActivity {
-                    val pdf = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
-                    if (pdf?.pageCount == 3 && pdf.hasWindowFocus()) {
-                        viewer = pdf
-                        pdf.jumpTo(0, false)
-                        loaded = true
-                    }
-                }
-                loaded
-            }
-            val device = UiDevice.getInstance(instrumentation)
-            device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
-            val page = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 1 of 3")), 10_000))
-            page.pinchOpen(.8f, 500)
-            eventually {
-                var zoom = 1f
-                scene.onActivity { zoom = viewer.zoom }
-                zoom > 1.1f
-            }
-            scene.onActivity { viewer.resetZoom() }
-            page.swipe(Direction.UP, .85f)
-            eventually {
-                var pageIndex = 0
-                scene.onActivity { pageIndex = viewer.currentPage }
-                pageIndex > 0
-            }
-            scene.onActivity { viewer.jumpTo(1, false) }
-            fun viewport(): List<Number> {
-                lateinit var bounds: List<Number>
-                scene.onActivity {
-                    val position = IntArray(2)
-                    viewer.getLocationOnScreen(position)
-                    bounds = listOf(position[0], position[1], viewer.width, viewer.height,
-                        viewer.zoom, viewer.currentXOffset, viewer.currentYOffset, viewer.currentPage)
-                }
-                return bounds
-            }
-            val originalViewport = viewport()
-            assertFalse(device.hasObject(By.desc("Read aloud")))
-            fun tapPage() = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 2 of 3")), 10_000)).click()
-            tapPage()
-            requireNotNull(device.wait(Until.findObject(By.text("2 / 3")), 10_000)).click()
-            requireNotNull(device.wait(Until.findObject(By.text("Cancel")), 10_000)).click()
-            assertEquals(originalViewport, viewport())
-            val originalAppearance = Appearance.load(app)
+            originalAppearance.copy(pdfMode = ReadingMode.CONTINUOUS).save(app)
+            val file = File(app.cacheDir, "platforms.pdf")
+            val document = PdfDocument()
             try {
-                val theme = if (originalAppearance.theme == DisplayMode.DARK) DisplayMode.LIGHT else DisplayMode.DARK
-                val choice = originalAppearance.copy(theme = theme)
+                for (i in 1..3) {
+                    val page = document.startPage(PdfDocument.PageInfo.Builder(360, 480, i).create())
+                    page.canvas.drawText("Platform $i", 20f, 40f, Paint().apply { textSize = 20f })
+                    document.finishPage(page)
+                }
+                file.outputStream().use(document::writeTo)
+            } finally {
+                document.close()
+            }
+            val book = runBlocking { library.import(Uri.fromFile(file)) }
+            assertEquals("PDF", book.format)
+            launch(book).use { scene ->
+                lateinit var viewer: PDFView
+                eventually {
+                    var loaded = false
+                    scene.onActivity {
+                        val pdf = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                        if (pdf?.pageCount == 3 && pdf.hasWindowFocus()) {
+                            viewer = pdf
+                            pdf.jumpTo(0, false)
+                            loaded = true
+                        }
+                    }
+                    loaded
+                }
+                val device = UiDevice.getInstance(instrumentation)
+                device.wait(Until.findObject(By.text("Got it")), 2_000)?.click()
+                val page = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 1 of 3")), 10_000))
+                page.pinchOpen(.8f, 500)
+                eventually {
+                    var zoom = 1f
+                    scene.onActivity { zoom = viewer.zoom }
+                    zoom > 1.1f
+                }
+                scene.onActivity { viewer.resetZoom() }
+                page.swipe(Direction.UP, .85f)
+                eventually {
+                    var pageIndex = 0
+                    scene.onActivity { pageIndex = viewer.currentPage }
+                    pageIndex > 0
+                }
+                scene.onActivity { viewer.jumpTo(1, false) }
+                fun viewport(): List<Number> {
+                    lateinit var bounds: List<Number>
+                    scene.onActivity {
+                        val position = IntArray(2)
+                        viewer.getLocationOnScreen(position)
+                        bounds = listOf(position[0], position[1], viewer.width, viewer.height,
+                            viewer.zoom, viewer.currentXOffset, viewer.currentYOffset, viewer.currentPage)
+                    }
+                    return bounds
+                }
+                val originalViewport = viewport()
+                assertFalse(device.hasObject(By.desc("Read aloud")))
+                fun tapPage() = requireNotNull(device.wait(Until.findObject(By.desc("PDF page 2 of 3")), 10_000)).click()
+                tapPage()
+                requireNotNull(device.wait(Until.findObject(By.text("2 / 3")), 10_000)).click()
+                requireNotNull(device.wait(Until.findObject(By.text("Cancel")), 10_000)).click()
+                assertEquals(originalViewport, viewport())
+                val baseAppearance = Appearance.load(app)
+                val theme = if (baseAppearance.theme == DisplayMode.DARK) DisplayMode.LIGHT else DisplayMode.DARK
+                val choice = baseAppearance.copy(theme = theme)
                 requireNotNull(device.wait(Until.findObject(By.text("Appearance")), 10_000)).click()
                 assertFalse(device.hasObject(By.text("Font size")))
                 requireNotNull(device.findObject(By.text(theme.label))).click()
@@ -183,30 +185,30 @@ class ReaderSmokeTest {
                     assertEquals(choice.colors(app.resources.configuration).background.toArgb(), (viewer.background as ColorDrawable).color)
                 }
                 assertEquals(originalViewport, viewport())
-            } finally {
-                originalAppearance.save(app)
-            }
-            tapPage()
-            assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
-            assertEquals(originalViewport, viewport())
+                tapPage()
+                assertTrue(device.wait(Until.gone(By.desc("Read aloud")), 5_000))
+                assertEquals(originalViewport, viewport())
 
-            scene.onActivity { viewer.jumpTo(2, false) }
-            eventually {
-                val saved = runBlocking { library.books.find(book.id) }
-                saved?.locator == "3" && saved.progress == 1.0
-            }
-            revealReaderControls(device)
-            assertTrue(device.wait(Until.hasObject(By.text("100% read")), 10_000))
-        }
-        launch(book).use { scene ->
-            eventually {
-                var resumed = false
-                scene.onActivity {
-                    val viewer = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
-                    resumed = viewer?.pageCount == 3 && viewer.currentPage == 2
+                scene.onActivity { viewer.jumpTo(2, false) }
+                eventually {
+                    val saved = runBlocking { library.books.find(book.id) }
+                    saved?.locator == "3" && saved.progress == 1.0
                 }
-                resumed
+                revealReaderControls(device)
+                assertTrue(device.wait(Until.hasObject(By.text("100% read")), 10_000))
             }
+            launch(book).use { scene ->
+                eventually {
+                    var resumed = false
+                    scene.onActivity {
+                        val viewer = it.window.decorView.descendants().filterIsInstance<PDFView>().firstOrNull()
+                        resumed = viewer?.pageCount == 3 && viewer.currentPage == 2
+                    }
+                    resumed
+                }
+            }
+        } finally {
+            originalAppearance.save(app)
         }
     }
 
