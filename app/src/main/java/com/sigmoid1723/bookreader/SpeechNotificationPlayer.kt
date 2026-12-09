@@ -18,7 +18,11 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 /** Exposes sentence navigation, listening metadata, and estimated book progress through the media session. */
 @OptIn(ExperimentalReadiumApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class SpeechNotificationPlayer(player: Player, private val speech: AndroidTtsNavigator) : ForwardingPlayer(player) {
+internal class SpeechNotificationPlayer(
+    player: Player,
+    private val speech: AndroidTtsNavigator,
+    private val onSkipSentence: () -> Unit = {},
+) : ForwardingPlayer(player) {
     private val listeners = LinkedHashSet<Player.Listener>()
     private val metadataChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
     private val timelineChanged = Player.Events(FlagSet.Builder().add(Player.EVENT_TIMELINE_CHANGED).build())
@@ -50,6 +54,7 @@ internal class SpeechNotificationPlayer(player: Player, private val speech: Andr
     }
 
     fun skipSentence(forward: Boolean) {
+        onSkipSentence()
         if (forward) speech.skipToNextUtterance() else speech.skipToPreviousUtterance()
     }
 

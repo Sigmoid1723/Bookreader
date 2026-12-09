@@ -3,6 +3,7 @@ package com.sigmoid1723.bookreader
 import android.content.Context
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.media3.common.ForwardingPlayer
@@ -14,17 +15,60 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class CallAwarePlayer(player: Player) : ForwardingPlayer(player) {
+internal class CallAwarePlayer(
+    player: Player,
+    private val smartResumeEnabled: () -> Boolean = { false },
+    private val longPauseThresholdMs: () -> Long = { DEFAULT_LONG_PAUSE_MS },
+    private val onBeforePlay: () -> Unit = {},
+    private val onSmartRewind: () -> Unit = {},
+    private val onPaused: (byCall: Boolean) -> Unit = {},
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) : ForwardingPlayer(player) {
     private var inCall = false
     private var resumeAfterCall = false
+    private var hasPlayed = false
+    private var pausedAtMs: Long? = null
+    private var pausedByCall = false
+    private var handlingPlaybackChange = false
+
+    private val externalPlaybackObserver = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (handlingPlaybackChange) return
+            if (!playWhenReady) {
+                if (hasPlayed && pausedAtMs == null && !inCall) {
+                    pausedAtMs = clock()
+                    onPaused(false)
+                }
+            } else {
+                val shouldRewind = smartResumeEnabled() &&
+                    (pausedByCall || (pausedAtMs?.let { clock() - it >= longPauseThresholdMs() } == true))
+                pausedAtMs = null
+                pausedByCall = false
+                hasPlayed = true
+                if (shouldRewind) onSmartRewind()
+            }
+        }
+    }
+
+    init {
+        super.addListener(externalPlaybackObserver)
+    }
 
     override fun play() {
-        if (inCall) resumeAfterCall = true else super.play()
+        if (inCall) resumeAfterCall = true else resumePlayback()
     }
 
     override fun pause() {
+        val wasPlaying = playWhenReady
         resumeAfterCall = false
-        super.pause()
+        if (hasPlayed && pausedAtMs == null) pausedAtMs = clock()
+        handlingPlaybackChange = true
+        try {
+            super.pause()
+        } finally {
+            handlingPlaybackChange = false
+        }
+        if (wasPlaying) onPaused(false)
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
@@ -33,7 +77,40 @@ internal class CallAwarePlayer(player: Player) : ForwardingPlayer(player) {
 
     override fun stop() {
         resumeAfterCall = false
-        super.stop()
+        pausedByCall = false
+        pausedAtMs = null
+        handlingPlaybackChange = true
+        try {
+            super.stop()
+        } finally {
+            handlingPlaybackChange = false
+        }
+    }
+
+    fun clearPendingSmartResume() {
+        pausedAtMs = null
+        pausedByCall = false
+    }
+
+    fun seedPauseElapsed(elapsedMs: Long) {
+        hasPlayed = true
+        pausedAtMs = clock() - elapsedMs.coerceAtLeast(0L)
+    }
+
+    private fun resumePlayback() {
+        onBeforePlay()
+        val shouldRewind = !playWhenReady && smartResumeEnabled() &&
+            (pausedByCall || (pausedAtMs?.let { clock() - it >= longPauseThresholdMs() } == true))
+        pausedAtMs = null
+        pausedByCall = false
+        hasPlayed = true
+        if (shouldRewind) onSmartRewind()
+        handlingPlaybackChange = true
+        try {
+            super.play()
+        } finally {
+            handlingPlaybackChange = false
+        }
     }
 
     fun audioModeChanged(mode: Int) {
@@ -47,11 +124,22 @@ internal class CallAwarePlayer(player: Player) : ForwardingPlayer(player) {
         if (active == inCall) return
         inCall = active
         if (active) {
-            resumeAfterCall = playWhenReady
-            super.pause()
+            val wasPlaying = playWhenReady
+            resumeAfterCall = wasPlaying
+            if (wasPlaying) {
+                pausedByCall = true
+                pausedAtMs = clock()
+            }
+            handlingPlaybackChange = true
+            try {
+                super.pause()
+            } finally {
+                handlingPlaybackChange = false
+            }
+            if (wasPlaying) onPaused(true)
         } else if (resumeAfterCall) {
             resumeAfterCall = false
-            super.play()
+            resumePlayback()
         }
     }
 
@@ -79,5 +167,9 @@ internal class CallAwarePlayer(player: Player) : ForwardingPlayer(player) {
         } finally {
             audio.removeOnModeChangedListener(listener)
         }
+    }
+
+    companion object {
+        const val DEFAULT_LONG_PAUSE_MS = 30_000L
     }
 }

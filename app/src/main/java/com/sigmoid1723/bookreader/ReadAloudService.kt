@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,7 +54,7 @@ import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.getOrElse
 
-internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE, SLEEP_TIMER }
+internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE, SLEEP_TIMER, SLEEP_OPTIONS }
 internal enum class SpeechStatus { IDLE, PREPARING, LOADING, READY, PLAYING, PAUSED, ERROR }
 internal data class SpeechState(
     val bookId: String? = null,
@@ -85,10 +86,24 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         internal val state = mutableState.asStateFlow()
         // Instrumentation can shorten the countdown while exercising the real foreground service.
         internal var sleepTimerDurationMillis: (SleepTimer) -> Long = { it.minutes * 60_000L }
+        internal var sleepTimerFadeDurationMillis: Long = SleepTimerVolumeFader.DEFAULT_FADE_DURATION_MS
+        internal var smartResumePauseThresholdMillis: Long = CallAwarePlayer.DEFAULT_LONG_PAUSE_MS
+        internal var streamVolumeControlFactory: (Context) -> StreamVolumeControl = {
+            AudioManagerStreamVolumeControl(it.getSystemService(AudioManager::class.java))
+        }
 
         internal fun setSleepTimer(context: Context, bookId: String, timer: SleepTimer) {
             context.startService(Intent(context, ReadAloudService::class.java).setAction(SpeechCommand.SLEEP_TIMER.name)
                 .putExtra(ReaderActivity.BOOK_ID, bookId).putExtra(TIMER_OPTION, timer.name))
+        }
+
+        internal fun setSleepFadeOut(context: Context, bookId: String, enabled: Boolean) {
+            ReadAloudPrefs.setSleepFadeOutEnabled(context, enabled)
+            val current = state.value
+            if (current.bookId == bookId && current.status != SpeechStatus.IDLE && current.status != SpeechStatus.ERROR) {
+                context.startService(Intent(context, ReadAloudService::class.java).setAction(SpeechCommand.SLEEP_OPTIONS.name)
+                    .putExtra(ReaderActivity.BOOK_ID, bookId))
+            }
         }
 
         internal fun settings(context: Context) = context.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
@@ -116,15 +131,20 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var session: MediaSession? = null
     private var updateVoice: (() -> Unit)? = null
     private var selectTimer: ((SleepTimer) -> Unit)? = null
+    private var updateOptions: (() -> Unit)? = null
     private var timerJob: Job? = null
     private var deadline: Long? = null
     private var chapterRange: IntRange? = null
+    private var fadeDurationMs: Long = 0L
+    private var activeFader: SleepTimerVolumeFader? = null
 
-    private fun clearTimer() {
+    private fun clearTimer(restoreVolume: Boolean = true) {
         timerJob?.cancel()
         timerJob = null
         deadline = null
         chapterRange = null
+        fadeDurationMs = 0L
+        if (restoreVolume) activeFader?.restoreImmediately()
         mutableState.update { it.copy(sleepTimer = SleepTimer.OFF, sleepTimerDeadlineMs = null) }
     }
     private val closeButton by lazy {
@@ -215,7 +235,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 it.player = opening
                 it.setMediaButtonPreferences(listOf(closeButton))
             }
-            if (state.value.bookId != id) clearTimer()
+            if (state.value.bookId != id) clearTimer() else activeFader?.restoreImmediately()
             val chosenTimer = state.value.sleepTimer
             val chosenDeadline = deadline
             timerJob?.cancel()
@@ -223,6 +243,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             currentRequest = startId
             updateVoice = null
             selectTimer = null
+            updateOptions = null
             playbackJob?.cancel()
             showLoadingNotification()
             mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
@@ -241,6 +262,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 SpeechCommand.STOP -> onStopRequested()
                 SpeechCommand.SLEEP_TIMER -> SleepTimer.entries.firstOrNull { it.name == intent.getStringExtra(TIMER_OPTION) }
                     ?.let { selectTimer?.invoke(it) }
+                SpeechCommand.SLEEP_OPTIONS -> updateOptions?.invoke()
                 else -> Unit
             }
         } else if (playbackJob?.isActive != true) {
@@ -253,6 +275,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         var opened: Publication? = null
         var speech: AndroidTtsNavigator? = null
         val prefs = settings(this)
+        var hasStartedPlayback = opening.playWhenReady
+        val restoreWakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Bookreader:SleepRestore").apply { setReferenceCounted(false) }
         try {
             val library = (application as BookreaderApp).library
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
@@ -322,11 +347,46 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             updateVoice = { applyVoice(id, player, installedVoices, bookLanguage) }
             updateVoice?.invoke()
             mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
-            val controls = CallAwarePlayer(player.asMedia3Player()).apply { setPlaybackSpeed(speechSpeed()) }
+            val fader = SleepTimerVolumeFader(streamVolumeControlFactory(this), scope)
+            activeFader?.restoreImmediately()
+            activeFader = fader
             val chapters = if (book.format == "EPUB") SpeechChapters(publication) else null
             var checkpoint = if (savedOffset > 0) startPassage else null
             var checkpointOffset = savedOffset
+            var frozenCheckpoint: Pair<Locator, Int>? = null
             var savedPassage: Locator? = null
+            var pausingForTimer = false
+
+            val controls = CallAwarePlayer(
+                player = player.asMedia3Player(),
+                smartResumeEnabled = { ReadAloudPrefs.isSmartResumeEnabled(this@ReadAloudService) },
+                longPauseThresholdMs = { smartResumePauseThresholdMillis },
+                onBeforePlay = {
+                    frozenCheckpoint = null
+                    fader.restoreImmediately()
+                },
+                onSmartRewind = {
+                    checkpoint = null
+                    checkpointOffset = 0
+                    frozenCheckpoint = null
+                    player.skipToPreviousUtterance()
+                },
+                onPaused = { _ ->
+                    if (!prefs.contains(ReadAloudPrefs.pausedAtKey(id))) {
+                        prefs.edit().putLong(ReadAloudPrefs.pausedAtKey(id), System.currentTimeMillis()).apply()
+                    }
+                    if (!pausingForTimer) fader.restoreAfterPause()
+                },
+            ).apply { setPlaybackSpeed(speechSpeed()) }
+
+            if (start != null) {
+                prefs.edit().remove(ReadAloudPrefs.pausedAtKey(id)).apply()
+            } else if (saved != null) {
+                val savedPausedAt = prefs.getLong(ReadAloudPrefs.pausedAtKey(id), -1L)
+                if (savedPausedAt > 0L) {
+                    controls.seedPauseElapsed(System.currentTimeMillis() - savedPausedAt)
+                }
+            }
 
             fun passage() = SpeechPassage.withContext(player.location.value.utteranceLocator)
 
@@ -339,25 +399,53 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 }
             }
 
-            fun pauseForTimer(passage: Locator, offset: Int) {
-                clearTimer()
-                controls.pause()
+            fun pauseForTimer(passage: Locator, offset: Int, restoreVolumeAfterPause: Boolean = false) {
                 checkpoint = passage
                 checkpointOffset = offset
+                frozenCheckpoint = passage to offset
                 savePassage(passage, offset)
+                pausingForTimer = true
+                try {
+                    controls.pause()
+                } finally {
+                    pausingForTimer = false
+                }
+                if (restoreVolumeAfterPause) {
+                    restoreWakeLock.acquire(2_000L)
+                    fader.restoreAfterPause {
+                        if (restoreWakeLock.isHeld) restoreWakeLock.release()
+                    }
+                }
                 mutableState.update { it.copy(passage = passage, wordOffset = offset) }
+                clearTimer(restoreVolume = !restoreVolumeAfterPause)
             }
 
             fun countdown() {
                 val end = deadline ?: return
                 timerJob?.cancel()
                 timerJob = scope.launch {
-                    while (SystemClock.elapsedRealtime() < end) {
-                        delay((end - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+                    while (true) {
+                        val remaining = end - SystemClock.elapsedRealtime()
+                        if (remaining <= 0L) break
+                        val fadeSpan = fadeDurationMs
+                        val fadeEnabled = fadeSpan > 0L && ReadAloudPrefs.isSleepFadeOutEnabled(this@ReadAloudService)
+                        if (fadeEnabled && remaining <= fadeSpan) {
+                            if (player.playback.value.playWhenReady) fader.applyFade(remaining)
+                            else fader.restoreImmediately()
+                            delay(minOf(SleepTimerVolumeFader.FADE_STEP_INTERVAL_MS, remaining).coerceAtLeast(1L))
+                        } else {
+                            fader.restoreImmediately()
+                            val waitMs = if (fadeEnabled) remaining - fadeSpan else remaining
+                            delay(waitMs.coerceAtLeast(1L))
+                        }
                     }
                     val current = passage()
-                    pauseForTimer(current, player.location.value.range?.first
-                        ?: checkpointOffset.takeIf { checkpoint == current } ?: 0)
+                    pauseForTimer(
+                        current,
+                        player.location.value.range?.first
+                            ?: checkpointOffset.takeIf { checkpoint == current } ?: 0,
+                        restoreVolumeAfterPause = true,
+                    )
                 }
             }
 
@@ -366,10 +454,21 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     ?: return@select else null
                 clearTimer()
                 chapterRange = range
-                val end = if (choice.minutes > 0) SystemClock.elapsedRealtime() + sleepTimerDurationMillis(choice) else null
+                val durationMs = if (choice.minutes > 0) sleepTimerDurationMillis(choice) else 0L
+                val end = if (durationMs > 0L) SystemClock.elapsedRealtime() + durationMs else null
+                fadeDurationMs = SleepTimerVolumeFader.effectiveFadeDurationMs(durationMs, sleepTimerFadeDurationMillis)
                 deadline = end
                 if (end != null) countdown()
                 mutableState.update { it.copy(sleepTimer = choice, sleepTimerDeadlineMs = end) }
+            }
+
+            updateOptions = {
+                if (deadline != null) {
+                    if (!ReadAloudPrefs.isSleepFadeOutEnabled(this@ReadAloudService)) fader.restoreImmediately()
+                    countdown()
+                } else {
+                    fader.restoreImmediately()
+                }
             }
 
             prepareUtterance = prepare@{ text ->
@@ -383,8 +482,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     val index = chapters?.indexOf(current.href) ?: -1
                     index > range.last
                 } == true
-                if (reachedChapter || deadline?.let { SystemClock.elapsedRealtime() >= it } == true) {
-                    pauseForTimer(current, resumeAt)
+                val timerExpired = deadline?.let { SystemClock.elapsedRealtime() >= it } == true
+                if (reachedChapter || timerExpired) {
+                    pauseForTimer(current, resumeAt, restoreVolumeAfterPause = timerExpired)
                     return@prepare null
                 }
                 if (resumeAt > 0) checkpoint = current else {
@@ -394,7 +494,12 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 resumeAt
             }
             countdown()
-            val notificationPlayer = SpeechNotificationPlayer(controls, player)
+            val notificationPlayer = SpeechNotificationPlayer(controls, player) {
+                checkpoint = null
+                checkpointOffset = 0
+                frozenCheckpoint = null
+                controls.clearPendingSmartResume()
+            }
             val media = session
             if (media == null) {
                 session = MediaSession.Builder(this, notificationPlayer).setSessionActivity(readerIntent(id))
@@ -435,11 +540,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     player.location.collect { location ->
                         if (currentRequest != startId) return@collect
                         val passage = SpeechPassage.withContext(location.utteranceLocator)
-                        val offset = checkpointOffset.takeIf { checkpoint == passage } ?: 0
+                        val frozen = frozenCheckpoint?.takeIf { it.first == passage }?.second
+                        val offset = frozen ?: checkpointOffset.takeIf { checkpoint == passage } ?: 0
                         savePassage(passage, offset)
                         mutableState.update {
-                            if (it.bookId == id) it.copy(passage = passage, wordOffset = location.range?.first ?: offset,
-                                chapterTimerAvailable = chapters?.chapterAt(passage.href) != null) else it
+                            if (it.bookId == id) it.copy(
+                                passage = passage,
+                                wordOffset = frozen ?: location.range?.first ?: offset,
+                                chapterTimerAvailable = chapters?.chapterAt(passage.href) != null,
+                            ) else it
                         }
                     }
                 }
@@ -449,7 +558,14 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     when (playback.state) {
                         is TtsNavigator.State.Failure, TtsNavigator.State.Ended -> true
                         else -> {
-                            if (playback.playWhenReady) started = true
+                            if (playback.playWhenReady) {
+                                started = true
+                                hasStartedPlayback = true
+                                frozenCheckpoint = null
+                                if (prefs.contains(ReadAloudPrefs.pausedAtKey(id))) {
+                                    prefs.edit().remove(ReadAloudPrefs.pausedAtKey(id)).apply()
+                                }
+                            }
                             val status = when {
                                 playback.playWhenReady -> SpeechStatus.PLAYING
                                 started -> SpeechStatus.PAUSED
@@ -473,7 +589,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     val reason = failure.error.cause?.message ?: failure.error.message
                     throw IOException("Read-aloud stopped. $reason")
                 }
-                prefs.edit().remove(id).apply()
+                prefs.edit().remove(id).remove(ReadAloudPrefs.pausedAtKey(id)).apply()
                 mutableState.value = SpeechState()
             }
         } catch (e: CancellationException) {
@@ -484,9 +600,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     message = (e as? IOException)?.message ?: "Could not start read-aloud.") }
             }
         } finally {
+            if (hasStartedPlayback && prefs.contains(id) && !prefs.contains(ReadAloudPrefs.pausedAtKey(id))) {
+                prefs.edit().putLong(ReadAloudPrefs.pausedAtKey(id), System.currentTimeMillis()).apply()
+            }
+            if (restoreWakeLock.isHeld) restoreWakeLock.release()
             if (currentRequest == startId) {
                 clearTimer()
+                activeFader = null
                 selectTimer = null
+                updateOptions = null
                 updateVoice = null
                 releaseMediaSession()
             }
@@ -717,7 +839,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     override fun onStopRequested() {
         currentRequest = 0
         clearTimer()
+        activeFader = null
         selectTimer = null
+        updateOptions = null
         updateVoice = null
         mutableState.value = SpeechState()
         val player = session?.player
@@ -730,6 +854,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     override fun onDestroy() {
         scope.cancel()
+        activeFader?.restoreImmediately()
+        activeFader = null
         releaseMediaSession()
         if (state.value.status != SpeechStatus.ERROR) mutableState.value = SpeechState()
         super.onDestroy()

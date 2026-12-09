@@ -10,15 +10,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.regex.Pattern
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -129,6 +137,7 @@ class SleepTimerTest {
         click(timerButton)
         assertTrue("Missing countdown in sleep timer dialog", device.wait(Until.hasObject(By.text(countdownPattern)), 5_000))
         click(By.text("Done"))
+        device.wait(Until.gone(By.text("Done")), 3_000)
 
         device.pressBack()
         assertTrue("Missing countdown in reader toolbar", device.wait(Until.hasObject(By.text(bannerPattern)), 5_000))
@@ -173,6 +182,277 @@ class SleepTimerTest {
         click(By.desc("Playback controls"))
         click(By.desc("Resume"))
         assertResumedFrom(paused)
+    }
+
+    @Test fun faderStepsDownAndRestoresAfterPauseAndOnCancel() = runBlocking(Dispatchers.Main) {
+        assertEquals(15_000L, SleepTimerVolumeFader.effectiveFadeDurationMs(900_000L, 15_000L))
+        assertEquals(4_000L, SleepTimerVolumeFader.effectiveFadeDurationMs(8_000L, 15_000L))
+        assertEquals(0L, SleepTimerVolumeFader.effectiveFadeDurationMs(0L, 15_000L))
+        assertEquals(10, SleepTimerVolumeFader.targetVolumeFor(10, 0, 4_000L, 4_000L))
+        assertEquals(5, SleepTimerVolumeFader.targetVolumeFor(10, 0, 2_000L, 4_000L))
+        assertEquals(0, SleepTimerVolumeFader.targetVolumeFor(10, 0, 0L, 4_000L))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val volume = RecordingVolumeControl(initialVolume = 10, maxVolume = 15)
+            val fader = SleepTimerVolumeFader(volume, scope)
+            assertTrue(fader.applyFade(4_000L))
+            assertTrue(fader.applyFade(2_000L))
+            assertTrue(fader.applyFade(1_000L))
+            assertTrue(fader.applyFade(0L))
+            assertEquals(0, volume.getVolume())
+            assertTrue(volume.history.zipWithNext().all { (a, b) -> b <= a })
+
+            val restored = CompletableDeferred<Unit>()
+            fader.restoreAfterPause(delayMs = 80L) { restored.complete(Unit) }
+            assertEquals(0, volume.getVolume())
+            withTimeout(2_000) { restored.await() }
+            assertEquals(10, volume.getVolume())
+
+            assertTrue(fader.applyFade(4_000L))
+            assertTrue(fader.applyFade(1_000L))
+            assertTrue(volume.getVolume() < 10)
+            fader.restoreImmediately()
+            assertEquals(10, volume.getVolume())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun faderRespectsMutedFixedAndManualVolumeOverride() = runBlocking(Dispatchers.Main) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val fixed = RecordingVolumeControl(initialVolume = 8, maxVolume = 15, fixed = true)
+            val fixedFader = SleepTimerVolumeFader(fixed, scope)
+            assertFalse(fixedFader.applyFade(4_000L))
+            assertTrue(fixed.history.isEmpty())
+
+            val muted = RecordingVolumeControl(initialVolume = 0, maxVolume = 15)
+            val mutedFader = SleepTimerVolumeFader(muted, scope)
+            assertFalse(mutedFader.applyFade(4_000L))
+            mutedFader.restoreImmediately()
+            assertEquals(0, muted.getVolume())
+            assertTrue(muted.history.isEmpty())
+
+            val manual = RecordingVolumeControl(initialVolume = 10, maxVolume = 15)
+            val manualFader = SleepTimerVolumeFader(manual, scope)
+            assertTrue(manualFader.applyFade(4_000L))
+            assertTrue(manualFader.applyFade(2_000L))
+            assertTrue(manual.getVolume() < 10)
+            manual.setExternalVolume(13)
+            assertFalse(manualFader.applyFade(1_000L))
+            manualFader.restoreImmediately()
+            assertEquals(13, manual.getVolume())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun sleepTimerDialogPersistsFadeOutAndSmartResumeOptions() = withTextBook { book, _ ->
+        val hadFade = prefs.contains(ReadAloudPrefs.SLEEP_FADE_OUT)
+        val oldFade = prefs.getBoolean(ReadAloudPrefs.SLEEP_FADE_OUT, true)
+        val hadSmart = prefs.contains(ReadAloudPrefs.SMART_RESUME)
+        val oldSmart = prefs.getBoolean(ReadAloudPrefs.SMART_RESUME, false)
+        prefs.edit().remove(ReadAloudPrefs.SLEEP_FADE_OUT).remove(ReadAloudPrefs.SMART_RESUME).apply()
+        try {
+            assertTrue(ReadAloudPrefs.isSleepFadeOutEnabled(app))
+            assertFalse(ReadAloudPrefs.isSmartResumeEnabled(app))
+
+            start(book)
+            openTimer()
+            assertTrue(device.wait(Until.hasObject(By.text("Fade out volume")), 5_000))
+            assertTrue(device.wait(Until.hasObject(By.text("Smart resume")), 5_000))
+
+            click(By.text("Fade out volume"))
+            awaitCondition { !ReadAloudPrefs.isSleepFadeOutEnabled(app) }
+            assertTrue("Dialog should stay open when toggling options", device.hasObject(By.text("Done")))
+
+            click(By.text("Smart resume"))
+            awaitCondition { ReadAloudPrefs.isSmartResumeEnabled(app) }
+            assertTrue("Dialog should stay open when toggling options", device.hasObject(By.text("Done")))
+
+            click(By.text("Done"))
+            openTimer()
+            assertFalse(ReadAloudPrefs.isSleepFadeOutEnabled(app))
+            assertTrue(ReadAloudPrefs.isSmartResumeEnabled(app))
+            click(By.text("Done"))
+        } finally {
+            prefs.edit().apply {
+                if (hadFade) putBoolean(ReadAloudPrefs.SLEEP_FADE_OUT, oldFade) else remove(ReadAloudPrefs.SLEEP_FADE_OUT)
+                if (hadSmart) putBoolean(ReadAloudPrefs.SMART_RESUME, oldSmart) else remove(ReadAloudPrefs.SMART_RESUME)
+            }.apply()
+        }
+    }
+
+    @Test fun timedSleepTimerFadesVolumeAndRestoresAfterPauseAndCancel() = withTextBook { book, scene ->
+        val hadFade = prefs.contains(ReadAloudPrefs.SLEEP_FADE_OUT)
+        val oldFade = prefs.getBoolean(ReadAloudPrefs.SLEEP_FADE_OUT, true)
+        val oldFactory = ReadAloudService.streamVolumeControlFactory
+        val oldFadeDuration = ReadAloudService.sleepTimerFadeDurationMillis
+        val volume = RecordingVolumeControl(initialVolume = 12, maxVolume = 15)
+        prefs.edit().putBoolean(ReadAloudPrefs.SLEEP_FADE_OUT, true).apply()
+        instrumentation.runOnMainSync {
+            ReadAloudService.streamVolumeControlFactory = { volume }
+            ReadAloudService.sleepTimerFadeDurationMillis = 15_000L
+        }
+        useShortCountdowns { 8_000L }
+        try {
+            start(book)
+            openTimer()
+            click(By.text("15 minutes"))
+            awaitState { it.sleepTimer == SleepTimer.FIFTEEN }
+
+            awaitCondition(10_000) {
+                ReadAloudService.state.value.status == SpeechStatus.PLAYING && volume.getVolume() < 12
+            }
+            val fadedSteps = volume.history.toList()
+            assertTrue("Expected volume to step down during fade: $fadedSteps", fadedSteps.any { it < 12 })
+
+            awaitState(15_000) { it.status == SpeechStatus.PAUSED && it.sleepTimer == SleepTimer.OFF }
+            awaitCondition(5_000) { volume.getVolume() == 12 }
+
+            // Cancelling mid-fade restores volume immediately while playback continues.
+            volume.clearHistory()
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PLAY) }
+            awaitState { it.status == SpeechStatus.PLAYING }
+            scene.onActivity { ReadAloudService.setSleepTimer(it, book.id, SleepTimer.FIFTEEN) }
+            awaitState { it.sleepTimer == SleepTimer.FIFTEEN }
+            awaitCondition(10_000) { volume.getVolume() < 12 }
+            scene.onActivity { ReadAloudService.setSleepTimer(it, book.id, SleepTimer.OFF) }
+            awaitState { it.sleepTimer == SleepTimer.OFF && it.status == SpeechStatus.PLAYING }
+            awaitCondition(3_000) { volume.getVolume() == 12 }
+
+            // Toggling Fade out volume off mid-fade restores volume immediately while timer keeps running.
+            scene.onActivity { ReadAloudService.setSleepTimer(it, book.id, SleepTimer.FIFTEEN) }
+            awaitState { it.sleepTimer == SleepTimer.FIFTEEN }
+            awaitCondition(10_000) { volume.getVolume() < 12 }
+            scene.onActivity { ReadAloudService.setSleepFadeOut(it, book.id, false) }
+            awaitCondition(3_000) { volume.getVolume() == 12 }
+            assertEquals(SleepTimer.FIFTEEN, ReadAloudService.state.value.sleepTimer)
+            assertEquals(SpeechStatus.PLAYING, ReadAloudService.state.value.status)
+        } finally {
+            instrumentation.runOnMainSync {
+                ReadAloudService.streamVolumeControlFactory = oldFactory
+                ReadAloudService.sleepTimerFadeDurationMillis = oldFadeDuration
+            }
+            prefs.edit().apply {
+                if (hadFade) putBoolean(ReadAloudPrefs.SLEEP_FADE_OUT, oldFade) else remove(ReadAloudPrefs.SLEEP_FADE_OUT)
+            }.apply()
+        }
+    }
+
+    @Test fun smartResumeRewindsOneSentenceAfterLongPauseAndRespectsSkips() = withBook("txt", { file ->
+        file.writeText((1..10).joinToString("\n\n") { section ->
+            "Section $section opens with a long sentence about coastal lighthouses and ferry crossings along the quiet harbor bay. " +
+                "Section $section continues with a second long sentence describing steady tides and wooden docks in morning mist. " +
+                "Section $section closes with a third long sentence noting returning boats and lanterns glowing near the stone seawall."
+        })
+    }) { book, scene ->
+        val hadSmart = prefs.contains(ReadAloudPrefs.SMART_RESUME)
+        val oldSmart = prefs.getBoolean(ReadAloudPrefs.SMART_RESUME, false)
+        val oldThreshold = ReadAloudService.smartResumePauseThresholdMillis
+        prefs.edit().putBoolean(ReadAloudPrefs.SMART_RESUME, true).apply()
+        instrumentation.runOnMainSync { ReadAloudService.smartResumePauseThresholdMillis = 1_200L }
+        try {
+            start(book)
+
+            // Short pause (< 1.2s) keeps the same sentence.
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    it.passage?.text?.highlight?.contains("second long sentence") == true
+            }
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
+            val shortPaused = awaitState { it.status == SpeechStatus.PAUSED }
+            val shortPausedHighlight = requireNotNull(shortPaused.passage?.text?.highlight)
+            Thread.sleep(250)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PLAY) }
+            awaitState {
+                it.status == SpeechStatus.PLAYING && it.passage?.text?.highlight == shortPausedHighlight
+            }
+
+            // Long pause (>= 1.2s) rewinds to the previous sentence.
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    (it.passage?.text?.highlight?.contains("second long sentence") == true ||
+                        it.passage?.text?.highlight?.contains("third long sentence") == true)
+            }
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
+            val longPaused = awaitState { it.status == SpeechStatus.PAUSED }
+            val expectedPrev = previousSentencePrefix(requireNotNull(longPaused.passage?.text?.highlight))
+            Thread.sleep(1_500)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PLAY) }
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    it.passage?.text?.highlight?.contains(expectedPrev) == true
+            }
+
+            // Manual sentence skip while paused clears pending smart rewind.
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    it.passage?.text?.highlight?.contains("second long sentence") == true
+            }
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
+            val beforeSkip = awaitState { it.status == SpeechStatus.PAUSED }
+            val beforeSkipHighlight = requireNotNull(beforeSkip.passage?.text?.highlight)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.NEXT_SENTENCE) }
+            val skippedState = awaitState {
+                it.status == SpeechStatus.PAUSED &&
+                    it.passage?.text?.highlight != null &&
+                    it.passage.text.highlight != beforeSkipHighlight
+            }
+            val skippedHighlight = requireNotNull(skippedState.passage?.text?.highlight)
+            Thread.sleep(1_500)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PLAY) }
+            awaitState {
+                it.status == SpeechStatus.PLAYING && it.passage?.text?.highlight == skippedHighlight
+            }
+
+            // Cold stop & restart after long pause also rewinds one sentence.
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    (it.passage?.text?.highlight?.contains("second long sentence") == true ||
+                        it.passage?.text?.highlight?.contains("third long sentence") == true)
+            }
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PAUSE) }
+            val pausedCold = awaitState { it.status == SpeechStatus.PAUSED }
+            val pausedColdHighlight = requireNotNull(pausedCold.passage?.text?.highlight)
+            val tapLocator = pausedCold.passage
+            val expectedColdPrev = previousSentencePrefix(pausedColdHighlight)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.STOP) }
+            awaitState { it.status == SpeechStatus.IDLE }
+            Thread.sleep(1_500)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START) }
+            awaitState {
+                it.status == SpeechStatus.PLAYING &&
+                    it.passage?.text?.highlight?.contains(expectedColdPrev) == true
+            }
+
+            // Explicit sentence tap (non-null locator START) does not rewind.
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.STOP) }
+            awaitState { it.status == SpeechStatus.IDLE }
+            Thread.sleep(1_500)
+            scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.START, tapLocator) }
+            awaitState {
+                it.status == SpeechStatus.PLAYING && it.passage?.text?.highlight == pausedColdHighlight
+            }
+        } finally {
+            instrumentation.runOnMainSync { ReadAloudService.smartResumePauseThresholdMillis = oldThreshold }
+            prefs.edit().apply {
+                if (hadSmart) putBoolean(ReadAloudPrefs.SMART_RESUME, oldSmart) else remove(ReadAloudPrefs.SMART_RESUME)
+            }.apply()
+        }
+    }
+
+    private fun previousSentencePrefix(highlight: String): String {
+        val section = requireNotNull(Regex("Section (\\d+)").find(highlight)?.groupValues?.get(1)?.toIntOrNull()) {
+            "Unexpected highlight: $highlight"
+        }
+        return when {
+            highlight.contains("continues with a second long sentence") -> "Section $section opens"
+            highlight.contains("closes with a third long sentence") -> "Section $section continues"
+            section > 1 && highlight.contains("opens with a long sentence") -> "Section ${section - 1} closes"
+            else -> error("No prior sentence for highlight: $highlight")
+        }
     }
 
     private fun assertResumedFrom(paused: SpeechState) {
@@ -234,6 +514,7 @@ class SleepTimerTest {
             prefs.edit().apply {
                 if (speed == null) remove("speed") else putFloat("speed", speed)
                 remove(book.id)
+                remove(ReadAloudPrefs.pausedAtKey(book.id))
             }.apply()
             runBlocking { app.library.removeFromShelf(setOf(book.id)) }
         }
@@ -251,7 +532,18 @@ class SleepTimerTest {
     }
 
     private fun click(selector: BySelector) {
-        requireNotNull(device.wait(Until.findObject(selector), 10_000)) { "Missing $selector" }.click()
+        val end = SystemClock.elapsedRealtime() + 10_000
+        while (true) {
+            val target = requireNotNull(device.wait(Until.findObject(selector), (end - SystemClock.elapsedRealtime()).coerceAtLeast(500))) {
+                "Missing $selector"
+            }
+            try {
+                target.click()
+                return
+            } catch (stale: StaleObjectException) {
+                if (SystemClock.elapsedRealtime() >= end) throw stale
+            }
+        }
     }
 
     private fun awaitState(timeout: Long = 20_000, condition: (SpeechState) -> Boolean): SpeechState {
@@ -264,6 +556,44 @@ class SleepTimerTest {
         } while (SystemClock.elapsedRealtime() < end)
         val state = ReadAloudService.state.value
         error("Timed out waiting for playback. ${state.status}, ${state.passage?.href}, " +
-            "word ${state.wordOffset}, timer ${state.sleepTimer}")
+            "word ${state.wordOffset}, timer ${state.sleepTimer}, highlight '${state.passage?.text?.highlight}'")
+    }
+
+    private fun awaitCondition(timeout: Long = 10_000, condition: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + timeout
+        while (SystemClock.elapsedRealtime() < end) {
+            if (condition()) return
+            Thread.sleep(40)
+        }
+        error("Timed out waiting for condition")
+    }
+
+    private class RecordingVolumeControl(
+        initialVolume: Int,
+        override val maxVolume: Int,
+        private val fixed: Boolean = false,
+        override val minVolume: Int = 0,
+    ) : StreamVolumeControl {
+        @Volatile private var currentVolume = initialVolume
+        val history = CopyOnWriteArrayList<Int>()
+        override val isVolumeFixed: Boolean get() = fixed
+
+        override fun getVolume(): Int = currentVolume
+
+        override fun setVolume(volume: Int): Boolean {
+            if (fixed) return false
+            val clamped = volume.coerceIn(minVolume, maxVolume)
+            currentVolume = clamped
+            history += clamped
+            return true
+        }
+
+        fun setExternalVolume(volume: Int) {
+            currentVolume = volume.coerceIn(minVolume, maxVolume)
+        }
+
+        fun clearHistory() {
+            history.clear()
+        }
     }
 }

@@ -34,8 +34,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -56,6 +59,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -1715,6 +1719,8 @@ class ReaderActivity : FragmentActivity() {
         }.distinctUntilChanged() }.collectAsState(initial = Triple(SleepTimer.OFF, false, null))
         val (activeTimer, chapterAvailable, deadlineMs) = settings
         val countdown = rememberSleepTimerCountdown(deadlineMs)
+        var fadeOut by remember { mutableStateOf(ReadAloudPrefs.isSleepFadeOutEnabled(this@ReaderActivity)) }
+        var smartResume by remember { mutableStateOf(ReadAloudPrefs.isSmartResumeEnabled(this@ReaderActivity)) }
         val colors = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -1722,7 +1728,10 @@ class ReaderActivity : FragmentActivity() {
             containerColor = colors.surfaceContainerLow,
             title = { Text("Sleep timer", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     SleepTimer.entries.filter { it != SleepTimer.CHAPTER || chapterAvailable || activeTimer == it }
                         .forEach { option ->
                             val active = activeTimer == option
@@ -1758,12 +1767,58 @@ class ReaderActivity : FragmentActivity() {
                                 }
                             }
                         }
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 4.dp),
+                        color = colors.outlineVariant.copy(alpha = 0.6f),
+                    )
+                    SleepOptionRow(
+                        title = "Fade out volume",
+                        subtitle = "Gently lower volume over the last 15 seconds",
+                        checked = fadeOut,
+                        onToggle = { enabled ->
+                            fadeOut = enabled
+                            ReadAloudService.setSleepFadeOut(this@ReaderActivity, selected.id, enabled)
+                        },
+                    )
+                    SleepOptionRow(
+                        title = "Smart resume",
+                        subtitle = "Rewind one sentence after a pause or call",
+                        checked = smartResume,
+                        onToggle = { enabled ->
+                            smartResume = enabled
+                            ReadAloudPrefs.setSmartResumeEnabled(this@ReaderActivity, enabled)
+                        },
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) { Text("Done") }
             },
         )
+    }
+
+    @Composable
+    private fun SleepOptionRow(
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        onToggle: (Boolean) -> Unit,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val rowShape = RoundedCornerShape(10.dp)
+        Row(
+            Modifier.fillMaxWidth().clip(rowShape)
+                .toggleable(checked, role = Role.Switch, onValueChange = onToggle)
+                .heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = null)
+        }
     }
 
     @Composable

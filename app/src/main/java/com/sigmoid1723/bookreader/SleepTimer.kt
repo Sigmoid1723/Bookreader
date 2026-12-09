@@ -1,8 +1,14 @@
 package com.sigmoid1723.bookreader
 
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
 import android.text.format.DateUtils
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.readium.navigator.media.tts.TtsEngine
 import org.readium.navigator.media.tts.TtsEngine.RequestId
@@ -21,6 +27,167 @@ internal enum class SleepTimer(val label: String, val minutes: Int = 0) {
     THIRTY("30 minutes", 30),
     SIXTY("60 minutes", 60),
     CHAPTER("End of chapter"),
+}
+
+internal object ReadAloudPrefs {
+    const val SLEEP_FADE_OUT = "sleep_fade_out"
+    const val SMART_RESUME = "smart_resume"
+
+    fun pausedAtKey(bookId: String) = "paused_at_$bookId"
+
+    fun isSleepFadeOutEnabled(context: Context): Boolean =
+        ReadAloudService.settings(context).getBoolean(SLEEP_FADE_OUT, true)
+
+    fun setSleepFadeOutEnabled(context: Context, enabled: Boolean) {
+        ReadAloudService.settings(context).edit().putBoolean(SLEEP_FADE_OUT, enabled).apply()
+    }
+
+    fun isSmartResumeEnabled(context: Context): Boolean =
+        ReadAloudService.settings(context).getBoolean(SMART_RESUME, false)
+
+    fun setSmartResumeEnabled(context: Context, enabled: Boolean) {
+        ReadAloudService.settings(context).edit().putBoolean(SMART_RESUME, enabled).apply()
+    }
+}
+
+internal interface StreamVolumeControl {
+    val minVolume: Int
+    val maxVolume: Int
+    val isVolumeFixed: Boolean
+    fun getVolume(): Int
+    fun setVolume(volume: Int): Boolean
+}
+
+internal class AudioManagerStreamVolumeControl(private val audioManager: AudioManager) : StreamVolumeControl {
+    override val minVolume: Int
+        get() = if (Build.VERSION.SDK_INT >= 28) audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC) else 0
+
+    override val maxVolume: Int
+        get() = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+
+    override val isVolumeFixed: Boolean
+        get() = audioManager.isVolumeFixed
+
+    override fun getVolume(): Int = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+    override fun setVolume(volume: Int): Boolean {
+        if (isVolumeFixed) return false
+        return try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume.coerceIn(minVolume, maxVolume), 0)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+}
+
+/** Smoothly lowers media stream volume near the end of a timed sleep timer and restores it afterward. */
+internal class SleepTimerVolumeFader(
+    private val volumeControl: StreamVolumeControl,
+    private val scope: CoroutineScope,
+) {
+    private var originalVolume: Int? = null
+    private var lastAppliedVolume: Int? = null
+    private var activeFadeSpanMs: Long? = null
+    private var manualOverride = false
+    private var pendingRestore: Job? = null
+
+    fun applyFade(remainingMs: Long): Boolean {
+        pendingRestore?.cancel()
+        pendingRestore = null
+        if (manualOverride || volumeControl.isVolumeFixed || remainingMs < 0L) return false
+
+        val minVolume = volumeControl.minVolume
+        val current = volumeControl.getVolume()
+        val start = originalVolume
+        if (start == null) {
+            if (current <= minVolume) return false
+            originalVolume = current
+            lastAppliedVolume = current
+            activeFadeSpanMs = remainingMs.coerceAtLeast(1L)
+        } else if (current != lastAppliedVolume) {
+            manualOverride = true
+            clearRecordedState()
+            return false
+        }
+
+        val target = targetVolumeFor(
+            startVolume = originalVolume ?: return false,
+            minVolume = minVolume,
+            remainingMs = remainingMs,
+            fadeDurationMs = activeFadeSpanMs ?: return false,
+        )
+        if (target != lastAppliedVolume) {
+            volumeControl.setVolume(target)
+            lastAppliedVolume = volumeControl.getVolume()
+        }
+        return true
+    }
+
+    fun restoreImmediately() {
+        pendingRestore?.cancel()
+        pendingRestore = null
+        manualOverride = false
+        val saved = originalVolume
+        val applied = lastAppliedVolume
+        clearRecordedState()
+        if (saved != null && (applied == null || volumeControl.getVolume() == applied)) {
+            volumeControl.setVolume(saved)
+        }
+    }
+
+    fun restoreAfterPause(delayMs: Long = VOLUME_RESTORE_DELAY_MS, onFinished: () -> Unit = {}) {
+        val saved = originalVolume
+        if (saved == null) {
+            manualOverride = false
+            onFinished()
+            return
+        }
+        pendingRestore?.cancel()
+        pendingRestore = scope.launch {
+            try {
+                if (delayMs > 0L) delay(delayMs)
+                val applied = lastAppliedVolume
+                if (originalVolume == saved && (applied == null || volumeControl.getVolume() == applied)) {
+                    volumeControl.setVolume(saved)
+                }
+                clearRecordedState()
+                manualOverride = false
+            } finally {
+                if (pendingRestore === coroutineContext[Job]) pendingRestore = null
+                onFinished()
+            }
+        }
+    }
+
+    fun resetSession() {
+        restoreImmediately()
+    }
+
+    private fun clearRecordedState() {
+        originalVolume = null
+        lastAppliedVolume = null
+        activeFadeSpanMs = null
+    }
+
+    companion object {
+        const val DEFAULT_FADE_DURATION_MS = 15_000L
+        const val FADE_STEP_INTERVAL_MS = 250L
+        const val VOLUME_RESTORE_DELAY_MS = 250L
+
+        fun effectiveFadeDurationMs(totalDurationMs: Long, requestedFadeMs: Long): Long {
+            if (totalDurationMs <= 0L || requestedFadeMs <= 0L) return 0L
+            return minOf(requestedFadeMs, totalDurationMs / 2L)
+        }
+
+        fun targetVolumeFor(startVolume: Int, minVolume: Int, remainingMs: Long, fadeDurationMs: Long): Int {
+            if (startVolume <= minVolume) return startVolume
+            if (fadeDurationMs <= 0L || remainingMs <= 0L) return minVolume
+            val fraction = remainingMs.coerceIn(0L, fadeDurationMs).toDouble() / fadeDurationMs.toDouble()
+            return (minVolume + ((startVolume - minVolume) * fraction).roundToInt())
+                .coerceIn(minVolume, startVolume)
+        }
+    }
 }
 
 internal fun formatSleepTimerCountdown(remainingMs: Long): String {
