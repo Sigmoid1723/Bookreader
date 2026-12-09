@@ -272,7 +272,11 @@ class PdfSpeechTest {
         val book = fixture("river-survey.pdf")
         val speed = prefs.getFloat("speed", 1f)
         val original = Appearance.load(app)
-        val settings = original.copy(invertPdfColors = false, secondary = Accent.GREEN)
+        val settings = original.copy(
+            invertPdfColors = false,
+            secondary = Accent.GREEN,
+            pdfMode = ReadingMode.CONTINUOUS,
+        )
         settings.save(app)
         val highlightColor = highlightOnWhite(settings)
         prefs.edit().remove(book.id).putFloat("speed", .5f).apply()
@@ -327,8 +331,8 @@ class PdfSpeechTest {
             runBlocking { app.library.books.savePosition(book.id, "1", 1.0 / 3) }
             open(book).use {
                 revealReaderControls(device)
-                tap(By.desc("Read aloud").checked(false))
                 val previous = saved()
+                tap(By.desc("Resume read aloud from Page 3"))
                 await("Did not resume the saved listening page") {
                     ReadAloudService.state.value.status == SpeechStatus.PLAYING && onThirdPage() && saved() != previous
                 }

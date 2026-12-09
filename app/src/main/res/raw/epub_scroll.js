@@ -339,6 +339,28 @@
         return y < scrollY + innerHeight && y + rect.height > scrollY;
     };
 
+    window.bookreaderLocatorVisible = target => {
+        if (!target) return false;
+        const page = pages[target.page];
+        if (!page) return false;
+        if (fixed) {
+            const top = topOf(page);
+            const scale = width / page.width;
+            const bottom = top + page.height * scale;
+            return top < scrollY + innerHeight && bottom > scrollY;
+        }
+        if (!page.tools) return false;
+        if (!target.quote) {
+            const top = topOf(page);
+            const bottom = top + page.height;
+            return top < scrollY + innerHeight && bottom > scrollY;
+        }
+        const rect = page.tools.sentenceRange(target.selector, target.quote, target.before, target.offset)?.getBoundingClientRect();
+        if (!rect?.width) return false;
+        const y = topOf(page) + rect.top;
+        return y < scrollY + innerHeight && y + rect.height > scrollY;
+    };
+
     function finishNavigation(page) {
         if (destination?.page !== page.index) return;
         const target = destination;
@@ -391,7 +413,7 @@
                 if (link) {
                     event.preventDefault();
                     const href = link.getAttribute("href") || link.getAttributeNS("http://www.w3.org/1999/xlink", "href");
-                    try { send("link", {href: new URL(href, doc.baseURI).href}); } catch (_) { /* Invalid link */ }
+                    try { send("link", {href: new URL(href, doc.baseURI).href, origin: visiblePosition()}); } catch (_) { /* Invalid link */ }
                 } else if (doc.getSelection()?.isCollapsed !== false) {
                     send("tap", {page: page.index, hit: page.tools.hit(event.clientX, event.clientY)});
                 }

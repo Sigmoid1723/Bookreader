@@ -220,9 +220,17 @@ internal suspend fun EpubNavigatorFragment.followSentence(
 
 @OptIn(ExperimentalReadiumApi::class)
 internal suspend fun EpubNavigatorFragment.isSpeechVisible(script: String, passage: Locator, offset: Int): Boolean {
-    if (currentLocator.value.href != passage.href) return false
-    val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(passage.text.highlight)
-        .put(passage.text.before.orEmpty()).put(offset)
+    val current = currentLocator.value
+    if (!current.href.removeFragment().isEquivalent(passage.href.removeFragment())) return false
+    val highlight = passage.text.highlight
+    if (highlight.isNullOrEmpty()) {
+        val currentProg = current.locations.progression
+        val savedProg = passage.locations.progression
+        return currentProg == null || savedProg == null || kotlin.math.abs(currentProg - savedProg) < 0.03
+    }
+    val clampedOffset = offset.coerceIn(0, (highlight.length - 1).coerceAtLeast(0))
+    val args = org.json.JSONArray().put(passage.locations["cssSelector"]).put(highlight)
+        .put(passage.text.before.orEmpty()).put(clampedOffset)
     return speechScript(script, "wordVisible.apply(null,$args)", ::evaluateJavascript) == "true"
 }
 

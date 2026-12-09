@@ -77,7 +77,6 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     companion object {
         internal const val ACTION_CLOSE_APP = "com.sigmoid1723.bookreader.CLOSE_APP"
         private const val TIMER_OPTION = "sleep_timer"
-        private const val SLEEP_WORD_OFFSET = "speechSleepWordOffset"
         private const val UTTERANCE_WAKE_TIMEOUT_MS = 30 * 60 * 1000L
         private val previousSentence = SessionCommand(SpeechCommand.PREVIOUS_SENTENCE.name, Bundle.EMPTY)
         private val nextSentence = SessionCommand(SpeechCommand.NEXT_SENTENCE.name, Bundle.EMPTY)
@@ -326,9 +325,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 book.format == "PDF" -> PdfSpeech.locator(book.locator?.toIntOrNull() ?: 1)
                 else -> book.locator?.let { Locator.fromJSON(JSONObject(it)) }
             }
-            val savedOffset = (initial?.locations?.get(SLEEP_WORD_OFFSET) as? Number)?.toInt() ?: 0
+            val savedOffset = initial?.let(SpeechResume::savedWordOffset) ?: 0
             val startPassage = initial?.copyWithLocations(
-                otherLocations = initial.locations.otherLocations - SLEEP_WORD_OFFSET)
+                otherLocations = initial.locations.otherLocations - SpeechResume.SLEEP_WORD_OFFSET)
             val player = factory.createNavigator(this, startPassage, speechPreferences())
                 .getOrElse { error ->
                     if (error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication) {
@@ -392,7 +391,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
             fun savePassage(passage: Locator, offset: Int = 0) {
                 val savedPosition = if (offset > 0) passage.copyWithLocations(
-                    otherLocations = passage.locations.otherLocations + (SLEEP_WORD_OFFSET to offset)) else passage
+                    otherLocations = passage.locations.otherLocations + (SpeechResume.SLEEP_WORD_OFFSET to offset)) else passage
                 if (savedPosition != savedPassage) {
                     prefs.edit().putString(id, savedPosition.toJSON().toString()).apply()
                     savedPassage = savedPosition

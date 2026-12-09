@@ -1,5 +1,8 @@
 package com.sigmoid1723.bookreader
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -88,16 +91,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.preferences.FontFamily as EpubFontFamily
 import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.epub.EpubLayout
 import org.readium.r2.shared.publication.presentation.presentation
+import org.readium.r2.shared.publication.services.locateProgression
+import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.util.Url
 import kotlin.math.roundToInt
 
@@ -118,6 +125,7 @@ class ReaderActivity : FragmentActivity() {
         internal var speechBrowseIdleTimeoutMs = DEFAULT_SPEECH_BROWSE_IDLE_MS
         private const val FULL_SCREEN = "full_screen"
         private const val SWITCHING_READING_MODE = "switching_reading_mode"
+        private const val JUMP_HISTORY = "jump_history"
         private const val PLAYBACK_X = "floating_playback_x"
         private const val PLAYBACK_Y = "floating_playback_y"
     }
@@ -142,6 +150,7 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
+    private lateinit var jumpReturnOverlay: ComposeView
     private lateinit var playbackControls: PlaybackOverlay
     private var playbackPosition = Offset(1f, 1f)
     private var playbackInsets = Insets.NONE
@@ -155,16 +164,23 @@ class ReaderActivity : FragmentActivity() {
     private var pages by mutableIntStateOf(0)
     private var ready by mutableStateOf(false)
     private var fullScreen = true
+    private var headerVisible by mutableStateOf(false)
     private var switchingReadingMode = false
     private var skipInitialSpeechAlignment = false
-    private var speechFollowDeferred = false
+    private var speechFollowDeferred by mutableStateOf(false)
     private var userInteracting = false
     private var forceSpeechAlign = false
     private var browseResumeJob: Job? = null
     private var recenterJob: Job? = null
-    private var latestSpeechStatus = SpeechStatus.IDLE
-    private var latestSpeechPassage: Locator? = null
+    private var latestSpeechStatus by mutableStateOf(SpeechStatus.IDLE)
+    private var latestSpeechPassage by mutableStateOf<Locator?>(null)
     private var latestSpeechWordOffset = 0
+    private var savedListeningBookmarkRaw by mutableStateOf<String?>(null)
+    private var resumeListeningTarget by mutableStateOf<SavedListeningTarget?>(null)
+    private val speechPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        val id = book?.id ?: return@OnSharedPreferenceChangeListener
+        if (key == id || key == null) savedListeningBookmarkRaw = prefs.getString(id, null)
+    }
     private var lastPdfOffsetX = Float.NaN
     private var lastPdfOffsetY = Float.NaN
     private var pendingProgrammaticEpubTarget: Locator? = null
@@ -182,6 +198,15 @@ class ReaderActivity : FragmentActivity() {
     private var bookmarkJump: Job? = null
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
+    private var bookLength by mutableStateOf<BookReadingLength?>(null)
+    private val jumpHistory = JumpHistory()
+    private var preSearchOrigin: JumpOrigin? = null
+    private var searchJumpPushed = false
+    private var scrubFraction by mutableStateOf<Float?>(null)
+    private var settlingScrubFraction by mutableStateOf<Float?>(null)
+    private var awaitingScrubLocator = false
+    private var scrubJob: Job? = null
+    private var settlingScrubJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Navigator fragments require an open publication. Rebuild them from the saved book and locator.
@@ -193,6 +218,7 @@ class ReaderActivity : FragmentActivity() {
         val speechSettings = ReadAloudService.settings(this)
         speechSpeed = SpeechSpeed.sanitize(speechSettings.getFloat("speed", SpeechSpeed.DEFAULT))
         playbackPosition = Offset(speechSettings.getFloat(PLAYBACK_X, 1f), speechSettings.getFloat(PLAYBACK_Y, 1f))
+        speechSettings.registerOnSharedPreferenceChangeListener(speechPrefsListener)
         header = ComposeView(this).apply {
             isClickable = true
             setContent { BookreaderTheme(appearance) { Header() } }
@@ -200,6 +226,9 @@ class ReaderActivity : FragmentActivity() {
         footer = ComposeView(this).apply {
             isClickable = true
             setContent { BookreaderTheme(appearance) { ReadingFooter() } }
+        }
+        jumpReturnOverlay = ComposeView(this).apply {
+            setContent { BookreaderTheme(appearance) { JumpReturnBar() } }
         }
         playbackControls = PlaybackOverlay().apply {
             isVisible = false
@@ -214,8 +243,13 @@ class ReaderActivity : FragmentActivity() {
         root.addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         root.addView(playbackControls, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(
+            jumpReturnOverlay,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL),
+        )
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
         playbackControls.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
+        footer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeJumpReturnOverlay() }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar()
@@ -226,12 +260,14 @@ class ReaderActivity : FragmentActivity() {
             playbackInsets = bars
             placePlaybackButton()
             footer.setPadding(bars.left, 0, bars.right, bars.bottom)
+            placeJumpReturnOverlay()
             insets
         }
         fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
         setContentView(root)
         applyAppearance(Appearance.load(this))
         skipInitialSpeechAlignment = savedInstanceState?.getBoolean(SWITCHING_READING_MODE) == true
+        jumpHistory.restoreFromJson(savedInstanceState?.getString(JUMP_HISTORY))
         val bookId = intent.getStringExtra(BOOK_ID)
         updateFullScreen(savedInstanceState?.getBoolean(FULL_SCREEN, true) ?: (bookId != SAMPLE_BOOK_ID))
 
@@ -241,6 +277,7 @@ class ReaderActivity : FragmentActivity() {
                 val selected = if (bookId == SAMPLE_BOOK_ID) library.openSample() else bookId?.let { library.books.find(it) }
                     ?: throw IllegalStateException("This book is unavailable.")
                 book = selected
+                savedListeningBookmarkRaw = ReadAloudService.settings(this@ReaderActivity).getString(selected.id, null)
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ReadAloudService.selectBook(this@ReaderActivity, selected)
                 title = selected.title
                 if (selected.format != "PDF") {
@@ -265,6 +302,7 @@ class ReaderActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(FULL_SCREEN, fullScreen)
         outState.putBoolean(SWITCHING_READING_MODE, switchingReadingMode)
+        outState.putString(JUMP_HISTORY, jumpHistory.toJsonString())
     }
 
     private fun onPageTap() {
@@ -281,6 +319,7 @@ class ReaderActivity : FragmentActivity() {
     private fun updateFullScreen(enabled: Boolean) {
         if (enabled && searchActive) closeSearch()
         fullScreen = enabled
+        headerVisible = !enabled
         updateReaderBackground()
         if (!enabled && !header.isVisible && animatorsEnabled()) {
             for (bar in listOf(header, footer)) {
@@ -291,6 +330,7 @@ class ReaderActivity : FragmentActivity() {
         header.isVisible = !enabled
         footer.isVisible = !enabled
         playbackControls.isVisible = enabled && ready && listening
+        placeJumpReturnOverlay()
         fullScreenBack.isEnabled = enabled
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
@@ -329,7 +369,10 @@ class ReaderActivity : FragmentActivity() {
 
     override fun onResumeFragments() {
         super.onResumeFragments()
-        book?.let { ReadAloudService.selectBook(this, it) }
+        book?.let {
+            savedListeningBookmarkRaw = ReadAloudService.settings(this).getString(it.id, null)
+            ReadAloudService.selectBook(this, it)
+        }
         attachReader()
     }
 
@@ -376,6 +419,11 @@ class ReaderActivity : FragmentActivity() {
                 }
                 .linkHandler { event ->
                     viewer.removeCallbacks(pageTap)
+                    val dest = event.link?.destPageIdx
+                    if (dest != null && dest + 1 != page) {
+                        recordJumpOrigin()
+                        onUserBrowsed()
+                    }
                     links.handleLinkEvent(event)
                 }
                 .onLoad { count -> pages = count; readerReady(selected) }
@@ -398,6 +446,7 @@ class ReaderActivity : FragmentActivity() {
                     val previousPage = page
                     pages = count
                     page = index + 1
+                    clearSettlingScrub()
                     viewer.contentDescription = "PDF page $page of $count"
                     if (ready && !viewer.programmaticMove && page != previousPage) onUserBrowsed()
                     if (count > 0) save(selected, page.toString(), page.toDouble() / count)
@@ -428,12 +477,21 @@ class ReaderActivity : FragmentActivity() {
                     onTap = { locator -> handleTap { locator } },
                     onReady = { if (!isDestroyed) readerReady(selected) },
                     onUserScroll = ::onUserBrowsed,
+                    onInternalLink = { origin ->
+                        val anchor = origin ?: readingLocation
+                        if (anchor != null) {
+                            recordJumpOrigin(jumpOriginForLocator(opened, anchor, fixedLayout))
+                        }
+                    },
                 )
                 epubScroll = reader
                 container.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 positionJob = lifecycleScope.launch {
                     reader.currentLocator.collect { locator ->
                         if (locator != null) {
+                            if (fixedLayout || locator.locations.progression != null) {
+                                clearSettlingScrub()
+                            }
                             readingLocation = locator
                             readingProgress = locator.locations.totalProgression
                             library.books.savePosition(selected.id, locator.toJSON().toString(), readingProgress)
@@ -457,8 +515,38 @@ class ReaderActivity : FragmentActivity() {
                     addFontFace { addSource(font.asset, true) }
                 }
             }
+            val epubListener = object : EpubNavigatorFragment.Listener {
+                override fun shouldFollowInternalLink(
+                    link: Link,
+                    context: HyperlinkNavigator.LinkContext?,
+                ): Boolean {
+                    val current = epub?.currentLocator?.value ?: readingLocation
+                    if (current != null) {
+                        val targetHref = link.url().removeFragment()
+                        val hasFragment = link.url().toString().substringAfter('#', "").isNotEmpty()
+                        if (!current.href.removeFragment().isEquivalent(targetHref) || hasFragment) {
+                            recordJumpOrigin(jumpOriginForLocator(opened, current, fixedLayout))
+                        }
+                    }
+                    onUserBrowsed()
+                    return true
+                }
+
+                override fun onExternalLinkActivated(url: AbsoluteUrl) {
+                    val uri = Uri.parse(url.toString())
+                    if (uri.scheme == "http" || uri.scheme == "https") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                        } catch (_: ActivityNotFoundException) {
+                            // No browser available for external links.
+                        }
+                    }
+                }
+            }
             val factory = EpubNavigatorFactory(opened).createFragmentFactory(
-                navigatorInitial, initialPreferences = appearance.preferences(resources.configuration, fixedLayout),
+                navigatorInitial,
+                initialPreferences = appearance.preferences(resources.configuration, fixedLayout),
+                listener = epubListener,
                 configuration = navigatorConfig,
             )
             val fragment = factory.instantiate(classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
@@ -489,6 +577,10 @@ class ReaderActivity : FragmentActivity() {
                             library.books.savePosition(selected.id, savedPosition, progress)
                         }
                     } else {
+                        if (awaitingScrubLocator) {
+                            awaitingScrubLocator = false
+                            clearSettlingScrub()
+                        }
                         if (previousLocation != null && previousLocation != locator && !consumeProgrammaticEpubNavigation(locator)) {
                             onUserBrowsed()
                         }
@@ -515,6 +607,17 @@ class ReaderActivity : FragmentActivity() {
         }
         val openedAt = System.currentTimeMillis()
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
+        lifecycleScope.launch {
+            val measured = if (selected.format == "PDF") {
+                ListeningEstimate.measurePdf(this@ReaderActivity, library, selected)
+            } else {
+                publication?.let { ListeningEstimate.measure(this@ReaderActivity, library, selected, it) }
+            }
+            if (!isDestroyed && book?.id == selected.id) {
+                bookLength = measured
+            }
+        }
+        placeJumpReturnOverlay()
     }
 
     private fun currentTopInset(): Int =
@@ -1039,6 +1142,9 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun closeSearch() {
+        val wasSearchJumpPushed = searchJumpPushed
+        searchJumpPushed = false
+        preSearchOrigin = null
         speechPageSession++
         pdfSearchJump?.cancel()
         searchMatch = null
@@ -1051,6 +1157,7 @@ class ReaderActivity : FragmentActivity() {
         val selected = book ?: return
         val passage = state.passage ?: return
         if (!state.isListeningTo(selected)) return
+        if (wasSearchJumpPushed) jumpHistory.pop()
         latestSpeechStatus = state.status
         latestSpeechPassage = passage
         latestSpeechWordOffset = state.wordOffset
@@ -1158,10 +1265,19 @@ class ReaderActivity : FragmentActivity() {
         bookmarkJump?.cancel()
         onUserBrowsed()
         if (pdf != null) {
-            bookmark.locator.toIntOrNull()?.takeIf { it in 1..pages }?.let { pdf?.jumpTo(it - 1, false) }
+            bookmark.locator.toIntOrNull()?.takeIf { it in 1..pages }?.let { targetPage ->
+                if (targetPage != page) recordJumpOrigin()
+                pdf?.jumpTo(targetPage - 1, false)
+            }
             return
         }
         val target = Locator.fromJSON(JSONObject(bookmark.locator)) ?: return
+        captureCurrentJumpOrigin()?.let { origin ->
+            val destination = JumpOrigin(locatorJson = target.toJSON().toString(), label = bookmark.label)
+            if (!JumpHistory.isSameSpot(origin, destination)) {
+                recordJumpOrigin(origin)
+            }
+        }
         epubScroll?.go(target)
         epub?.let { navigator ->
             bookmarkJump = lifecycleScope.launch { navigator.goToBookmark(speechScript, target) }
@@ -1229,6 +1345,8 @@ class ReaderActivity : FragmentActivity() {
                         IconButton(onClick = {
                             tapJob?.cancel()
                             clearBrowseDeferral()
+                            preSearchOrigin = captureCurrentJumpOrigin()
+                            searchJumpPushed = false
                             searchActive = true
                             finding = true
                         }) {
@@ -1256,6 +1374,14 @@ class ReaderActivity : FragmentActivity() {
                         else searchPdf(this@ReaderActivity, library.file(selected), query)
                     },
                     openMatch = { match ->
+                        if (!searchJumpPushed) {
+                            val origin = preSearchOrigin ?: captureCurrentJumpOrigin()
+                            val samePdfPage = origin?.pdfPage != null && match.pdfMatch?.page == origin.pdfPage
+                            if (origin != null && !samePdfPage) {
+                                recordJumpOrigin(origin)
+                                searchJumpPushed = true
+                            }
+                        }
                         searchSelection++
                         searchMatch = match
                         pdfMatchRects = emptyList()
@@ -1289,6 +1415,33 @@ class ReaderActivity : FragmentActivity() {
         val countdown = rememberSleepTimerCountdown(if (speech.bookId == selected.id) speech.sleepTimerDeadlineMs else null)
         val colors = MaterialTheme.colorScheme
         val chipShape = RoundedCornerShape(8.dp)
+        LaunchedEffect(selected.id, savedListeningBookmarkRaw, enabled, ready, headerVisible, page, pages, readingLocation) {
+            if (!ready || enabled || savedListeningBookmarkRaw == null) {
+                resumeListeningTarget = null
+                return@LaunchedEffect
+            }
+            if (!headerVisible) return@LaunchedEffect
+            val saved = SpeechResume.parseSavedLocator(savedListeningBookmarkRaw) ?: run {
+                resumeListeningTarget = null
+                return@LaunchedEffect
+            }
+            if (selected.format == "PDF" && !SpeechResume.isPdfBookmarkReachable(saved, pages)) {
+                resumeListeningTarget = null
+                return@LaunchedEffect
+            }
+            val currentVisible = if (selected.format != "PDF" && epubScroll != null) {
+                epubScroll?.visiblePassage()
+            } else null
+            val onCurrentPage = isSavedBookmarkOnCurrentPage(selected, saved, currentVisible)
+            resumeListeningTarget = if (onCurrentPage) {
+                null
+            } else {
+                val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+                val current = currentVisible ?: epub?.currentLocator?.value ?: epubScroll?.currentLocator?.value ?: readingLocation
+                val label = SpeechResume.locationLabel(publication, saved, current, fixed, pages)
+                SavedListeningTarget(saved, label)
+            }
+        }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 44.dp),
@@ -1375,6 +1528,11 @@ class ReaderActivity : FragmentActivity() {
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
+        }
+        if (!enabled) {
+            resumeListeningTarget?.let { target ->
+                ResumeListeningChip(target) { resumeSavedNarration(selected, status) }
+            }
         }
         if (enabled && timer != SleepTimer.OFF) {
             var timerOpen by remember { mutableStateOf(false) }
@@ -1954,6 +2112,31 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private suspend fun isSavedBookmarkOnCurrentPage(
+        selected: Book,
+        saved: Locator,
+        currentOverride: Locator? = null,
+    ): Boolean {
+        if (selected.format == "PDF") {
+            return SpeechResume.isPdfBookmarkOnPage(saved, page, pages)
+        }
+        val opened = publication ?: return false
+        val fixed = opened.metadata.presentation.layout == EpubLayout.FIXED
+        if (fixed) {
+            val current = currentOverride ?: epub?.currentLocator?.value ?: epubScroll?.currentLocator?.value ?: readingLocation
+            return SpeechResume.isSameResource(saved, current)
+        }
+        val offset = SpeechResume.savedWordOffset(saved)
+        return when {
+            epub != null -> {
+                val current = currentOverride ?: epub?.currentLocator?.value ?: readingLocation
+                SpeechResume.isSameResource(saved, current) && epub?.isSpeechVisible(speechScript, saved, offset) == true
+            }
+            epubScroll != null -> epubScroll?.isPassageVisible(saved, offset) == true
+            else -> false
+        }
+    }
+
     private fun startNarration(selected: Book) {
         tapJob?.cancel()
         clearBrowseDeferral()
@@ -1961,10 +2144,40 @@ class ReaderActivity : FragmentActivity() {
         updateFullScreen(true)
         tapJob = lifecycleScope.launch {
             val prefs = ReadAloudService.settings(this@ReaderActivity)
-            val start = if (prefs.contains(selected.id)) null else
-                epub?.visiblePassage() ?: epubScroll?.visiblePassage() ?: PdfSpeech.locator(page)
-            ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
+            val saved = SpeechResume.parseSavedLocator(prefs.getString(selected.id, null))
+            val currentVisible = if (selected.format != "PDF") {
+                val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+                epub?.let { if (fixed) it.visiblePassage() else it.readingAnchor(speechScript) }
+                    ?: epubScroll?.visiblePassage()
+            } else null
+            val onCurrentPage = saved != null && isSavedBookmarkOnCurrentPage(selected, saved, currentVisible)
+            if (onCurrentPage) {
+                val active = ReadAloudService.state.value
+                val command = if (active.bookId == selected.id && active.status == SpeechStatus.READY) {
+                    SpeechCommand.PLAY
+                } else {
+                    SpeechCommand.START
+                }
+                ReadAloudService.send(this@ReaderActivity, selected.id, command, null)
+            } else {
+                val start = currentVisible ?: PdfSpeech.locator(page)
+                ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.START, start)
+            }
         }
+    }
+
+    private fun resumeSavedNarration(selected: Book, status: SpeechStatus) {
+        tapJob?.cancel()
+        clearBrowseDeferral()
+        forceSpeechAlign = true
+        updateFullScreen(true)
+        val active = ReadAloudService.state.value
+        val command = if (active.bookId == selected.id && status == SpeechStatus.READY) {
+            SpeechCommand.PLAY
+        } else {
+            SpeechCommand.START
+        }
+        ReadAloudService.send(this, selected.id, command, null)
     }
 
     private fun stopNarration(selected: Book) {
@@ -1996,6 +2209,184 @@ class ReaderActivity : FragmentActivity() {
     private fun speedLabel(speed: Float): String = SpeechSpeed.format(speed)
 
     @Composable
+    private fun JumpReturnBar() {
+        val origin = jumpHistory.current
+        if (ready && !finding && listening && speechFollowDeferred && !searchActive && latestSpeechPassage != null) {
+            Box(Modifier.padding(bottom = 2.dp)) {
+                BackToPlayingPill(paused = latestSpeechStatus == SpeechStatus.PAUSED) {
+                    clearBrowseDeferral()
+                    recenterOnSpeech(animate = animatorsEnabled())
+                }
+            }
+        } else if (ready && !finding && origin != null) {
+            Box(Modifier.padding(bottom = 2.dp)) {
+                JumpReturnPill(
+                    label = origin.label,
+                    onReturn = ::returnToPreviousLocation,
+                    onDismiss = { jumpHistory.clear() },
+                )
+            }
+        }
+    }
+
+    private fun placeJumpReturnOverlay() {
+        if (!::jumpReturnOverlay.isInitialized) return
+        val params = jumpReturnOverlay.layoutParams as? FrameLayout.LayoutParams ?: return
+        val density = resources.displayMetrics.density
+        val bottomMargin = if (!fullScreen && footer.isVisible && footer.height > 0) {
+            footer.height + (8f * density).roundToInt()
+        } else {
+            playbackInsets.bottom + (12f * density).roundToInt()
+        }
+        if (params.bottomMargin != bottomMargin ||
+            params.leftMargin != playbackInsets.left ||
+            params.rightMargin != playbackInsets.right
+        ) {
+            params.bottomMargin = bottomMargin
+            params.leftMargin = playbackInsets.left
+            params.rightMargin = playbackInsets.right
+            jumpReturnOverlay.layoutParams = params
+        }
+    }
+
+    private fun jumpOriginForLocator(opened: Publication, locator: Locator, fixedLayout: Boolean): JumpOrigin =
+        JumpOrigin(
+            locatorJson = locator.toJSON().toString(),
+            label = chapterTitleForLocator(opened, locator, fixedLayout),
+            progress = readingProgress ?: locator.locations.totalProgression,
+        )
+
+    private fun captureCurrentJumpOrigin(): JumpOrigin? {
+        if (pages > 0) {
+            return JumpOrigin(
+                pdfPage = page,
+                label = "Page $page",
+                progress = ReaderScrubberMath.pdfProgressForPage(page, pages),
+            )
+        }
+        val opened = publication ?: return null
+        val current = epub?.currentLocator?.value ?: epubScroll?.currentLocator?.value ?: readingLocation ?: return null
+        val fixed = opened.metadata.presentation.layout == EpubLayout.FIXED
+        return jumpOriginForLocator(opened, current, fixed)
+    }
+
+    private fun recordJumpOrigin(origin: JumpOrigin? = captureCurrentJumpOrigin()) {
+        if (origin != null) jumpHistory.push(origin)
+    }
+
+    private fun returnToPreviousLocation() {
+        val origin = jumpHistory.pop() ?: return
+        if (searchActive) {
+            speechPageSession++
+            pdfSearchJump?.cancel()
+            searchMatch = null
+            pdfMatchRects = emptyList()
+            pdf?.invalidate()
+            finding = false
+            searchActive = false
+            searchJumpPushed = false
+            preSearchOrigin = null
+            epubScroll?.showSearch(false, null)
+        }
+        scrubJob?.cancel()
+        scrubFraction = null
+        awaitingScrubLocator = false
+        clearSettlingScrub()
+        bookmarkJump?.cancel()
+        onUserBrowsed()
+        if (origin.pdfPage != null) {
+            pdf?.jumpTo((origin.pdfPage - 1).coerceIn(0, (pages - 1).coerceAtLeast(0)), false)
+            return
+        }
+        val target = origin.locatorJson?.let {
+            runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull()
+        } ?: return
+        epubScroll?.go(target)
+        epub?.let { navigator ->
+            val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+            if (!fixed && target.locations["bookmarkOffset"] != null) {
+                bookmarkJump = lifecycleScope.launch { navigator.goToBookmark(speechScript, target) }
+            } else {
+                navigator.go(target.copy(text = Locator.Text()), animated = false)
+            }
+        }
+    }
+
+    private fun startSettlingScrub(targetFraction: Float, timeoutMs: Long = 1_200L) {
+        settlingScrubFraction = targetFraction
+        settlingScrubJob?.cancel()
+        settlingScrubJob = lifecycleScope.launch {
+            delay(timeoutMs)
+            settlingScrubFraction = null
+            awaitingScrubLocator = false
+        }
+    }
+
+    private fun clearSettlingScrub() {
+        settlingScrubJob?.cancel()
+        settlingScrubJob = null
+        settlingScrubFraction = null
+        awaitingScrubLocator = false
+    }
+
+    private fun commitScrub(targetValue: Float) {
+        val value = targetValue.coerceIn(0f, 1f)
+        scrubFraction = null
+        if (pages > 0) {
+            val targetPage = ReaderScrubberMath.pdfPageForSlider(value, pages)
+            if (targetPage == page) return
+            recordJumpOrigin()
+            startSettlingScrub(value)
+            onUserBrowsed()
+            pdf?.jumpTo(targetPage - 1, false)
+            return
+        }
+        val opened = publication ?: return
+        val spine = opened.readingOrder
+        if (spine.isEmpty()) return
+        val fixed = opened.metadata.presentation.layout == EpubLayout.FIXED
+        if (fixed) {
+            val targetIndex = ReaderScrubberMath.fixedPageIndexForSlider(value, spine.size)
+            val currentIndex = readingLocation?.href?.let { href ->
+                spine.indexOfFirst { it.url().removeFragment().isEquivalent(href.removeFragment()) }
+            } ?: -1
+            if (targetIndex == currentIndex) return
+            val targetLocator = opened.locatorFromLink(spine[targetIndex]) ?: return
+            recordJumpOrigin()
+            startSettlingScrub(value)
+            onUserBrowsed()
+            epubScroll?.go(targetLocator)
+            epub?.go(targetLocator, animated = false)
+            return
+        }
+        val currentFraction = (readingProgress ?: 0.0).coerceIn(0.0, 1.0)
+        if (kotlin.math.abs(value - currentFraction) < 0.015) return
+        recordJumpOrigin()
+        startSettlingScrub(value)
+        onUserBrowsed()
+        val scrollReader = epubScroll
+        if (scrollReader != null) {
+            val (index, prog) = ReaderScrubberMath.continuousSectionForFraction(value.toDouble(), spine.size)
+            val base = opened.locatorFromLink(spine[index]) ?: return
+            val target = base.copy(locations = base.locations.copy(progression = prog, totalProgression = value.toDouble()))
+            scrollReader.go(target)
+        } else {
+            val navigator = epub ?: return
+            scrubJob?.cancel()
+            scrubJob = lifecycleScope.launch {
+                val located = opened.locateProgression(value.toDouble())
+                    ?: fallbackReflowableLocator(opened, bookLength, value.toDouble())
+                if (located != null) {
+                    awaitingScrubLocator = true
+                    navigator.go(located, animated = false)
+                } else {
+                    clearSettlingScrub()
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun ReadingFooter() {
         val colors = MaterialTheme.colorScheme
         var jumping by remember { mutableStateOf(false) }
@@ -2022,8 +2413,11 @@ class ReaderActivity : FragmentActivity() {
                         enabled = target != null,
                         shape = RoundedCornerShape(10.dp),
                         onClick = {
-                            onUserBrowsed()
-                            target?.let { pdf?.jumpTo(it - 1, false) }
+                            target?.let {
+                                if (it != page) recordJumpOrigin()
+                                onUserBrowsed()
+                                pdf?.jumpTo(it - 1, false)
+                            }
                             jumping = false
                         },
                     ) { Text("Go") }
@@ -2035,20 +2429,68 @@ class ReaderActivity : FragmentActivity() {
         }
         val opened = publication
         val fragment = epub
-        val fraction = if (pages > 0) page.toDouble() / pages else readingProgress
+        val fixedLayout = opened?.metadata?.presentation?.layout == EpubLayout.FIXED
+        val continuous = epubScroll != null
+        val rawFraction = if (pages > 0) page.toDouble() / pages else readingProgress
+        val isScrubbing = scrubFraction != null
+        val activeScrub = scrubFraction ?: settlingScrubFraction
+        val sliderValue = when {
+            activeScrub != null -> activeScrub
+            pages > 0 -> ReaderScrubberMath.pdfSliderValue(page, pages)
+            fixedLayout && opened.readingOrder.isNotEmpty() -> {
+                val index = readingLocation?.href?.let { href ->
+                    opened.readingOrder.indexOfFirst { it.url().removeFragment().isEquivalent(href.removeFragment()) }
+                }?.coerceAtLeast(0) ?: 0
+                ReaderScrubberMath.fixedSliderValue(index, opened.readingOrder.size)
+            }
+            else -> (rawFraction ?: 0.0).toFloat().coerceIn(0f, 1f)
+        }
+        val displayFraction = when {
+            activeScrub != null && pages > 0 ->
+                ReaderScrubberMath.pdfProgressForPage(ReaderScrubberMath.pdfPageForSlider(activeScrub, pages), pages)
+            activeScrub != null && fixedLayout && opened.readingOrder.isNotEmpty() ->
+                (ReaderScrubberMath.fixedPageIndexForSlider(activeScrub, opened.readingOrder.size) + 1.0) / opened.readingOrder.size
+            activeScrub != null -> activeScrub.toDouble()
+            else -> rawFraction
+        }
+        val effectiveSpeed = if (listening) speechSpeed.toDouble() else 1.0
+        val completedUnits = if (activeScrub != null) {
+            ReaderScrubberMath.completedUnitsForScrub(
+                bookLength, activeScrub.toDouble(), pages, continuous, fixedLayout, opened?.readingOrder?.size ?: 0,
+            )
+        } else {
+            ReaderScrubberMath.completedUnitsForLocation(
+                bookLength, opened, readingLocation, readingProgress, page, pages,
+            )
+        }
+        val remainingLabel = ReaderScrubberMath.estimatedRemaining(bookLength, completedUnits, effectiveSpeed)
+        val canScrub = ready && (pages > 1 || (opened != null && (!fixedLayout || opened.readingOrder.size > 1) && opened.readingOrder.isNotEmpty()))
+        val previewLabel = if (isScrubbing) {
+            previewLabelForFraction(opened, activeScrub!!.toDouble(), pages, continuous, fixedLayout, bookLength)
+        } else null
+        val displayPercent = ((displayFraction ?: 0.0) * 100).roundToInt().coerceIn(0, 100)
+        val stateLabel = if (remainingLabel != null) "$displayPercent% read, $remainingLabel" else "$displayPercent% read"
+
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
-            if (fraction != null) {
-                LinearProgressIndicator(
-                    progress = { fraction.toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
-                    color = colors.primary,
-                    trackColor = colors.surfaceContainerHighest,
-                    drawStopIndicator = {},
+            if (displayFraction != null) {
+                ReaderProgressScrubber(
+                    value = sliderValue,
+                    enabled = canScrub,
+                    scrubbing = isScrubbing,
+                    previewLabel = previewLabel,
+                    previewPercent = displayPercent,
+                    previewRemaining = remainingLabel,
+                    stateLabel = stateLabel,
+                    onValueChange = { if (canScrub) scrubFraction = it.coerceIn(0f, 1f) },
+                    onValueChangeFinished = {
+                        val target = scrubFraction ?: return@ReaderProgressScrubber
+                        commitScrub(target)
+                    },
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -2070,6 +2512,16 @@ class ReaderActivity : FragmentActivity() {
                     }
                 } else if (ready && opened != null) {
                     ChaptersButton(opened, readingLocation) { link ->
+                        val current = fragment?.currentLocator?.value ?: epubScroll?.currentLocator?.value ?: readingLocation
+                        val targetHref = link.url().removeFragment()
+                        val hasFragment = link.url().toString().substringAfter('#', "").isNotEmpty()
+                        val alreadyAtStart = current != null &&
+                            current.href.removeFragment().isEquivalent(targetHref) &&
+                            !hasFragment &&
+                            (current.locations.progression ?: 0.0) < 0.02
+                        if (current != null && !alreadyAtStart) {
+                            recordJumpOrigin(jumpOriginForLocator(opened, current, fixedLayout))
+                        }
                         onUserBrowsed()
                         if (fragment != null) fragment.go(link) else epubScroll?.go(link)
                     }
@@ -2084,18 +2536,30 @@ class ReaderActivity : FragmentActivity() {
                         showReadingMode = true,
                     )
                 }
-                fraction?.let {
-                    Text(
-                        "${(it * 100).roundToInt()}% read",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                displayFraction?.let {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            "${(it * 100).roundToInt()}% read",
+                            color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        if (remainingLabel != null) {
+                            Text(
+                                remainingLabel,
+                                modifier = Modifier.semantics { contentDescription = "Estimated time remaining: $remainingLabel" },
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
     override fun onDestroy() {
+        ReadAloudService.settings(this).unregisterOnSharedPreferenceChangeListener(speechPrefsListener)
         pdf?.recycle()
         epubScroll?.let {
             container.removeView(it)

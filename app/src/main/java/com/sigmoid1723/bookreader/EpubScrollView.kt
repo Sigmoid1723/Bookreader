@@ -42,6 +42,7 @@ internal class EpubScrollView(
     private val onTap: (Locator?) -> Unit,
     private val onReady: () -> Unit,
     private val onUserScroll: () -> Unit = {},
+    private val onInternalLink: (Locator?) -> Unit = {},
 ) : WebView(context) {
     private companion object {
         const val ORIGIN = "https://bookreader.invalid"
@@ -183,6 +184,24 @@ internal class EpubScrollView(
 
     suspend fun isSpeechVisible(): Boolean = evaluateSpeechJavascript("window.bookreaderSpeechVisible?.()") == "true"
 
+    suspend fun isPassageVisible(passage: Locator, offset: Int = 0): Boolean {
+        val index = indexOf(passage.href)
+        if (index < 0) return false
+        if (fixedLayout) {
+            return currentLocator.value?.href?.removeFragment()
+                ?.isEquivalent(passage.href.removeFragment()) == true
+        }
+        val highlight = passage.text.highlight
+        val clampedOffset = if (highlight.isNullOrEmpty()) 0 else offset.coerceIn(0, (highlight.length - 1).coerceAtLeast(0))
+        val payload = JSONObject()
+            .put("page", index)
+            .put("selector", passage.locations["cssSelector"])
+            .put("quote", highlight)
+            .put("before", passage.text.before.orEmpty())
+            .put("offset", clampedOffset)
+        return evaluateSpeechJavascript("window.bookreaderLocatorVisible?.($payload)") == "true"
+    }
+
     fun release() {
         channel?.close()
         channel = null
@@ -203,14 +222,24 @@ internal class EpubScrollView(
             "tap" -> onTap(locatorAt(page)?.let { locator ->
                 sentenceAtHit(publication, locator, message.optJSONObject("hit"))
             })
-            "link" -> openLink(Uri.parse(message.optString("href")))
+            "link" -> openLink(
+                Uri.parse(message.optString("href")),
+                message.optJSONObject("origin")?.let(::locatorFromPosition) ?: position.value,
+            )
             "userScroll" -> onUserScroll()
         }
     }
 
-    private fun openLink(uri: Uri) {
+    private fun openLink(uri: Uri, origin: Locator?) {
         val index = indexOf(bookHref(uri))
         if (index >= 0) {
+            val currentHref = (origin ?: position.value)?.href
+            val targetHref = spine.getOrNull(index)?.url()
+            val sameResource = currentHref != null && targetHref != null &&
+                currentHref.removeFragment().isEquivalent(targetHref.removeFragment())
+            if (!sameResource || !uri.fragment.isNullOrEmpty()) {
+                onInternalLink(origin)
+            }
             onUserScroll()
             go(index, JSONObject().put("page", index).put("fragment", uri.fragment))
         } else if (uri.scheme in listOf("https", "http") && uri.host != Uri.parse(ORIGIN).host) {

@@ -1727,15 +1727,24 @@ class EpubFeaturesTest {
                 revealReaderControls(device)
                 control(By.desc("Read aloud")).click()
                 await("Narration did not stop") { ReadAloudService.state.value.status == SpeechStatus.IDLE }
-                assertFalse(device.hasObject(By.text("Resume")))
+                assertFalse(device.hasObject(By.descStartsWith("Resume read aloud")))
                 val bookmark = requireNotNull(Locator.fromJSON(JSONObject(requireNotNull(prefs.getString(book.id, null)))))
                 tap("Chapters")
-                tap("Departure")
-                visibleContent(scene, readerContent(mode, """
-                    return document.location.pathname.endsWith('/start.xhtml') && frameTop === 0;
-                """))
-                control(By.desc("Read aloud")).click()
-                await("The switch did not resume the saved sentence from a different chapter") {
+                if (mode == ReadingMode.CONTINUOUS) {
+                    tap("East wharf")
+                    visibleContent(scene, readerContent(mode, """
+                        const berth18 = document.getElementById('berth18');
+                        return document.location.pathname.endsWith('/quay.xhtml') &&
+                            berth18 && frameTop + berth18.getBoundingClientRect().top < innerHeight;
+                    """))
+                } else {
+                    tap("Departure")
+                    visibleContent(scene, readerContent(mode, """
+                        return document.location.pathname.endsWith('/start.xhtml') && frameTop === 0;
+                    """))
+                }
+                control(By.descStartsWith("Resume read aloud from The quay")).click()
+                await("Resume did not return to the saved sentence") {
                     val passage = ReadAloudService.state.value.passage
                     passage?.href == bookmark.href && passage?.text?.highlight == bookmark.text.highlight
                 }

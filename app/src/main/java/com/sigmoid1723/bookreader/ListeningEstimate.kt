@@ -71,24 +71,35 @@ internal object ListeningEstimate {
     )
     private val skippedTags = setOf("head", "script", "style", "title", "svg", "noscript")
 
+    suspend fun measurePdf(
+        context: Context,
+        library: Library,
+        book: Book,
+    ): BookReadingLength? {
+        synchronized(cache) { cache.get(book.id) }?.let { return it }
+        val measured = withContext(Dispatchers.IO) {
+            val lengths = runCatching { PdfSpeech.embeddedPageLengths(context, library.file(book)) }.getOrNull()
+                ?: return@withContext null
+            BookReadingLength(lengths)
+        } ?: return null
+        synchronized(cache) { cache.put(book.id, measured) }
+        return measured
+    }
+
     suspend fun measure(
         context: Context,
         library: Library,
         book: Book,
         publication: Publication,
     ): BookReadingLength? {
+        if (book.format == "PDF") return measurePdf(context, library, book)
         synchronized(cache) { cache.get(book.id) }?.let { return it }
         val measured = withContext(Dispatchers.IO) {
-            val lengths = if (book.format == "PDF") {
-                runCatching { PdfSpeech.embeddedPageLengths(context, library.file(book)) }.getOrNull()
-                    ?: return@withContext null
-            } else {
-                DoubleArray(publication.readingOrder.size) { index ->
-                    currentCoroutineContext().ensureActive()
-                    val link = publication.readingOrder[index]
-                    val bytes = publication.get(link)?.read()?.getOrNull() ?: return@DoubleArray 0.0
-                    countHtmlUnits(bytes.decodeToString())
-                }
+            val lengths = DoubleArray(publication.readingOrder.size) { index ->
+                currentCoroutineContext().ensureActive()
+                val link = publication.readingOrder[index]
+                val bytes = publication.get(link)?.read()?.getOrNull() ?: return@DoubleArray 0.0
+                countHtmlUnits(bytes.decodeToString())
             }
             BookReadingLength(lengths)
         } ?: return null
