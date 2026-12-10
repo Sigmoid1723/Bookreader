@@ -47,6 +47,7 @@ data class Book(
     @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
     val lastReadAt: Long? = null,
     @ColumnInfo(defaultValue = "1") val imported: Boolean = true,
+    val readingStatus: String? = null,
 )
 
 data class BookRemoval(val id: String, val removed: Boolean = true)
@@ -85,17 +86,62 @@ interface BookDao {
     @Update(entity = Book::class)
     suspend fun removeFromShelf(books: List<BookRemoval>)
 
-    @Query("UPDATE books SET lastReadAt = :time WHERE id = :id AND removed = 0")
+    @Query("""
+        UPDATE books
+        SET lastReadAt = :time,
+            readingStatus = CASE WHEN readingStatus = 'UNREAD' THEN NULL ELSE readingStatus END
+        WHERE id = :id AND removed = 0
+    """)
     suspend fun markRead(id: String, time: Long)
 
     @Query("UPDATE books SET starred = :starred WHERE id = :id AND removed = 0")
     suspend fun setStarred(id: String, starred: Boolean)
 
+    @Query("UPDATE books SET title = :title, author = :author WHERE id = :id AND removed = 0")
+    suspend fun updateMetadata(id: String, title: String, author: String)
+
+    @Query("UPDATE books SET readingStatus = :status WHERE id = :id AND removed = 0")
+    suspend fun setReadingStatus(id: String, status: String?)
+
     @Query("UPDATE books SET removed = 0, added = :added, imported = :imported WHERE id = :id")
     suspend fun restoreToShelf(id: String, added: Long, imported: Boolean)
 
-    @Query("UPDATE books SET locator = :locator, progress = :progress WHERE id = :id")
+    @Query("""
+        UPDATE books
+        SET locator = :locator,
+            progress = :progress,
+            readingStatus = CASE
+                WHEN readingStatus = 'UNREAD' THEN NULL
+                WHEN readingStatus = 'FINISHED' AND :progress IS NOT NULL AND :progress >= 0.995 THEN NULL
+                ELSE readingStatus
+            END
+        WHERE id = :id
+    """)
     suspend fun savePosition(id: String, locator: String, progress: Double?)
+
+    @Query("SELECT * FROM shelves ORDER BY name COLLATE NOCASE, id")
+    fun observeShelves(): Flow<List<Shelf>>
+
+    @Query("SELECT * FROM book_shelves")
+    fun observeBookShelves(): Flow<List<BookShelf>>
+
+    @Query("SELECT * FROM shelves WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findShelfByName(name: String): Shelf?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertShelf(shelf: Shelf): Long
+
+    @Query("UPDATE shelves SET name = :name WHERE id = :id")
+    suspend fun renameShelf(id: Long, name: String)
+
+    @Query("DELETE FROM shelves WHERE id = :id")
+    suspend fun deleteShelf(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addBookShelves(entries: List<BookShelf>)
+
+    @Query("DELETE FROM book_shelves WHERE bookId IN (:bookIds) AND shelfId = :shelfId")
+    suspend fun removeBooksFromShelf(bookIds: List<String>, shelfId: Long)
 
     @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY id DESC")
     fun observeBookmarks(bookId: String): Flow<List<Bookmark>>
@@ -122,7 +168,11 @@ interface BookDao {
     suspend fun deleteHighlight(highlight: Highlight)
 }
 
-@Database(entities = [Book::class, Bookmark::class, Highlight::class], version = 7, exportSchema = false)
+@Database(
+    entities = [Book::class, Bookmark::class, Highlight::class, Shelf::class, BookShelf::class],
+    version = 8,
+    exportSchema = false,
+)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 
@@ -189,6 +239,31 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_highlights_bookId_anchor ON highlights (bookId, anchor)")
             }
         }
+
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN readingStatus TEXT")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS shelves (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS book_shelves (
+                        bookId TEXT NOT NULL,
+                        shelfId INTEGER NOT NULL,
+                        addedAt INTEGER NOT NULL,
+                        PRIMARY KEY(bookId, shelfId),
+                        FOREIGN KEY(bookId) REFERENCES books(id) ON DELETE CASCADE,
+                        FOREIGN KEY(shelfId) REFERENCES shelves(id) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_shelves_bookId ON book_shelves (bookId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_shelves_shelfId ON book_shelves (shelfId)")
+            }
+        }
     }
 }
 
@@ -199,7 +274,8 @@ class BookreaderApp : Application() {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
                 LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5,
-                LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7)
+                LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7,
+                LibraryDatabase.MIGRATION_7_8)
             .build()
         Library(this, db.books())
     }
@@ -281,6 +357,70 @@ class Library(private val context: Context, val books: BookDao) {
 
     suspend fun removeFromShelf(ids: Set<String>) = shelfMutex.withLock {
         books.removeFromShelf(ids.map { BookRemoval(it) })
+    }
+
+    suspend fun updateBookMetadata(id: String, title: String, author: String): Book? = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Title cannot be blank." }
+        val cleanAuthor = author.trim()
+        shelfMutex.withLock {
+            val existing = books.find(id) ?: return@withLock null
+            books.updateMetadata(id, cleanTitle, cleanAuthor)
+            if (existing.format == "TXT") {
+                File(context.cacheDir, "txt-$id.epub").delete()
+            }
+            existing.copy(title = cleanTitle, author = cleanAuthor)
+        }
+    }
+
+    suspend fun setReadingStatus(id: String, status: ReadingStatus?) = shelfMutex.withLock {
+        books.setReadingStatus(id, status?.name)
+    }
+
+    suspend fun createShelf(name: String): Shelf = shelfMutex.withLock {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Enter a shelf name." }
+        if (books.findShelfByName(clean) != null) {
+            throw IllegalArgumentException("A shelf named “$clean” already exists.")
+        }
+        val shelf = Shelf(name = clean)
+        val id = books.insertShelf(shelf)
+        shelf.copy(id = id)
+    }
+
+    suspend fun renameShelf(id: Long, name: String) = shelfMutex.withLock {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Enter a shelf name." }
+        val existing = books.findShelfByName(clean)
+        if (existing != null && existing.id != id) {
+            throw IllegalArgumentException("A shelf named “$clean” already exists.")
+        }
+        books.renameShelf(id, clean)
+    }
+
+    suspend fun deleteShelf(id: Long) = shelfMutex.withLock {
+        books.deleteShelf(id)
+    }
+
+    suspend fun updateBooksShelves(
+        bookIds: Set<String>,
+        addShelfIds: Set<Long>,
+        removeShelfIds: Set<Long>,
+    ) = shelfMutex.withLock {
+        if (bookIds.isEmpty()) return@withLock
+        val now = System.currentTimeMillis()
+        if (addShelfIds.isNotEmpty()) {
+            val entries = bookIds.flatMap { bookId ->
+                addShelfIds.map { shelfId -> BookShelf(bookId = bookId, shelfId = shelfId, addedAt = now) }
+            }
+            books.addBookShelves(entries)
+        }
+        if (removeShelfIds.isNotEmpty()) {
+            val idList = bookIds.toList()
+            for (shelfId in removeShelfIds) {
+                books.removeBooksFromShelf(idList, shelfId)
+            }
+        }
     }
 
     suspend fun open(book: Book, forSpeech: Boolean = false): Publication =

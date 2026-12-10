@@ -33,6 +33,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,8 +44,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -92,9 +93,13 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var openingFromFile by mutableStateOf(false)
         private set
     var showRecent by mutableStateOf(false)
+    var activeFilter by mutableStateOf(LibraryFilter.ALL)
+    var selectedShelfId by mutableStateOf<Long?>(null)
     private var importJob: Job? = null
 
     fun observeBooks() = library.books.observeBooks(sort)
+    fun observeShelves() = library.books.observeShelves()
+    fun observeBookShelves() = library.books.observeBookShelves()
 
     fun chooseSort(order: LibrarySort) {
         sort = order
@@ -109,6 +114,88 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (_: Exception) {
                 error = LibraryError("Star update failed", "Could not save this book’s star. Try again.")
+            }
+        }
+    }
+
+    fun updateBookMetadata(id: String, title: String, author: String) {
+        viewModelScope.launch {
+            try {
+                library.updateBookMetadata(id, title, author)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                error = LibraryError("Could not update details", e.message ?: "Enter a valid title.")
+            } catch (_: Exception) {
+                error = LibraryError("Could not update details", "Could not save book details. Try again.")
+            }
+        }
+    }
+
+    fun setReadingStatus(id: String, status: ReadingStatus?) {
+        viewModelScope.launch {
+            try {
+                library.setReadingStatus(id, status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Status update failed", "Could not update reading status. Try again.")
+            }
+        }
+    }
+
+    suspend fun createShelf(name: String): Pair<Long?, String?> = try {
+        library.createShelf(name).id to null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalArgumentException) {
+        null to (e.message ?: "Enter a valid shelf name.")
+    } catch (_: Exception) {
+        null to "Could not create shelf. Try again."
+    }
+
+    suspend fun renameShelf(id: Long, name: String): String? = try {
+        library.renameShelf(id, name)
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalArgumentException) {
+        e.message ?: "Enter a valid shelf name."
+    } catch (_: Exception) {
+        "Could not rename shelf. Try again."
+    }
+
+    fun deleteShelf(shelf: Shelf) {
+        viewModelScope.launch {
+            try {
+                library.deleteShelf(shelf.id)
+                if (selectedShelfId == shelf.id) selectedShelfId = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Could not delete shelf", "Try deleting “${shelf.name}” again.")
+            }
+        }
+    }
+
+    fun updateBooksShelves(
+        bookIds: Set<String>,
+        addShelfIds: Set<Long>,
+        removeShelfIds: Set<Long>,
+        clearSelection: Boolean = false,
+    ) {
+        if (bookIds.isEmpty() || (addShelfIds.isEmpty() && removeShelfIds.isEmpty())) {
+            if (clearSelection) selection = null
+            return
+        }
+        viewModelScope.launch {
+            try {
+                library.updateBooksShelves(bookIds, addShelfIds, removeShelfIds)
+                if (clearSelection) selection = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = LibraryError("Shelf update failed", "Could not update shelves. Try again.")
             }
         }
     }
@@ -226,6 +313,14 @@ class MainActivity : ComponentActivity() {
         applyAppearance(Appearance.load(this))
         setContent {
             val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = null)
+            val shelves by remember { model.observeShelves() }.collectAsState(initial = emptyList())
+            val bookShelves by remember { model.observeBookShelves() }.collectAsState(initial = emptyList())
+            LaunchedEffect(shelves, model.selectedShelfId) {
+                val activeId = model.selectedShelfId
+                if (activeId != null && shelves.none { it.id == activeId }) {
+                    model.selectedShelfId = null
+                }
+            }
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
                 model.import(it)
             }
@@ -249,7 +344,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    LibraryScreen(books.orEmpty(), books != null, model, appearance, onAppearance = {
+                    LibraryScreen(books.orEmpty(), books != null, shelves, bookShelves, model, appearance, onAppearance = {
                         it.save(this@MainActivity)
                         applyAppearance(it)
                     }, onImport = {
@@ -330,6 +425,8 @@ class MainActivity : ComponentActivity() {
 private fun LibraryScreen(
     books: List<Book>,
     loaded: Boolean,
+    shelves: List<Shelf>,
+    bookShelves: List<BookShelf>,
     model: LibraryModel,
     appearance: Appearance,
     onAppearance: (Appearance) -> Unit,
@@ -338,9 +435,15 @@ private fun LibraryScreen(
     onOpenSample: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
     val selection = model.selection
     val selectedCount = selection.orEmpty().size
     var confirmRemoval by remember { mutableStateOf(false) }
+    var showManageShelves by remember { mutableStateOf(false) }
+    var assignShelvesTargetIds by remember { mutableStateOf<Set<String>?>(null) }
+    var assignClearSelection by remember { mutableStateOf(false) }
+    var editingBookId by remember { mutableStateOf<String?>(null) }
+    var menuBookId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = selection != null) {
         if (!model.removing) model.selection = null
     }
@@ -376,25 +479,92 @@ private fun LibraryScreen(
     }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var starredOnly by rememberSaveable { mutableStateOf(false) }
     val closeSearch = {
         searching = false
         query = ""
     }
     BackHandler(enabled = searching && selection == null) { closeSearch() }
     val showRecent = model.showRecent
-    val sectionBooks = remember(books, showRecent) {
-        if (showRecent) books.filter { !it.imported }.sortedByDescending { it.lastReadAt ?: it.added }
-        else books.filter { it.imported }
+    val importedBooks = remember(books) { books.filter { it.imported } }
+    val importedIds = remember(importedBooks) { importedBooks.mapTo(HashSet()) { it.id } }
+    val bookShelvesMap = remember(bookShelves) {
+        bookShelves.groupBy({ it.bookId }, { it.shelfId }).mapValues { (_, ids) -> ids.toSet() }
     }
-    val filterByStar = starredOnly && !showRecent
-    val visibleBooks = remember(sectionBooks, query, filterByStar) {
+    val shelfById = remember(shelves) { shelves.associateBy { it.id } }
+    val shelfCounts = remember(bookShelves, importedIds) {
+        val counts = HashMap<Long, Int>()
+        for (entry in bookShelves) {
+            if (entry.bookId in importedIds) {
+                counts[entry.shelfId] = (counts[entry.shelfId] ?: 0) + 1
+            }
+        }
+        counts
+    }
+    val sectionBooks = remember(books, importedBooks, showRecent) {
+        if (showRecent) books.filter { !it.imported }.sortedByDescending { it.lastReadAt ?: it.added }
+        else importedBooks
+    }
+    val activeShelf = remember(shelves, model.selectedShelfId, showRecent) {
+        if (showRecent) null else shelves.firstOrNull { it.id == model.selectedShelfId }
+    }
+    val effectiveFilter = if (showRecent) LibraryFilter.ALL else model.activeFilter
+    val visibleBooks = remember(sectionBooks, query, effectiveFilter, activeShelf, bookShelvesMap) {
         val trimmed = query.trim()
-        sectionBooks.filter { (!filterByStar || it.starred) &&
-            (trimmed.isEmpty() || it.title.contains(trimmed, ignoreCase = true) || it.author.contains(trimmed, ignoreCase = true)) }
+        sectionBooks.filter { book ->
+            (activeShelf == null || activeShelf.id in bookShelvesMap[book.id].orEmpty()) &&
+                effectiveFilter.matches(book) &&
+                (trimmed.isEmpty() || book.title.contains(trimmed, ignoreCase = true) || book.author.contains(trimmed, ignoreCase = true))
+        }
     }
     val recent = remember(sectionBooks) {
         sectionBooks.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null }
+    }
+
+    if (showManageShelves) {
+        ManageShelvesDialog(
+            shelves = shelves,
+            shelfCounts = shelfCounts,
+            selectedShelfId = model.selectedShelfId,
+            onSelectShelf = { model.selectedShelfId = it },
+            onCreateShelf = { name -> model.createShelf(name).second },
+            onRenameShelf = { id, name -> model.renameShelf(id, name) },
+            onDeleteShelf = { model.deleteShelf(it) },
+            onDismiss = { showManageShelves = false },
+        )
+    }
+
+    assignShelvesTargetIds?.let { targetIds ->
+        val targets = remember(books, targetIds) { books.filter { it.id in targetIds } }
+        if (targets.isEmpty()) {
+            assignShelvesTargetIds = null
+        } else {
+            AssignShelvesDialog(
+                targetBooks = targets,
+                shelves = shelves,
+                bookShelves = bookShelvesMap,
+                onCreateShelfAndGetId = { name -> model.createShelf(name) },
+                onApply = { add, remove ->
+                    model.updateBooksShelves(targetIds, add, remove, clearSelection = assignClearSelection)
+                },
+                onDismiss = {
+                    assignShelvesTargetIds = null
+                    assignClearSelection = false
+                },
+            )
+        }
+    }
+
+    editingBookId?.let { bookId ->
+        val target = remember(books, bookId) { books.firstOrNull { it.id == bookId } }
+        if (target == null) {
+            editingBookId = null
+        } else {
+            EditBookMetadataDialog(
+                book = target,
+                onSave = { title, author -> model.updateBookMetadata(target.id, title, author) },
+                onDismiss = { editingBookId = null },
+            )
+        }
     }
     Box(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
         contentAlignment = Alignment.TopCenter) {
@@ -439,7 +609,6 @@ private fun LibraryScreen(
             }
             if (searching && selection == null) {
                 val focus = remember { FocusRequester() }
-                val manager = LocalFocusManager.current
                 OutlinedTextField(
                     query, { query = it },
                     Modifier.fillMaxWidth().padding(bottom = 10.dp).focusRequester(focus),
@@ -447,11 +616,16 @@ private fun LibraryScreen(
                     singleLine = true,
                     label = { Text("Search by title or author") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
-            val listState = key(showRecent, model.sort, query, filterByStar) { rememberLazyListState() }
+            val listState = rememberLazyListState()
+            LaunchedEffect(showRecent, model.sort, query, effectiveFilter, activeShelf?.id) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    listState.scrollToItem(0)
+                }
+            }
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
                 item {
                     val trackShape = RoundedCornerShape(10.dp)
@@ -493,9 +667,9 @@ private fun LibraryScreen(
                             trackColor = colors.surfaceContainerHighest,
                         )
                     } else if (selection == null && !showRecent &&
-                        (sectionBooks.isEmpty() || (!searching && !filterByStar && recent != null))) {
+                        (sectionBooks.isEmpty() || (!searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null && recent != null))) {
                         ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
-                            onOpenSample.takeIf { books.isEmpty() && !searching && !filterByStar })
+                            onOpenSample.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null })
                     } else if (showRecent && sectionBooks.isEmpty()) {
                         Surface(
                             Modifier.fillMaxWidth(),
@@ -531,34 +705,90 @@ private fun LibraryScreen(
                     }
                     if (sectionBooks.isNotEmpty()) {
                         if (selection == null && !showRecent) {
-                            FlowRow(
-                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilterChip(
-                                        selected = !starredOnly,
-                                        onClick = { starredOnly = false },
-                                        shape = RoundedCornerShape(8.dp),
-                                        label = { Text("All", style = MaterialTheme.typography.labelLarge) },
-                                        leadingIcon = if (!starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) } } else null,
-                                    )
-                                    FilterChip(
-                                        selected = starredOnly,
-                                        onClick = { starredOnly = true },
-                                        shape = RoundedCornerShape(8.dp),
-                                        label = { Text("Starred", style = MaterialTheme.typography.labelLarge) },
-                                        leadingIcon = if (starredOnly) { { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) } } else null,
+                                TextButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        showManageShelves = true
+                                    },
+                                    enabled = !model.importing,
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp),
+                                ) {
+                                    Text(
+                                        if (shelves.isEmpty()) "Shelves" else "Shelves (${shelves.size})",
+                                        style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    SortMenu(model.sort, model::chooseSort)
+                                    SortMenu(model.sort) {
+                                        focusManager.clearFocus()
+                                        model.chooseSort(it)
+                                    }
                                     TextButton(
-                                        onClick = { model.selection = emptySet() },
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            model.selection = emptySet()
+                                        },
                                         enabled = !model.importing,
                                         shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.heightIn(min = 36.dp),
                                     ) { Text("Select", style = MaterialTheme.typography.labelLarge) }
+                                }
+                            }
+                            if (shelves.isNotEmpty()) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    LibraryFilterPill(
+                                        label = "All shelves",
+                                        selected = activeShelf == null,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            model.selectedShelfId = null
+                                        },
+                                    )
+                                    shelves.forEach { shelf ->
+                                        val isSelected = activeShelf?.id == shelf.id
+                                        val count = shelfCounts[shelf.id] ?: 0
+                                        LibraryFilterPill(
+                                            label = shelf.name,
+                                            count = count,
+                                            selected = isSelected,
+                                            contentDescription = "Shelf ${shelf.name}",
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                model.selectedShelfId = if (isSelected) null else shelf.id
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            FlowRow(
+                                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                LibraryFilter.entries.forEach { filter ->
+                                    val selectedFilter = model.activeFilter == filter
+                                    LibraryFilterPill(
+                                        label = filter.label,
+                                        selected = selectedFilter,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            model.activeFilter = filter
+                                        },
+                                    )
                                 }
                             }
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
@@ -577,10 +807,24 @@ private fun LibraryScreen(
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                         }
                         if (visibleBooks.isEmpty()) {
-                            Text(if (query.isNotBlank()) "No matching books" else "No starred books",
-                                Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
-                            Text(if (query.isNotBlank()) "Try another title or author." else "Tap the star beside a book to find it here.",
-                                Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            val (emptyTitle, emptyBody) = when {
+                                query.isNotBlank() -> "No matching books" to "Try another title or author."
+                                activeShelf != null && effectiveFilter == LibraryFilter.ALL ->
+                                    "No books in “${activeShelf.name}”" to "Use a book’s options menu or Select mode to add books to this shelf."
+                                activeShelf != null ->
+                                    "No ${effectiveFilter.label.lowercase()} books in “${activeShelf.name}”" to "Try switching to All or choosing another shelf."
+                                effectiveFilter == LibraryFilter.STARRED ->
+                                    "No starred books" to "Tap the star beside a book to find it here."
+                                effectiveFilter == LibraryFilter.UNREAD ->
+                                    "No unread books" to "Newly imported books appear here before you start reading."
+                                effectiveFilter == LibraryFilter.READING ->
+                                    "No books in progress" to "Books you are currently reading appear here."
+                                effectiveFilter == LibraryFilter.FINISHED ->
+                                    "No finished books" to "Books you reach the end of or mark as finished appear here."
+                                else -> "No matching books" to "Try adjusting your filters."
+                            }
+                            Text(emptyTitle, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleLarge)
+                            Text(emptyBody, Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -639,6 +883,66 @@ private fun LibraryScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                     )
                                 }
+                                if (book.readingStatus == ReadingStatus.FINISHED.name &&
+                                    (book.progress ?: 0.0) < ReadingStatus.FINISHED_THRESHOLD
+                                ) {
+                                    Text(
+                                        "Marked finished",
+                                        color = colors.primary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                } else if (book.readingStatus == ReadingStatus.UNREAD.name &&
+                                    (book.lastReadAt != null || (book.progress ?: 0.0) > 0.0)
+                                ) {
+                                    Text(
+                                        "Marked unread",
+                                        color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                            if (!showRecent) {
+                                val assigned = remember(bookShelvesMap, shelfById, book.id) {
+                                    bookShelvesMap[book.id].orEmpty()
+                                        .mapNotNull { shelfById[it] }
+                                        .sortedBy { it.name.lowercase() }
+                                }
+                                if (assigned.isNotEmpty()) {
+                                    FlowRow(
+                                        Modifier.padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        val displayed = assigned.take(3)
+                                        displayed.forEach { shelf ->
+                                            Text(
+                                                shelf.name,
+                                                Modifier.clip(RoundedCornerShape(6.dp))
+                                                    .background(colors.surfaceContainerHighest)
+                                                    .then(
+                                                        if (selection == null) Modifier.clickable {
+                                                            model.selectedShelfId =
+                                                                if (model.selectedShelfId == shelf.id) null else shelf.id
+                                                        } else Modifier
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (assigned.size > displayed.size) {
+                                            Text(
+                                                "+${assigned.size - displayed.size}",
+                                                Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         Box(contentAlignment = Alignment.CenterEnd) {
@@ -646,7 +950,8 @@ private fun LibraryScreen(
                             if (showRecent) {
                                 OutlinedButton(
                                     onClick = {
-                                        starredOnly = false
+                                        model.activeFilter = LibraryFilter.ALL
+                                        model.selectedShelfId = null
                                         model.addToLibrary(book)
                                     },
                                     enabled = selection == null && !model.importing,
@@ -657,19 +962,96 @@ private fun LibraryScreen(
                                 ) {
                                     Text("Add to library", style = MaterialTheme.typography.labelLarge)
                                 }
-                            } else if (selection == null) IconToggleButton(
-                                checked = book.starred,
-                                enabled = !model.importing,
-                                onCheckedChange = { model.setStarred(book.id, it) },
-                            ) {
-                                if (book.starred) {
-                                    Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}", tint = colors.primary)
-                                } else {
-                                    Icon(
-                                        painterResource(R.drawable.star_outline),
-                                        contentDescription = "Star ${book.title}",
-                                        tint = colors.onSurfaceVariant,
-                                    )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = if (selection == null) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
+                                ) {
+                                    IconToggleButton(
+                                        checked = book.starred,
+                                        enabled = selection == null && !model.importing,
+                                        onCheckedChange = { model.setStarred(book.id, it) },
+                                    ) {
+                                        if (book.starred) {
+                                            Icon(Icons.Filled.Star, contentDescription = "Unstar ${book.title}", tint = colors.primary)
+                                        } else {
+                                            Icon(
+                                                painterResource(R.drawable.star_outline),
+                                                contentDescription = "Star ${book.title}",
+                                                tint = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Box {
+                                        IconButton(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                menuBookId = book.id
+                                            },
+                                            enabled = selection == null && !model.importing,
+                                            modifier = Modifier.size(40.dp).semantics {
+                                                contentDescription = "Options for ${book.title}"
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.MoreVert,
+                                                contentDescription = null,
+                                                tint = colors.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        val status = ReadingStatus.of(book)
+                                        DropdownMenu(
+                                            expanded = menuBookId == book.id,
+                                            onDismissRequest = { if (menuBookId == book.id) menuBookId = null },
+                                            shape = RoundedCornerShape(12.dp),
+                                            containerColor = colors.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, colors.outlineVariant),
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Edit details", style = MaterialTheme.typography.bodyMedium) },
+                                                onClick = {
+                                                    menuBookId = null
+                                                    editingBookId = book.id
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Shelves…", style = MaterialTheme.typography.bodyMedium) },
+                                                onClick = {
+                                                    menuBookId = null
+                                                    assignClearSelection = false
+                                                    assignShelvesTargetIds = setOf(book.id)
+                                                },
+                                            )
+                                            if (status != ReadingStatus.FINISHED) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Mark as finished", style = MaterialTheme.typography.bodyMedium) },
+                                                    onClick = {
+                                                        menuBookId = null
+                                                        model.setReadingStatus(book.id, ReadingStatus.FINISHED)
+                                                    },
+                                                )
+                                            }
+                                            if (status != ReadingStatus.UNREAD) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Mark as unread", style = MaterialTheme.typography.bodyMedium) },
+                                                    onClick = {
+                                                        menuBookId = null
+                                                        model.setReadingStatus(book.id, ReadingStatus.UNREAD)
+                                                    },
+                                                )
+                                            }
+                                            if (book.readingStatus != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Use automatic status", style = MaterialTheme.typography.bodyMedium) },
+                                                    onClick = {
+                                                        menuBookId = null
+                                                        model.setReadingStatus(book.id, null)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if (selection != null) {
@@ -696,23 +1078,40 @@ private fun LibraryScreen(
                 }
             } else if (selection != null) {
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { model.selection = null },
                         enabled = !model.removing,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, colors.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("Cancel")
+                        Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!showRecent) {
+                        OutlinedButton(
+                            onClick = {
+                                assignClearSelection = true
+                                assignShelvesTargetIds = selection
+                            },
+                            enabled = selectedCount > 0 && !model.removing,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text("Shelves", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Button(
                         onClick = { confirmRemoval = true },
                         enabled = selectedCount > 0 && !model.removing,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text(if (model.removing) "Removing…" else "Remove")
+                        Text(if (model.removing) "Removing…" else "Remove", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -869,11 +1268,63 @@ private fun BookFileDetails(book: Book, color: Color = LocalContentColor.current
 }
 
 @Composable
+private fun LibraryFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    count: Int? = null,
+    contentDescription: String? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (selected) colors.primary.copy(alpha = 0.6f) else colors.outlineVariant.copy(alpha = 0.8f),
+        ),
+        modifier = Modifier.heightIn(min = 32.dp).semantics {
+            this.selected = selected
+            if (contentDescription != null) this.contentDescription = contentDescription
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (count != null) {
+                Text(
+                    "$count",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box {
-        TextButton(onClick = { expanded = true }, shape = RoundedCornerShape(8.dp)) {
+        TextButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 36.dp),
+        ) {
             Text("Sort", style = MaterialTheme.typography.labelLarge)
             Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
         }

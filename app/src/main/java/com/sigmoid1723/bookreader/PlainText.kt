@@ -50,10 +50,13 @@ internal object PlainText {
                 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
                 <head><title>Contents</title></head><body><nav epub:type="toc"><ol>$links</ol></nav></body></html>
             """.trimIndent())
+            val authorTag = book.author.trim().takeIf { it.isNotEmpty() }
+                ?.let { "<dc:creator>${TextUtils.htmlEncode(it)}</dc:creator>" }
+                .orEmpty()
             zip.entry("book.opf", """
                 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
                 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${book.id}</dc:identifier>
-                <dc:title>$title</dc:title><dc:language>und</dc:language>
+                <dc:title>$title</dc:title>$authorTag<dc:language>und</dc:language>
                 <meta property="dcterms:modified">1970-01-01T00:00:00Z</meta></metadata>
                 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>$items</manifest>
                 <spine>$spine</spine></package>

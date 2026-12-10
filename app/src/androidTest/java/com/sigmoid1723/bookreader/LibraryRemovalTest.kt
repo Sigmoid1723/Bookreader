@@ -131,7 +131,8 @@ class LibraryRemovalTest {
             val migrated = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
                 .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
                     LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5,
-                    LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7).build()
+                    LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7,
+                    LibraryDatabase.MIGRATION_7_8).build()
             try {
                 runBlocking {
                     val book = migrated.books().observeBooks().first().single()
