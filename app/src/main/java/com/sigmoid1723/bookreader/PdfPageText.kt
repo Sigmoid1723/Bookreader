@@ -8,14 +8,130 @@ import com.tom_roush.pdfbox.text.TextPosition
 import java.io.StringWriter
 import java.text.Bidi
 import kotlin.math.abs
+import kotlin.math.hypot
+
+internal data class PdfTextSelection(
+    val page: Int,
+    val text: String,
+    val range: IntRange,
+    val rects: List<RectF>,
+    val isSentence: Boolean = false,
+)
 
 internal class PdfPageText(
     text: String,
     private val bounds: List<Pair<IntRange, RectF>>,
     private val language: String?
 ) {
+    private val rawText: String = text
     private val blocks = NON_NEWLINE.findAll(text).filter { it.value.isNotBlank() }.toList()
     val paragraphs = blocks.map { it.value.trim() }
+
+    fun wordAt(page: Int, x: Float, y: Float): PdfTextSelection? {
+        val hit = bounds.firstOrNull { (range, rect) ->
+            isNonBlankRange(range) &&
+                x in (rect.left - .004f)..(rect.right + .004f) &&
+                y in (rect.top - .005f)..(rect.bottom + .005f)
+        } ?: bounds.filter { (range, _) -> isNonBlankRange(range) }
+            .minByOrNull { (_, rect) -> rectDistance(rect, x, y) }
+            ?.takeIf { (_, rect) -> rectDistance(rect, x, y) <= 0.025f }
+            ?: return null
+        val index = blocks.indexOfFirst { hit.first.first in it.range }
+        if (index < 0) return null
+        val paragraph = blocks[index]
+        var start = hit.first.first.coerceIn(paragraph.range.first, paragraph.range.last)
+        var end = hit.first.last.coerceIn(start, paragraph.range.last)
+        while (start > paragraph.range.first && isWordChar(rawText[start - 1])) start--
+        while (end < paragraph.range.last && isWordChar(rawText[end + 1])) end++
+        while (start <= end && isEdgePunctuation(rawText[start])) start++
+        while (end >= start && isEdgePunctuation(rawText[end])) end--
+        if (start > end) return null
+        val word = rawText.substring(start, end + 1).replace(WHITESPACE_NBSP, " ").trim()
+        if (word.isEmpty()) return null
+        val wordRange = start..end
+        val rects = mergeLineRects(
+            bounds.filter { (range, _) ->
+                !range.isEmpty() && range.first <= wordRange.last && range.last >= wordRange.first
+            }.map { it.second }
+        )
+        return PdfTextSelection(page, word, wordRange, rects, isSentence = false)
+    }
+
+    fun sentenceSelectionAt(page: Int, range: IntRange): PdfTextSelection? {
+        val index = blocks.indexOfFirst { range.first in it.range }
+        if (index < 0) return null
+        val paragraph = blocks[index]
+        val text = paragraph.value.replace(WHITESPACE_NBSP, " ").trimStart()
+        val rawOffset = (range.first - paragraph.range.first).coerceAtLeast(0)
+        val offset = paragraph.value.take(rawOffset).replace(WHITESPACE_NBSP, " ").trimStart().length
+            .coerceIn(0, (text.length - 1).coerceAtLeast(0))
+        val block = PdfSpeech.locator(page).copyWithLocations(otherLocations = mapOf("cssSelector" to "#p$index"))
+        val locator = SpeechPassage.sentenceAt(block, text, offset, language) ?: return null
+        val sentence = sentenceRange(locator) ?: return null
+        val sentenceText = rawText.substring(sentence.first, sentence.last + 1).replace(WHITESPACE_NBSP, " ").trim()
+        if (sentenceText.isEmpty()) return null
+        val rects = mergeLineRects(
+            bounds.filter { (r, _) ->
+                !r.isEmpty() && r.first <= sentence.last && r.last >= sentence.first
+            }.map { it.second }
+        )
+        return PdfTextSelection(page, sentenceText, sentence, rects, isSentence = true)
+    }
+
+    private fun isNonBlankRange(range: IntRange): Boolean {
+        if (range.isEmpty() || range.first < 0 || range.last >= rawText.length) return false
+        for (i in range.first..range.last) {
+            if (!rawText[i].isWhitespace()) return true
+        }
+        return false
+    }
+
+    private fun rectDistance(rect: RectF, x: Float, y: Float): Float {
+        val dx = when {
+            x < rect.left -> rect.left - x
+            x > rect.right -> x - rect.right
+            else -> 0f
+        }
+        val dy = when {
+            y < rect.top -> rect.top - y
+            y > rect.bottom -> y - rect.bottom
+            else -> 0f
+        }
+        return hypot(dx, dy)
+    }
+
+    private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '\'' || c == '\u2019' || c == '-'
+
+    private fun isEdgePunctuation(c: Char): Boolean = c == '\'' || c == '\u2019' || c == '-'
+
+    private fun mergeLineRects(rects: List<RectF>): List<RectF> {
+        if (rects.isEmpty()) return emptyList()
+        val lines = mutableListOf<MutableList<RectF>>()
+        for (rect in rects) {
+            val line = lines.firstOrNull { group ->
+                val sample = group.first()
+                val overlap = minOf(sample.bottom, rect.bottom) - maxOf(sample.top, rect.top)
+                overlap >= minOf(sample.height(), rect.height()) * 0.4f
+            }
+            if (line != null) line.add(rect) else lines.add(mutableListOf(rect))
+        }
+        val merged = mutableListOf<RectF>()
+        for (line in lines) {
+            line.sortBy { it.left }
+            var current = RectF(line.first())
+            for (i in 1 until line.size) {
+                val next = line[i]
+                if (next.left <= current.right + 0.02f) {
+                    current.union(next)
+                } else {
+                    merged.add(current)
+                    current = RectF(next)
+                }
+            }
+            merged.add(current)
+        }
+        return merged
+    }
 
     fun sentenceAt(page: Int, x: Float, y: Float): Locator? {
         val hit = bounds.firstOrNull { (_, rect) ->

@@ -1,6 +1,8 @@
 package com.sigmoid1723.bookreader
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -12,6 +14,11 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.webkit.WebView
+import android.widget.Toast
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -149,6 +156,10 @@ class ReaderActivity : FragmentActivity() {
     private var highlightedPage = 0
     private var highlight = emptyList<RectF>()
     private val highlightPaint = Paint()
+    private var pdfSelection: PdfTextSelection? = null
+    private var pdfActionMode: ActionMode? = null
+    private var pdfSelectionJob: Job? = null
+    private val pdfSelectionPaint = Paint()
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
@@ -285,7 +296,9 @@ class ReaderActivity : FragmentActivity() {
             placeChromeShadows()
             insets
         }
-        fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) { updateFullScreen(false) }
+        fullScreenBack = onBackPressedDispatcher.addCallback(this, enabled = true) {
+            if (pdfActionMode != null) clearPdfSelection() else updateFullScreen(false)
+        }
         setContentView(root)
         applyAppearance(Appearance.load(this))
         skipInitialSpeechAlignment = savedInstanceState?.getBoolean(SWITCHING_READING_MODE) == true
@@ -440,12 +453,35 @@ class ReaderActivity : FragmentActivity() {
                             offset.x + rect.right * width, offset.y + rect.bottom * height, highlightPaint,
                         )
                     }
+                    pdfSelection?.takeIf { it.page == index + 1 }?.let { activeSelection ->
+                        val offset = viewer.highlightOffset(index)
+                        for (rect in activeSelection.rects) canvas.drawRect(
+                            offset.x + rect.left * width, offset.y + rect.top * height,
+                            offset.x + rect.right * width, offset.y + rect.bottom * height, pdfSelectionPaint,
+                        )
+                    }
                 }
                 .onTap {
+                    if (pdfSelection != null) {
+                        clearPdfSelection()
+                        return@onTap true
+                    }
                     // AndroidPdfViewer checks for a link immediately after its confirmed-tap callback.
                     tap = if (listening) viewer.pagePoint(it.x, it.y) else null
                     viewer.post(pageTap)
                     true
+                }
+                .onLongPress { event ->
+                    val hit = viewer.pagePoint(event.x, event.y) ?: return@onLongPress
+                    pdfSelectionJob?.cancel()
+                    pdfSelectionJob = lifecycleScope.launch {
+                        val selection = pdfText(selected, hit.first)?.wordAt(hit.first, hit.second.x, hit.second.y)
+                        if (selection != null) {
+                            showPdfSelection(viewer, selected, selection)
+                        } else {
+                            clearPdfSelection()
+                        }
+                    }
                 }
                 .linkHandler { event ->
                     viewer.removeCallbacks(pageTap)
@@ -458,6 +494,7 @@ class ReaderActivity : FragmentActivity() {
                 }
                 .onLoad { count -> pages = count; readerReady(selected) }
                 .onPageScroll { _, _ ->
+                    if (pdfSelection != null) pdfActionMode?.invalidateContentRect()
                     val x = viewer.currentXOffset
                     val y = viewer.currentYOffset
                     if (viewer.programmaticMove || !ready) {
@@ -476,6 +513,7 @@ class ReaderActivity : FragmentActivity() {
                     val previousPage = page
                     pages = count
                     page = index + 1
+                    if (pdfSelection != null && pdfSelection?.page != page) clearPdfSelection()
                     clearSettlingScrub()
                     viewer.contentDescription = "PDF page $page of $count"
                     if (ready && !viewer.programmaticMove && page != previousPage) onUserBrowsed()
@@ -989,6 +1027,27 @@ class ReaderActivity : FragmentActivity() {
         private var downY = 0f
         private var dragging = false
 
+        override fun startActionModeForChild(originalView: View, callback: ActionMode.Callback?): ActionMode? =
+            super.startActionModeForChild(
+                originalView,
+                wrapSelectionActionMode(originalView, callback),
+            )
+
+        override fun startActionModeForChild(
+            originalView: View,
+            callback: ActionMode.Callback?,
+            type: Int,
+        ): ActionMode? = super.startActionModeForChild(
+            originalView,
+            wrapSelectionActionMode(originalView, callback),
+            type,
+        )
+
+        private fun wrapSelectionActionMode(originalView: View, callback: ActionMode.Callback?): ActionMode.Callback? {
+            if (callback == null || originalView !is WebView) return callback
+            return WebSelectionActionModeCallback(originalView, callback)
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1122,6 +1181,8 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         appearance = choice
+        pdfSelectionPaint.color = ColorUtils.setAlphaComponent(choice.accent.highlight.toArgb(), 105)
+        pdf?.invalidate()
         val configuration = resources.configuration
         val colors = choice.colors(configuration)
         val chrome = colors.surfaceContainerHigh.toArgb()
@@ -2619,10 +2680,232 @@ class ReaderActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        clearPdfSelection()
         voiceDialogSource = null
         clearBrowseDeferral()
         pdf?.cancelAutoCenter()
         epubScroll?.cancelAutoScroll()
         super.onStop()
+    }
+
+    private fun clearPdfSelection() {
+        pdfSelectionJob?.cancel()
+        pdfSelectionJob = null
+        pdfSelection = null
+        val mode = pdfActionMode
+        pdfActionMode = null
+        mode?.finish()
+        pdf?.invalidate()
+    }
+
+    private fun showPdfSelection(viewer: PdfReadingView, selected: Book, selection: PdfTextSelection) {
+        val previous = pdfActionMode
+        pdfActionMode = null
+        previous?.finish()
+        pdfSelection = selection
+        viewer.invalidate()
+        val callback = object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.add(Menu.NONE, R.id.action_copy_selection, 0, "Copy")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(Menu.NONE, R.id.action_translate, 1, "Translate")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(Menu.NONE, R.id.action_dictionary, 2, "Dictionary")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(Menu.NONE, R.id.action_select_sentence, 3, "Sentence")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.findItem(R.id.action_select_sentence)?.isVisible = pdfSelection?.isSentence == false
+                return true
+            }
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                val active = pdfSelection ?: return false
+                return when (item.itemId) {
+                    R.id.action_copy_selection -> {
+                        copyToClipboard(active.text)
+                        clearPdfSelection()
+                        true
+                    }
+                    R.id.action_translate -> {
+                        clearPdfSelection()
+                        TextLookup.launch(this@ReaderActivity, TextLookupAction.TRANSLATE, active.text)
+                        true
+                    }
+                    R.id.action_dictionary -> {
+                        clearPdfSelection()
+                        TextLookup.launch(this@ReaderActivity, TextLookupAction.DICTIONARY, active.text)
+                        true
+                    }
+                    R.id.action_select_sentence -> {
+                        pdfSelectionJob?.cancel()
+                        pdfSelectionJob = lifecycleScope.launch {
+                            val expanded = pdfText(selected, active.page)?.sentenceSelectionAt(active.page, active.range)
+                            if (expanded != null && pdfActionMode === mode) {
+                                pdfSelection = expanded
+                                viewer.invalidate()
+                                mode.invalidate()
+                                mode.invalidateContentRect()
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (pdfActionMode === mode) {
+                    pdfActionMode = null
+                    pdfSelection = null
+                    viewer.invalidate()
+                }
+            }
+
+            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                val active = pdfSelection
+                val rect = if (active != null) viewer.selectionViewRect(active.page, active.rects) else null
+                if (rect != null) outRect.set(rect) else super.onGetContentRect(mode, view, outRect)
+            }
+        }
+        pdfActionMode = viewer.startActionMode(callback, ActionMode.TYPE_FLOATING)
+    }
+
+    private fun copyToClipboard(text: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Selected text", text))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun readWebViewSelectedText(webView: WebView, callback: (String) -> Unit) {
+        if (webView is EpubScrollView) {
+            webView.readSelectedText(callback)
+            return
+        }
+        webView.evaluateJavascript(
+            """(() => {
+                const own = window.getSelection?.()?.toString();
+                if (own && own.trim()) return own;
+                for (const frame of document.querySelectorAll('iframe')) {
+                    try {
+                        const text = frame.contentDocument?.getSelection?.()?.toString();
+                        if (text && text.trim()) return text;
+                    } catch (_) {}
+                }
+                return "";
+            })()"""
+        ) { raw ->
+            callback(TextLookup.decodeJsString(raw))
+        }
+    }
+
+    private fun clearWebViewSelection(webView: WebView) {
+        if (webView is EpubScrollView) {
+            webView.clearTextSelection()
+            return
+        }
+        webView.evaluateJavascript(
+            """(() => {
+                window.getSelection?.()?.removeAllRanges();
+                for (const frame of document.querySelectorAll('iframe')) {
+                    try { frame.contentDocument?.getSelection?.()?.removeAllRanges(); } catch (_) {}
+                }
+            })()""",
+            null,
+        )
+    }
+
+    private inner class WebSelectionActionModeCallback(
+        private val webView: WebView,
+        private val delegate: ActionMode.Callback,
+    ) : ActionMode.Callback2() {
+        private val delegate2 = delegate as? ActionMode.Callback2
+
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val created = delegate.onCreateActionMode(mode, menu)
+            if (created) ensureLookupMenuItems(menu)
+            return created
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val prepared = delegate.onPrepareActionMode(mode, menu)
+            ensureLookupMenuItems(menu)
+            return prepared || menu.findItem(R.id.action_translate) != null
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val action = when (item.itemId) {
+                R.id.action_translate -> TextLookupAction.TRANSLATE
+                R.id.action_dictionary -> TextLookupAction.DICTIONARY
+                else -> return delegate.onActionItemClicked(mode, item)
+            }
+            readWebViewSelectedText(webView) { selected ->
+                mode.finish()
+                clearWebViewSelection(webView)
+                if (!isFinishing && !isDestroyed && selected.isNotBlank()) {
+                    TextLookup.launch(this@ReaderActivity, action, selected)
+                }
+            }
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            delegate.onDestroyActionMode(mode)
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+            if (delegate2 != null) {
+                delegate2.onGetContentRect(mode, view, outRect)
+            } else {
+                super.onGetContentRect(mode, view, outRect)
+            }
+        }
+
+        private fun ensureLookupMenuItems(menu: Menu) {
+            var copyOrder: Int? = null
+            for (i in 0 until menu.size()) {
+                val existing = menu.getItem(i)
+                val isCopy = existing.itemId == android.R.id.copy ||
+                    existing.title?.toString().equals("Copy", ignoreCase = true)
+                val isLookup = existing.itemId == R.id.action_translate ||
+                    existing.itemId == R.id.action_dictionary
+                if (isCopy) {
+                    copyOrder = existing.order
+                    existing.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                } else if (!isLookup) {
+                    existing.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                }
+                if (existing.itemId != R.id.action_translate &&
+                    existing.order >= 100 &&
+                    existing.title?.toString().equals("Translate", ignoreCase = true)
+                ) {
+                    existing.isVisible = false
+                }
+            }
+            val insertOrder = copyOrder ?: 1
+            if (menu.findItem(R.id.action_translate) == null) {
+                menu.add(Menu.NONE, R.id.action_translate, insertOrder, "Translate")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+            if (menu.findItem(R.id.action_dictionary) == null) {
+                menu.add(Menu.NONE, R.id.action_dictionary, insertOrder, "Dictionary")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+            menu.findItem(R.id.action_translate)?.apply {
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                isVisible = true
+                isEnabled = true
+            }
+            menu.findItem(R.id.action_dictionary)?.apply {
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                isVisible = true
+                isEnabled = true
+            }
+        }
     }
 }

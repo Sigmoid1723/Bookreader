@@ -486,6 +486,19 @@
         document.documentElement.classList.toggle("fixed", fixed);
         if (!fixed) document.documentElement.style.background = style.background;
         window.bookreaderPosition = visiblePosition;
+        window.bookreaderSelectedText = () => {
+            for (const page of loaded) {
+                const text = page.frame?.contentDocument?.getSelection?.()?.toString();
+                if (text && text.trim()) return text;
+            }
+            return window.getSelection?.()?.toString() || "";
+        };
+        window.bookreaderClearSelection = () => {
+            window.getSelection?.()?.removeAllRanges();
+            for (const page of loaded) {
+                page.frame?.contentDocument?.getSelection?.()?.removeAllRanges();
+            }
+        };
         for (const [index, entry] of config.pages.entries()) {
             const section = document.createElement("section");
             const highlight = document.createElement("div");
@@ -536,7 +549,9 @@
         else send("ready");
     });
 
-    addEventListener("click", () => { if (ready) send("tap"); });
+    addEventListener("click", () => {
+        if (ready && !window.bookreaderSelectedText?.().trim()) send("tap");
+    });
     addEventListener("touchstart", () => {
         cancelSmoothScroll();
         programmaticScrollY = null;

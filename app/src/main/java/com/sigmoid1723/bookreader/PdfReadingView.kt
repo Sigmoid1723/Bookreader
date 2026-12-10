@@ -5,11 +5,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.animation.DecelerateInterpolator
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal class PdfReadingView(context: Context, private val mode: ReadingMode) : PDFView(context, null) {
     private val paged get() = mode == ReadingMode.PAGED
@@ -232,6 +234,30 @@ internal class PdfReadingView(context: Context, private val mode: ReadingMode) :
     fun highlightOffset(index: Int): PointF {
         val page = bounds()[index]
         return if (paged) PointF(0f, page.top * zoom) else PointF(page.left * zoom, 0f)
+    }
+
+    fun selectionViewRect(page: Int, rects: List<RectF>): Rect? {
+        if (rects.isEmpty()) return null
+        val pageBounds = bounds().getOrNull(page - 1) ?: return null
+        var left = Float.POSITIVE_INFINITY
+        var top = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var bottom = Float.NEGATIVE_INFINITY
+        for (rect in rects) {
+            if (rect.left < left) left = rect.left
+            if (rect.top < top) top = rect.top
+            if (rect.right > right) right = rect.right
+            if (rect.bottom > bottom) bottom = rect.bottom
+        }
+        val viewLeft = ((pageBounds.left + left * pageBounds.width()) * zoom + currentXOffset).roundToInt()
+        val viewTop = ((pageBounds.top + top * pageBounds.height()) * zoom + currentYOffset).roundToInt()
+        val viewRight = ((pageBounds.left + right * pageBounds.width()) * zoom + currentXOffset).roundToInt()
+        val viewBottom = ((pageBounds.top + bottom * pageBounds.height()) * zoom + currentYOffset).roundToInt()
+        val clampedLeft = viewLeft.coerceIn(0, width.coerceAtLeast(1))
+        val clampedTop = viewTop.coerceIn(0, height.coerceAtLeast(1))
+        val clampedRight = viewRight.coerceIn(clampedLeft, width.coerceAtLeast(clampedLeft))
+        val clampedBottom = viewBottom.coerceIn(clampedTop, height.coerceAtLeast(clampedTop))
+        return Rect(clampedLeft, clampedTop, clampedRight, clampedBottom)
     }
 
     override fun jumpTo(page: Int, withAnimation: Boolean) {

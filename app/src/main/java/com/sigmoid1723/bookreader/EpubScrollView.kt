@@ -202,6 +202,16 @@ internal class EpubScrollView(
         return evaluateSpeechJavascript("window.bookreaderLocatorVisible?.($payload)") == "true"
     }
 
+    fun readSelectedText(callback: (String) -> Unit) {
+        evaluateJavascript("window.bookreaderSelectedText ? window.bookreaderSelectedText() : ''") { raw ->
+            callback(TextLookup.decodeJsString(raw))
+        }
+    }
+
+    fun clearTextSelection() {
+        evaluateJavascript("window.bookreaderClearSelection?.()", null)
+    }
+
     fun release() {
         channel?.close()
         channel = null
