@@ -149,6 +149,49 @@ internal suspend fun EpubNavigatorFragment.goToBookmark(script: String, bookmark
 }
 
 @OptIn(ExperimentalReadiumApi::class)
+internal suspend fun EpubNavigatorFragment.goToHighlight(script: String, highlight: Locator) {
+    val fallback = highlight.copy(
+        locations = Locator.Locations(progression = highlight.locations.progression),
+        text = Locator.Text(),
+    )
+    if (currentLocator.value.href.removeFragment() != highlight.href.removeFragment()) {
+        go(fallback, animated = false)
+    }
+    val payload = JSONObject()
+        .put("selector", highlight.locations["cssSelector"])
+        .put("start", highlight.locations["highlightStart"])
+        .put("length", highlight.locations["highlightLength"])
+        .put("bodyQuote", highlight.locations["highlightBodyQuote"])
+        .put("occurrence", highlight.locations["highlightOccurrence"])
+        .put("quote", highlight.text.highlight)
+        .put("before", highlight.text.before)
+        .put("after", highlight.text.after)
+    val path = JSONObject.quote("/" + android.net.Uri.decode(highlight.href.removeFragment().toString()).trimStart('/'))
+    val rtl = overflow.value.readingProgression == ReadingProgression.RTL
+    val call = "highlightPage($payload, $rtl)"
+    val progression = withTimeoutOrNull(2500) {
+        var result: Double? = null
+        while (result == null) {
+            if (evaluateJavascript("decodeURI(location.pathname).endsWith($path) && document.fonts.status === 'loaded'") == "true") {
+                result = speechScript(script, call, ::evaluateJavascript)?.toDoubleOrNull()
+            }
+            if (result == null) delay(32)
+        }
+        result
+    }
+    go(
+        fallback.copy(locations = Locator.Locations(progression = progression ?: highlight.locations.progression)),
+        animated = false,
+    )
+}
+
+internal suspend fun WebView.readSelectionAnchor(script: String): JSONObject? {
+    val raw = speechScript(script, "selectionAnchor()", ::evaluateSpeechJavascript)
+    val trimmed = raw?.takeIf { it.startsWith("{") } ?: return null
+    return runCatching { JSONObject(trimmed) }.getOrNull()
+}
+
+@OptIn(ExperimentalReadiumApi::class)
 internal suspend fun EpubNavigatorFragment.goToSearchMatch(
     script: String, match: Locator, isSelected: () -> Boolean,
 ): Locator? {

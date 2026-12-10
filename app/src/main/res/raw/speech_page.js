@@ -278,6 +278,144 @@ function createBookreaderSpeech(window, document) {
         return pageProgression(bookmarkRange(selector, offset)?.getClientRects()[0], rtl);
     }
 
+    function indexBody() {
+        const body = document.body || document.documentElement;
+        return body ? indexText(body) : null;
+    }
+
+    function rangeToIndexedSpan(range, bodyIndex) {
+        let minRaw = Infinity;
+        let maxRaw = -1;
+        for (const entry of bodyIndex.nodes) {
+            const node = entry.node;
+            let intersects = false;
+            try {
+                intersects = range.intersectsNode(node);
+            } catch (_) {
+                intersects = false;
+            }
+            if (!intersects) continue;
+            const localStart = node === range.startContainer ? range.startOffset : 0;
+            const localEnd = node === range.endContainer ? range.endOffset : node.length;
+            if (localEnd <= localStart) continue;
+            const rawStart = entry.start + localStart;
+            const rawEnd = entry.start + localEnd;
+            if (rawStart < minRaw) minRaw = rawStart;
+            if (rawEnd > maxRaw) maxRaw = rawEnd;
+        }
+        if (minRaw === Infinity || maxRaw <= minRaw) return null;
+        let start = bodyIndex.offsets.findIndex(o => o >= minRaw);
+        if (start < 0) return null;
+        let end = bodyIndex.offsets.findIndex(o => o >= maxRaw);
+        if (end < 0) end = bodyIndex.offsets.length;
+        while (start < end && bodyIndex.text[start] === " ") start++;
+        while (end > start && bodyIndex.text[end - 1] === " ") end--;
+        return end > start ? {start, end} : null;
+    }
+
+    function selectionAnchor() {
+        const sel = document.getSelection?.();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+        const range = sel.getRangeAt(0);
+        const body = document.body || document.documentElement;
+        if (!body) return null;
+        const bodyIndex = indexText(body);
+        if (!bodyIndex.text.length) return null;
+        const span = rangeToIndexedSpan(range, bodyIndex);
+        if (!span) return null;
+        const bodyQuote = bodyIndex.text.slice(span.start, span.end);
+        if (!bodyQuote) return null;
+        const rawSel = sel.toString();
+        const quote = rawSel.replace(/[ \t\r\f]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim() || bodyQuote;
+        const before = bodyIndex.text.slice(Math.max(0, span.start - 64), span.start);
+        const after = bodyIndex.text.slice(span.end, Math.min(bodyIndex.text.length, span.end + 64));
+
+        let occurrence = 0;
+        for (let pos = bodyIndex.text.indexOf(bodyQuote); pos >= 0 && pos < span.start;
+            pos = bodyIndex.text.indexOf(bodyQuote, pos + 1)) {
+            occurrence++;
+        }
+
+        const common = range.commonAncestorContainer;
+        let block = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+        while (block && block.parentElement && block !== body &&
+            window.getComputedStyle(block).display.startsWith("inline")) {
+            block = block.parentElement;
+        }
+        if (!block || !body.contains(block)) block = body;
+
+        const prefix = range.cloneRange();
+        prefix.selectNodeContents(block);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        const suffix = range.cloneRange();
+        suffix.selectNodeContents(block);
+        suffix.setStart(range.endContainer, range.endOffset);
+        const domQuote = range.toString();
+        const domBeforeFull = prefix.toString();
+        const domBefore = domBeforeFull.includes(domQuote) ? domBeforeFull.slice(-160) : domBeforeFull.slice(-80);
+        const domAfter = suffix.toString().slice(0, 80);
+
+        const rect = range.getClientRects()[0] || range.getBoundingClientRect();
+        const scroller = document.scrollingElement;
+        const progression = rect && scroller && scroller.scrollHeight > 0
+            ? Math.max(0, Math.min(1, (scrollY + rect.top) / scroller.scrollHeight))
+            : 0;
+
+        return {
+            selector: selectorFor(block),
+            start: span.start,
+            length: span.end - span.start,
+            occurrence,
+            quote,
+            bodyQuote,
+            before,
+            after,
+            domQuote,
+            domBefore,
+            domAfter,
+            progression,
+        };
+    }
+
+    function highlightRange(target, cachedBodyIndex) {
+        if (!target) return null;
+        const bodyIndex = cachedBodyIndex || indexBody();
+        if (!bodyIndex || !bodyIndex.text.length) return null;
+        const start = target.start ?? target.highlightStart;
+        const length = target.length ?? target.highlightLength;
+        const bodyQuote = target.bodyQuote || target.highlightBodyQuote || target.quote;
+        if (start != null && length > 0 && start >= 0 && start + length <= bodyIndex.text.length) {
+            const slice = bodyIndex.text.slice(start, start + length);
+            if (!bodyQuote || slice === bodyQuote) {
+                return indexedRange(bodyIndex, start, length);
+            }
+        }
+        if (bodyQuote) {
+            const matched = searchRange({
+                quote: bodyQuote,
+                before: target.before,
+                after: target.after,
+                occurrence: target.occurrence ?? target.highlightOccurrence ?? 0,
+            });
+            if (matched) return matched;
+        }
+        if (target.quote) {
+            return sentenceRange(target.selector, target.quote, target.before);
+        }
+        return null;
+    }
+
+    function highlightRects(target, cachedBodyIndex) {
+        const range = highlightRange(target, cachedBodyIndex);
+        if (!range) return [];
+        return Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0);
+    }
+
+    function highlightPage(target, rtl) {
+        return pageProgression(highlightRange(target)?.getClientRects()[0], rtl);
+    }
+
     return {hit, follow, anchor, visibleAnchor, sentenceRange, sentenceRects, searchRange, searchPage,
-        bookmarkRange, bookmarkPage, wordVisible};
+        bookmarkRange, bookmarkPage, wordVisible, indexBody, selectionAnchor, highlightRange,
+        highlightRects, highlightPage};
 }

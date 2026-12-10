@@ -41,6 +41,7 @@ import androidx.core.view.isVisible
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -99,13 +100,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
+import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.preferences.FontFamily as EpubFontFamily
+import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
@@ -166,6 +170,7 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var headerShadow: View
     private lateinit var footerShadow: View
     private lateinit var jumpReturnOverlay: ComposeView
+    private lateinit var dialogHost: ComposeView
     private lateinit var playbackControls: PlaybackOverlay
     private var playbackPosition = Offset(1f, 1f)
     private var playbackInsets = Insets.NONE
@@ -211,6 +216,18 @@ class ReaderActivity : FragmentActivity() {
     private var savingBookmark by mutableStateOf(false)
     private var bookmarkMessage by mutableStateOf<String?>(null)
     private var bookmarkJump: Job? = null
+    private var bookHighlights by mutableStateOf<List<Highlight>>(emptyList())
+    private var highlightEditor by mutableStateOf<HighlightEditorState?>(null)
+    private var showingExportDialog by mutableStateOf(false)
+    private var pendingExportContent: String? = null
+    private var highlightsJob: Job? = null
+    private var highlightSelectionJob: Job? = null
+    private val exportMarkdownLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.MARKDOWN.mimeType)
+    ) { uri -> finishExportToUri(uri, ExportFormat.MARKDOWN) }
+    private val exportTextLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.PLAIN_TEXT.mimeType)
+    ) { uri -> finishExportToUri(uri, ExportFormat.PLAIN_TEXT) }
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
     private var appearance by mutableStateOf(Appearance())
     private var bookLength by mutableStateOf<BookReadingLength?>(null)
@@ -245,6 +262,9 @@ class ReaderActivity : FragmentActivity() {
         jumpReturnOverlay = ComposeView(this).apply {
             setContent { BookreaderTheme(appearance) { JumpReturnBar() } }
         }
+        dialogHost = ComposeView(this).apply {
+            setContent { BookreaderTheme(appearance) { ReaderDialogs() } }
+        }
         playbackControls = PlaybackOverlay().apply {
             isVisible = false
             addView(ComposeView(this@ReaderActivity).apply {
@@ -275,6 +295,7 @@ class ReaderActivity : FragmentActivity() {
             jumpReturnOverlay,
             FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL),
         )
+        root.addView(dialogHost, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
         playbackControls.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlaybackButton() }
         header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeChromeShadows() }
@@ -542,7 +563,13 @@ class ReaderActivity : FragmentActivity() {
             }
             if (continuous) {
                 val reader = EpubScrollView(this, opened, initial, speechScript, appearance,
-                    onTap = { locator -> handleTap { locator } },
+                    onTap = { locator, highlightId ->
+                        if (!listening && !searchActive && highlightId != null) {
+                            openHighlightEditorById(highlightId)
+                        } else {
+                            handleTap { locator }
+                        }
+                    },
                     onReady = { if (!isDestroyed) readerReady(selected) },
                     onUserScroll = ::onUserBrowsed,
                     onInternalLink = { origin ->
@@ -627,6 +654,15 @@ class ReaderActivity : FragmentActivity() {
             epub = fragment
             supportFragmentManager.disablePagedOverscroll(fragment)
             supportFragmentManager.commitNow { add(host.id, fragment) }
+            fragment.addDecorationListener("highlights", object : DecorableNavigator.Listener {
+                override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
+                    if (listening || searchActive) return false
+                    val id = (event.decoration.extras["highlightId"] as? Number)?.toLong()
+                        ?: event.decoration.id.removePrefix("highlight-").toLongOrNull()
+                        ?: return false
+                    return openHighlightEditorById(id)
+                }
+            })
             positionJob = lifecycleScope.launch {
                 exactAnchor?.let { fragment.goToBookmark(speechScript, it) }
                 readerReady(selected)
@@ -672,6 +708,16 @@ class ReaderActivity : FragmentActivity() {
         playbackControls.isVisible = fullScreen && listening
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { followSpeech(selected) }
+        }
+        if (selected.format != "PDF") {
+            highlightsJob?.cancel()
+            highlightsJob = lifecycleScope.launch {
+                library.books.observeHighlights(selected.id).collect { list ->
+                    val sorted = NotesExporter.sortForReadingOrder(list, publication)
+                    bookHighlights = sorted
+                    syncHighlightDecorations(sorted)
+                }
+            }
         }
         val openedAt = System.currentTimeMillis()
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
@@ -1146,8 +1192,13 @@ class ReaderActivity : FragmentActivity() {
     }
 
     private fun submitPageAppearance() {
-        if (publication?.metadata?.presentation?.layout == EpubLayout.FIXED) return
+        val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+        if (fixed) return
         epubScroll?.setAppearance(appearance)
+        if (bookHighlights.isNotEmpty()) {
+            val darkPage = appearance.pageTheme(resources.configuration, fixedLayout = false) == Theme.DARK
+            epubScroll?.setHighlights(bookHighlights, darkPage)
+        }
         val navigator = epub ?: return
         val preferences = appearance.preferences(resources.configuration)
         if (navigator.settings.value.theme != preferences.theme) {
@@ -1394,6 +1445,300 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private suspend fun syncHighlightDecorations(highlights: List<Highlight>) {
+        val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+        val darkPage = appearance.pageTheme(resources.configuration, fixed) == Theme.DARK
+        epubScroll?.setHighlights(highlights, darkPage)
+        epub?.applyDecorations(
+            highlights.mapNotNull { item ->
+                runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull()?.let { loc ->
+                    val color = HighlightColor.fromName(item.color)
+                    Decoration(
+                        id = "highlight-${item.id}",
+                        locator = loc,
+                        style = Decoration.Style.Highlight(color.tintColor),
+                        extras = mapOf("highlightId" to item.id),
+                    )
+                }
+            },
+            "highlights",
+        )
+    }
+
+    private fun openHighlightEditorById(id: Long): Boolean {
+        val existing = bookHighlights.firstOrNull { it.id == id } ?: return false
+        highlightEditor = HighlightEditorState(
+            existing = existing,
+            bookId = existing.bookId,
+            anchor = existing.anchor,
+            href = existing.href,
+            locator = existing.locator,
+            quote = existing.quote,
+            chapter = existing.chapter,
+            initialColor = HighlightColor.fromName(existing.color),
+            initialNote = existing.note,
+        )
+        return true
+    }
+
+    private fun openHighlight(item: Highlight) {
+        showingBookmarks = false
+        bookmarkJump?.cancel()
+        onUserBrowsed()
+        val target = runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull() ?: return
+        captureCurrentJumpOrigin()?.let { origin ->
+            val destination = JumpOrigin(
+                locatorJson = target.toJSON().toString(),
+                label = item.chapter.ifBlank { item.quote.take(36) },
+            )
+            if (!JumpHistory.isSameSpot(origin, destination)) {
+                recordJumpOrigin(origin)
+            }
+        }
+        epubScroll?.go(target)
+        epub?.let { navigator ->
+            bookmarkJump = lifecycleScope.launch { navigator.goToHighlight(speechScript, target) }
+        }
+    }
+
+    private fun saveHighlightFromEditor(state: HighlightEditorState, color: HighlightColor, note: String) {
+        highlightEditor = null
+        HighlightColor.savePreferred(this, color)
+        lifecycleScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = state.existing ?: library.books.findHighlight(state.bookId, state.anchor)
+            if (existing != null) {
+                library.books.updateHighlight(
+                    existing.copy(
+                        color = color.name,
+                        note = note,
+                        updatedAt = now,
+                    )
+                )
+            } else {
+                library.books.insertHighlight(
+                    Highlight(
+                        bookId = state.bookId,
+                        anchor = state.anchor,
+                        href = state.href,
+                        locator = state.locator,
+                        quote = state.quote,
+                        note = note,
+                        color = color.name,
+                        chapter = state.chapter,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+            }
+        }
+    }
+
+    private fun deleteHighlight(item: Highlight) {
+        if (highlightEditor?.existing?.id == item.id) {
+            highlightEditor = null
+        }
+        lifecycleScope.launch {
+            library.books.deleteHighlight(item)
+        }
+    }
+
+    private fun startHighlightFromSelection(webView: WebView, mode: ActionMode) {
+        val selected = book ?: return
+        val opened = publication ?: return
+        if (selected.format == "PDF") return
+        highlightSelectionJob?.cancel()
+        if (webView is EpubScrollView) {
+            webView.readSelectionAnchor { anchorJson ->
+                mode.finish()
+                clearWebViewSelection(webView)
+                if (isFinishing || isDestroyed || anchorJson == null) return@readSelectionAnchor
+                val pageIndex = anchorJson.optInt("page", -1)
+                val base = webView.locatorForPageIndex(pageIndex) ?: readingLocation ?: return@readSelectionAnchor
+                openHighlightEditorFromAnchor(selected, opened, base, anchorJson, null)
+            }
+            return
+        }
+        highlightSelectionJob = lifecycleScope.launch {
+            val navigator = epub
+            val readiumSelection = runCatching { navigator?.currentSelection() }.getOrNull()
+            val anchorJson = webView.readSelectionAnchor(speechScript)
+            mode.finish()
+            clearWebViewSelection(webView)
+            if (isFinishing || isDestroyed) return@launch
+            val webHref = webView.url?.let { rawUrl ->
+                val path = Uri.parse(rawUrl).path.orEmpty()
+                opened.readingOrder.firstOrNull {
+                    path.endsWith("/" + Uri.decode(it.url().toString()).trimStart('/'))
+                }?.let(opened::locatorFromLink)
+            }
+            val base = readiumSelection?.locator ?: webHref ?: navigator?.currentLocator?.value ?: readingLocation ?: return@launch
+            openHighlightEditorFromAnchor(selected, opened, base, anchorJson, readiumSelection?.locator)
+        }
+    }
+
+    private fun openHighlightEditorFromAnchor(
+        selected: Book,
+        opened: Publication,
+        base: Locator,
+        anchorJson: JSONObject?,
+        readiumLocator: Locator?,
+    ) {
+        val quote = anchorJson?.optString("quote")?.takeIf { it.isNotBlank() }
+            ?: readiumLocator?.text?.highlight?.trim()?.takeIf { it.isNotBlank() }
+            ?: return
+        val hrefClean = base.href.removeFragment().toString()
+        val start = anchorJson?.optInt("start", -1)?.takeIf { it >= 0 }
+        val length = anchorJson?.optInt("length", 0)?.takeIf { it > 0 }
+        val selector = anchorJson?.optString("selector")?.takeIf { it.isNotBlank() }
+            ?: readiumLocator?.locations?.get("cssSelector") as? String
+        val bodyQuote = anchorJson?.optString("bodyQuote")?.takeIf { it.isNotBlank() }
+        val occurrence = anchorJson?.optInt("occurrence", 0) ?: 0
+        val domQuote = anchorJson?.optString("domQuote")?.takeIf { it.isNotBlank() }
+            ?: readiumLocator?.text?.highlight
+            ?: quote
+        val domBefore = anchorJson?.optString("domBefore")
+            ?: readiumLocator?.text?.before
+        val domAfter = anchorJson?.optString("domAfter")
+            ?: readiumLocator?.text?.after
+        val extraLocations = buildMap<String, Any> {
+            putAll(base.locations.otherLocations)
+            selector?.let { put("cssSelector", it) }
+            start?.let { put("highlightStart", it) }
+            length?.let { put("highlightLength", it) }
+            bodyQuote?.let { put("highlightBodyQuote", it) }
+            if (anchorJson != null) put("highlightOccurrence", occurrence)
+        }
+        val progression = anchorJson?.optDouble("progression")?.takeIf { it.isFinite() && it in 0.0..1.0 }
+            ?: base.locations.progression
+        val text = if (readiumLocator != null && !readiumLocator.text.highlight.isNullOrBlank()) {
+            readiumLocator.text
+        } else {
+            Locator.Text(before = domBefore, highlight = domQuote, after = domAfter)
+        }
+        val locator = base.copy(
+            locations = base.locations.copy(
+                progression = progression,
+                otherLocations = extraLocations,
+            ),
+            text = text,
+        )
+        val anchorKey = if (start != null && length != null) {
+            JSONArray(listOf(hrefClean, start, length)).toString()
+        } else {
+            JSONArray(listOf(hrefClean, domQuote, domBefore.orEmpty())).toString()
+        }
+        val fixed = opened.metadata.presentation.layout == EpubLayout.FIXED
+        val chapter = chapterTitleForLocator(opened, locator, fixed)
+        lifecycleScope.launch {
+            val existing = library.books.findHighlight(selected.id, anchorKey)
+            if (isFinishing || isDestroyed) return@launch
+            highlightEditor = HighlightEditorState(
+                existing = existing,
+                bookId = selected.id,
+                anchor = anchorKey,
+                href = hrefClean,
+                locator = locator.toJSON().toString(),
+                quote = existing?.quote ?: quote,
+                chapter = existing?.chapter?.ifBlank { chapter } ?: chapter,
+                initialColor = existing?.let { HighlightColor.fromName(it.color) }
+                    ?: HighlightColor.loadPreferred(this@ReaderActivity),
+                initialNote = existing?.note.orEmpty(),
+            )
+        }
+    }
+
+    private fun startNotesExport(format: ExportFormat) {
+        val selected = book ?: return
+        showingExportDialog = false
+        lifecycleScope.launch {
+            val bookmarks = library.books.observeBookmarks(selected.id).first()
+            val highlights = bookHighlights
+            val content = NotesExporter.format(format, selected, highlights, bookmarks)
+            val fileName = NotesExporter.suggestedFileName(selected.title, format)
+            val override = NotesExporter.exportLauncherOverride
+            if (override != null) {
+                override(format, fileName, content)
+                bookmarkMessage = if (format == ExportFormat.MARKDOWN) {
+                    "Exported to Markdown."
+                } else {
+                    "Exported to plain text."
+                }
+                return@launch
+            }
+            pendingExportContent = content
+            try {
+                if (format == ExportFormat.MARKDOWN) {
+                    exportMarkdownLauncher.launch(fileName)
+                } else {
+                    exportTextLauncher.launch(fileName)
+                }
+            } catch (_: ActivityNotFoundException) {
+                pendingExportContent = null
+                bookmarkMessage = "No file picker available to save this export."
+            }
+        }
+    }
+
+    private fun copyNotesExport(format: ExportFormat) {
+        val selected = book ?: return
+        showingExportDialog = false
+        lifecycleScope.launch {
+            val bookmarks = library.books.observeBookmarks(selected.id).first()
+            val content = NotesExporter.format(format, selected, bookHighlights, bookmarks)
+            copyToClipboard(content)
+            bookmarkMessage = if (format == ExportFormat.MARKDOWN) {
+                "Copied notes as Markdown."
+            } else {
+                "Copied notes as plain text."
+            }
+        }
+    }
+
+    private fun finishExportToUri(uri: Uri?, format: ExportFormat) {
+        val content = pendingExportContent
+        pendingExportContent = null
+        if (uri == null || content == null) return
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                NotesExporter.writeToUri(contentResolver, uri, content)
+            }
+            val message = if (result.isSuccess) {
+                if (format == ExportFormat.MARKDOWN) "Exported to Markdown." else "Exported to plain text."
+            } else {
+                "Could not save export file."
+            }
+            bookmarkMessage = message
+            Toast.makeText(this@ReaderActivity, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Composable
+    private fun ReaderDialogs() {
+        val selected = book
+        highlightEditor?.let { state ->
+            HighlightEditorDialog(
+                state = state,
+                onSave = { color, note -> saveHighlightFromEditor(state, color, note) },
+                onDelete = state.existing?.let { existing -> { deleteHighlight(existing) } },
+                onCopyQuote = { text -> copyToClipboard(text) },
+                onDismiss = { highlightEditor = null },
+            )
+        }
+        if (showingExportDialog && selected != null) {
+            val bookmarks by remember(selected.id) { library.books.observeBookmarks(selected.id) }
+                .collectAsState(initial = emptyList())
+            ExportNotesDialog(
+                highlightCount = bookHighlights.size,
+                noteCount = bookHighlights.count { it.note.isNotBlank() },
+                bookmarkCount = bookmarks.size,
+                onExportFile = ::startNotesExport,
+                onCopyAll = ::copyNotesExport,
+                onDismiss = { showingExportDialog = false },
+            )
+        }
+    }
+
     @Composable
     private fun Header() {
         val selected = book
@@ -1402,12 +1747,29 @@ class ReaderActivity : FragmentActivity() {
             val bookmarks by remember(selected.id) { library.books.observeBookmarks(selected.id) }
                 .collectAsState(initial = emptyList())
             BookmarksDialog(
-                bookmarks, savingBookmark, bookmarkMessage,
+                bookmarks = bookmarks,
+                highlights = bookHighlights,
+                supportsHighlights = selected.format != "PDF",
+                saving = savingBookmark,
+                message = bookmarkMessage,
                 onSave = { saveBookmark(selected) },
                 onOpen = ::openBookmark,
                 onDelete = { bookmark ->
                     bookmarkMessage = null
                     lifecycleScope.launch { library.books.deleteBookmark(bookmark) }
+                },
+                onOpenHighlight = ::openHighlight,
+                onEditHighlight = { item ->
+                    bookmarkMessage = null
+                    openHighlightEditorById(item.id)
+                },
+                onDeleteHighlight = { item ->
+                    bookmarkMessage = null
+                    deleteHighlight(item)
+                },
+                onExport = {
+                    bookmarkMessage = null
+                    showingExportDialog = true
                 },
                 onDismiss = { showingBookmarks = false },
             )
@@ -2681,6 +3043,8 @@ class ReaderActivity : FragmentActivity() {
 
     override fun onStop() {
         clearPdfSelection()
+        highlightSelectionJob?.cancel()
+        highlightSelectionJob = null
         voiceDialogSource = null
         clearBrowseDeferral()
         pdf?.cancelAutoCenter()
@@ -2839,6 +3203,10 @@ class ReaderActivity : FragmentActivity() {
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId == R.id.action_highlight) {
+                startHighlightFromSelection(webView, mode)
+                return true
+            }
             val action = when (item.itemId) {
                 R.id.action_translate -> TextLookupAction.TRANSLATE
                 R.id.action_dictionary -> TextLookupAction.DICTIONARY
@@ -2872,7 +3240,8 @@ class ReaderActivity : FragmentActivity() {
                 val existing = menu.getItem(i)
                 val isCopy = existing.itemId == android.R.id.copy ||
                     existing.title?.toString().equals("Copy", ignoreCase = true)
-                val isLookup = existing.itemId == R.id.action_translate ||
+                val isLookup = existing.itemId == R.id.action_highlight ||
+                    existing.itemId == R.id.action_translate ||
                     existing.itemId == R.id.action_dictionary
                 if (isCopy) {
                     copyOrder = existing.order
@@ -2888,6 +3257,10 @@ class ReaderActivity : FragmentActivity() {
                 }
             }
             val insertOrder = copyOrder ?: 1
+            if (menu.findItem(R.id.action_highlight) == null) {
+                menu.add(Menu.NONE, R.id.action_highlight, insertOrder, "Highlight")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
             if (menu.findItem(R.id.action_translate) == null) {
                 menu.add(Menu.NONE, R.id.action_translate, insertOrder, "Translate")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -2895,6 +3268,11 @@ class ReaderActivity : FragmentActivity() {
             if (menu.findItem(R.id.action_dictionary) == null) {
                 menu.add(Menu.NONE, R.id.action_dictionary, insertOrder, "Dictionary")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+            menu.findItem(R.id.action_highlight)?.apply {
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                isVisible = true
+                isEnabled = true
             }
             menu.findItem(R.id.action_translate)?.apply {
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)

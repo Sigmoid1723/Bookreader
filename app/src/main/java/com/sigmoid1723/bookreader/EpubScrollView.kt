@@ -39,7 +39,7 @@ internal class EpubScrollView(
     initial: Locator?,
     private val speechScript: String,
     appearance: Appearance,
-    private val onTap: (Locator?) -> Unit,
+    private val onTap: (Locator?, Long?) -> Unit,
     private val onReady: () -> Unit,
     private val onUserScroll: () -> Unit = {},
     private val onInternalLink: (Locator?) -> Unit = {},
@@ -61,6 +61,7 @@ internal class EpubScrollView(
     private var pendingDestination = destination(initialPage, initial)
     private var pageStyle = pageStyle(appearance)
     private var pendingSpeech: Any = JSONObject.NULL
+    private var pendingHighlights: JSONArray = JSONArray()
     private val document = """<!doctype html>
         <html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -70,7 +71,8 @@ internal class EpubScrollView(
             section { position: relative; overflow: hidden; }
             .fixed section + section { margin-top: 8px; }
             iframe { position: absolute; top: 0; left: 0; transform-origin: top left; border: 0; }
-            .speech, .search-match { position: absolute; inset: 0; pointer-events: none; }
+            .user-highlights, .speech, .search-match { position: absolute; inset: 0; pointer-events: none; }
+            .user-highlights > div { position: absolute; border-radius: 2px; box-sizing: border-box; }
             .speech > div, .search-match > div { position: absolute; background: var(--speech-color); }
         </style>
         <script defer src="/speech.js"></script><script defer src="/reader.js"></script>
@@ -107,6 +109,7 @@ internal class EpubScrollView(
                     .put("style", pageStyle)
                     .put("destination", pendingDestination)
                     .put("speech", pendingSpeech)
+                    .put("highlights", pendingHighlights)
                 postWebMessage(WebMessage(config.toString(), arrayOf(ports[1])), Uri.parse(ORIGIN))
             }
         }
@@ -134,6 +137,43 @@ internal class EpubScrollView(
         locator?.let { value.put("match", destination(indexOf(it.href), it)) }
         send("search", value)
     }
+
+    fun setHighlights(highlights: List<Highlight>, darkPage: Boolean) {
+        val array = JSONArray()
+        for (item in highlights) {
+            val loc = runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull() ?: continue
+            val pageIndex = indexOf(loc.href)
+            if (pageIndex < 0) continue
+            val color = HighlightColor.fromName(item.color)
+            val entry = JSONObject()
+                .put("id", item.id)
+                .put("page", pageIndex)
+                .put("selector", loc.locations["cssSelector"])
+                .put("start", loc.locations["highlightStart"])
+                .put("length", loc.locations["highlightLength"])
+                .put("bodyQuote", loc.locations["highlightBodyQuote"])
+                .put("occurrence", loc.locations["highlightOccurrence"])
+                .put("quote", loc.text.highlight ?: item.quote)
+                .put("before", loc.text.before.orEmpty())
+                .put("after", loc.text.after.orEmpty())
+                .put("color", color.scrollFillCss(darkPage))
+                .put("borderColor", color.scrollNoteBorderCss())
+                .put("hasNote", item.note.isNotBlank())
+            array.put(entry)
+        }
+        pendingHighlights = array
+        send("highlights", array)
+    }
+
+    fun readSelectionAnchor(callback: (JSONObject?) -> Unit) {
+        evaluateJavascript("window.bookreaderSelectionAnchor ? window.bookreaderSelectionAnchor() : ''") { raw ->
+            val decoded = TextLookup.decodeJsString(raw)
+            val json = if (decoded.startsWith("{")) runCatching { JSONObject(decoded) }.getOrNull() else null
+            callback(json)
+        }
+    }
+
+    fun locatorForPageIndex(index: Int): Locator? = locatorAt(index)
 
     fun follow(
         passage: Locator?,
@@ -229,9 +269,17 @@ internal class EpubScrollView(
         when (message.optString("type")) {
             "ready" -> onReady()
             "position" -> locatorFromPosition(message)?.let { position.value = it }
-            "tap" -> onTap(locatorAt(page)?.let { locator ->
-                sentenceAtHit(publication, locator, message.optJSONObject("hit"))
-            })
+            "tap" -> {
+                val highlightId = if (message.has("highlightId") && !message.isNull("highlightId")) {
+                    message.optLong("highlightId", -1L).takeIf { it > 0L }
+                } else null
+                onTap(
+                    locatorAt(page)?.let { locator ->
+                        sentenceAtHit(publication, locator, message.optJSONObject("hit"))
+                    },
+                    highlightId,
+                )
+            }
             "link" -> openLink(
                 Uri.parse(message.optString("href")),
                 message.optJSONObject("origin")?.let(::locatorFromPosition) ?: position.value,
@@ -313,6 +361,10 @@ internal class EpubScrollView(
         .put("progression", locator?.locations?.progression)
         .put("selector", locator?.locations?.get("cssSelector"))
         .put("bookmarkOffset", locator?.locations?.get("bookmarkOffset"))
+        .put("highlightStart", locator?.locations?.get("highlightStart"))
+        .put("highlightLength", locator?.locations?.get("highlightLength"))
+        .put("highlightBodyQuote", locator?.locations?.get("highlightBodyQuote"))
+        .put("highlightOccurrence", locator?.locations?.get("highlightOccurrence"))
         .put("occurrence", locator?.locations?.get("searchOccurrence"))
         .put("quote", locator?.text?.highlight)
         .put("before", locator?.text?.before)

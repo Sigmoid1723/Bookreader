@@ -105,9 +105,24 @@ interface BookDao {
 
     @Delete
     suspend fun deleteBookmark(bookmark: Bookmark)
+
+    @Query("SELECT * FROM highlights WHERE bookId = :bookId ORDER BY createdAt DESC, id DESC")
+    fun observeHighlights(bookId: String): Flow<List<Highlight>>
+
+    @Query("SELECT * FROM highlights WHERE bookId = :bookId AND anchor = :anchor LIMIT 1")
+    suspend fun findHighlight(bookId: String, anchor: String): Highlight?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHighlight(highlight: Highlight): Long
+
+    @Update
+    suspend fun updateHighlight(highlight: Highlight)
+
+    @Delete
+    suspend fun deleteHighlight(highlight: Highlight)
 }
 
-@Database(entities = [Book::class, Bookmark::class], version = 6, exportSchema = false)
+@Database(entities = [Book::class, Bookmark::class, Highlight::class], version = 7, exportSchema = false)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 
@@ -151,6 +166,29 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX index_bookmarks_bookId_anchor ON bookmarks (bookId, anchor)")
             }
         }
+
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS highlights (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bookId TEXT NOT NULL,
+                        anchor TEXT NOT NULL,
+                        href TEXT NOT NULL,
+                        locator TEXT NOT NULL,
+                        quote TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        color TEXT NOT NULL,
+                        chapter TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        FOREIGN KEY(bookId) REFERENCES books(id) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_highlights_bookId ON highlights (bookId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_highlights_bookId_anchor ON highlights (bookId, anchor)")
+            }
+        }
     }
 }
 
@@ -160,7 +198,8 @@ class BookreaderApp : Application() {
     val library by lazy {
         val db = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db")
             .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
-                LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5, LibraryDatabase.MIGRATION_5_6)
+                LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5,
+                LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7)
             .build()
         Library(this, db.books())
     }

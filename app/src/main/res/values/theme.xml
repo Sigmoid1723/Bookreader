@@ -7,6 +7,7 @@
     <item name="reader_container" type="id" />
     <item name="action_translate" type="id" />
     <item name="action_dictionary" type="id" />
+    <item name="action_highlight" type="id" />
     <item name="action_copy_selection" type="id" />
     <item name="action_select_sentence" type="id" />
 </resources>

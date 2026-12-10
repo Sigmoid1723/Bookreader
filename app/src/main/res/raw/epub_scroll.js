@@ -3,6 +3,7 @@
     let channel;
     let speech;
     let search = {};
+    let userHighlights = {};
     let fixed;
     let style;
     let ready = false;
@@ -212,6 +213,49 @@
             drawQuote(page, page.searchHighlight, search.match);
     }
 
+    function renderUserHighlights(page) {
+        page.userHighlightsLayer.textContent = "";
+        page.highlightHits = [];
+        const list = userHighlights[page.index];
+        if (!list?.length || !page.tools) return;
+        const bodyIndex = page.tools.indexBody();
+        if (!bodyIndex) return;
+        const scale = fixed ? width / page.width : 1;
+        for (const item of list) {
+            const rects = page.tools.highlightRects(item, bodyIndex);
+            for (const rect of rects) {
+                const box = document.createElement("div");
+                Object.assign(box.style, {
+                    left: rect.left * scale + "px",
+                    top: rect.top * scale + "px",
+                    width: rect.width * scale + "px",
+                    height: rect.height * scale + "px",
+                    background: item.color,
+                    borderBottom: item.hasNote ? "2px solid " + item.borderColor : "",
+                });
+                page.userHighlightsLayer.append(box);
+                page.highlightHits.push({
+                    id: item.id,
+                    left: rect.left,
+                    top: rect.top,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                });
+            }
+        }
+    }
+
+    function setUserHighlights(list) {
+        userHighlights = {};
+        if (Array.isArray(list)) {
+            for (const item of list) {
+                if (item.page < 0) continue;
+                if (!userHighlights[item.page]) userHighlights[item.page] = [];
+                userHighlights[item.page].push(item);
+            }
+        }
+    }
+
     function drawQuote(page, layer, details) {
         const rects = details.occurrence != null ? page.tools.searchRange(details)?.getClientRects() || []
             : page.tools.sentenceRects(details.selector, details.quote, details.before);
@@ -228,7 +272,9 @@
         const doc = page.frame?.contentDocument;
         const fragment = target.fragment &&
             (doc?.getElementById(target.fragment) || doc?.getElementsByName?.(target.fragment)?.[0]);
-        const quote = target.bookmarkOffset != null ? page.tools?.bookmarkRange(target.selector, target.bookmarkOffset)
+        const quote = target.highlightStart != null && target.highlightLength != null
+            ? page.tools?.highlightRange(target)
+            : target.bookmarkOffset != null ? page.tools?.bookmarkRange(target.selector, target.bookmarkOffset)
             : target.occurrence != null ? page.tools?.searchRange(target)
             : target.quote && page.tools?.sentenceRange(target.selector, target.quote, target.before);
         const element = !fragment && target.selector && queryAnchor(doc, target.selector);
@@ -245,10 +291,12 @@
                 const qr = quote.getBoundingClientRect();
                 offset = (qr.top + qr.height / 2) * scale - view.center;
             } else {
-                const inset = target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0;
+                const isHighlight = target.highlightStart != null && target.highlightLength != null;
+                const inset = isHighlight ? innerHeight * 0.35
+                    : (target.bookmarkOffset != null || search.active ? innerHeight * 0.4 : 0);
                 offset = quote.getBoundingClientRect().top * scale - inset;
                 // A saved viewport can reflow while the previous chapter is still being measured.
-                if (target.bookmarkOffset != null && target.offset != null) offset = Math.max(0, offset);
+                if (isHighlight || (target.bookmarkOffset != null && target.offset != null)) offset = Math.max(0, offset);
             }
         }
         else if (element) offset = element.getBoundingClientRect().top * scale;
@@ -400,6 +448,7 @@
                     page.observer = new ResizeObserver(() => {
                         if (page.frame !== frame) return;
                         measure(page);
+                        renderUserHighlights(page);
                         renderSpeech(page, true);
                         renderSearch(page);
                         schedule();
@@ -415,9 +464,18 @@
                     const href = link.getAttribute("href") || link.getAttributeNS("http://www.w3.org/1999/xlink", "href");
                     try { send("link", {href: new URL(href, doc.baseURI).href, origin: visiblePosition()}); } catch (_) { /* Invalid link */ }
                 } else if (doc.getSelection()?.isCollapsed !== false) {
-                    send("tap", {page: page.index, hit: page.tools.hit(event.clientX, event.clientY)});
+                    const hitHighlight = page.highlightHits?.find(r =>
+                        event.clientX >= r.left - 4 && event.clientX <= r.right + 4 &&
+                        event.clientY >= r.top - 4 && event.clientY <= r.bottom + 4
+                    );
+                    send("tap", {
+                        page: page.index,
+                        hit: page.tools.hit(event.clientX, event.clientY),
+                        highlightId: hitHighlight ? hitHighlight.id : null,
+                    });
                 }
             });
+            renderUserHighlights(page);
             renderSpeech(page, true);
             renderSearch(page);
             finishNavigation(page);
@@ -446,6 +504,8 @@
             page.frame.remove();
             page.frame = null;
             page.tools = null;
+            page.userHighlightsLayer.textContent = "";
+            page.highlightHits = [];
             page.highlight.textContent = "";
             page.searchHighlight.textContent = "";
             loaded.delete(page);
@@ -481,6 +541,7 @@
         const config = JSON.parse(event.data);
         width = document.documentElement.clientWidth;
         speech = config.speech;
+        setUserHighlights(config.highlights);
         fixed = config.fixed;
         style = config.style;
         document.documentElement.classList.toggle("fixed", fixed);
@@ -493,6 +554,16 @@
             }
             return window.getSelection?.()?.toString() || "";
         };
+        window.bookreaderSelectionAnchor = () => {
+            for (const page of loaded) {
+                const sel = page.frame?.contentDocument?.getSelection?.();
+                if (sel && !sel.isCollapsed && sel.toString().trim()) {
+                    const anchor = page.tools?.selectionAnchor?.();
+                    if (anchor) return JSON.stringify({...anchor, page: page.index});
+                }
+            }
+            return "";
+        };
         window.bookreaderClearSelection = () => {
             window.getSelection?.()?.removeAllRanges();
             for (const page of loaded) {
@@ -501,14 +572,20 @@
         };
         for (const [index, entry] of config.pages.entries()) {
             const section = document.createElement("section");
+            const userHighlightsLayer = document.createElement("div");
+            userHighlightsLayer.className = "user-highlights";
+            userHighlightsLayer.setAttribute("aria-hidden", "true");
             const highlight = document.createElement("div");
             highlight.className = "speech";
             highlight.setAttribute("aria-hidden", "true");
             const searchHighlight = highlight.cloneNode();
             searchHighlight.className = "search-match";
             searchHighlight.style.setProperty("--speech-color", "rgba(255,179,0,.53)");
-            section.append(highlight, searchHighlight);
-            const page = {...entry, index, section, highlight, searchHighlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight};
+            section.append(userHighlightsLayer, highlight, searchHighlight);
+            const page = {
+                ...entry, index, section, userHighlightsLayer, highlightHits: [],
+                highlight, searchHighlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight,
+            };
             size(page);
             pages.push(page);
             document.body.append(section);
@@ -516,6 +593,10 @@
         channel.onmessage = event => {
             const {type, value} = JSON.parse(event.data);
             if (type === "go") go(value);
+            if (type === "highlights") {
+                setUserHighlights(value);
+                for (const page of loaded) renderUserHighlights(page);
+            }
             if (type === "search") {
                 if (!value.active && !value.match && !search.active && !search.match) return;
                 search = value;
@@ -587,6 +668,7 @@
         setScrollY(topOf(anchor) + relativeOffset * width);
         if (keepJump) jumpY = scrollY;
         for (const page of loaded) {
+            renderUserHighlights(page);
             renderSpeech(page, true);
             renderSearch(page);
         }
