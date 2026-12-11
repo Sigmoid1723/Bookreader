@@ -356,26 +356,31 @@ internal fun ReaderProgressScrubber(
                 stateDescription = stateLabel
             },
             thumb = {
-                val thumbSize = if (scrubbing) 18.dp else 14.dp
+                val motion = rememberMotionEnabled()
+                val thumbSize by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (scrubbing) 19.dp else 14.dp,
+                    animationSpec = if (motion) androidx.compose.animation.core.tween(140) else androidx.compose.animation.core.tween(0),
+                    label = "scrubberThumb",
+                )
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.size(thumbSize)
                             .clip(CircleShape)
                             .background(if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f))
-                            .border(1.5.dp, colors.surfaceContainerHigh, CircleShape),
+                            .border(2.dp, colors.surfaceContainerLowest, CircleShape),
                     )
                 }
             },
             track = { sliderState ->
                 val fill = sliderState.value.coerceIn(0f, 1f)
                 Box(
-                    Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                        .background(colors.onSurface.copy(alpha = 0.16f)),
+                    Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                        .background(colors.onSurface.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (fill > 0f) {
                         Box(
-                            Modifier.fillMaxWidth(fill).fillMaxHeight()
+                            Modifier.fillMaxWidth(fill).fillMaxHeight().clip(CircleShape)
                                 .background(if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f)),
                         )
                     }

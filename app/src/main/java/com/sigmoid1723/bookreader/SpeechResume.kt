@@ -157,12 +157,20 @@ internal fun BackToPlayingPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                painterResource(R.drawable.speaker),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = colors.onPrimaryContainer,
-            )
+            if (!paused) {
+                AnimatedAudioWave(
+                    playing = true,
+                    color = colors.onPrimaryContainer,
+                    modifier = Modifier.size(width = 16.dp, height = 14.dp),
+                )
+            } else {
+                Icon(
+                    painterResource(R.drawable.speaker),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = colors.onPrimaryContainer,
+                )
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,

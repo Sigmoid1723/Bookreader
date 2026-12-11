@@ -21,8 +21,8 @@ android {
         applicationId = "com.sigmoid1723.bookreader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.1.12"
+        versionCode = 14
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

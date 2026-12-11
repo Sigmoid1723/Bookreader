@@ -389,12 +389,24 @@ class ReaderActivity : FragmentActivity() {
             for (bar in chromeViews) {
                 bar.animate().cancel()
                 bar.alpha = 1f
+                bar.translationY = 0f
             }
         } else if (!header.isVisible && animatorsEnabled()) {
+            val slidePx = 16f * resources.displayMetrics.density
+            val interpolator = android.view.animation.DecelerateInterpolator(1.6f)
             for (bar in chromeViews) {
                 bar.animate().cancel()
                 bar.alpha = 0f
-                bar.animate().alpha(1f).setDuration(160).start()
+                bar.translationY = when (bar) {
+                    header, headerShadow -> -slidePx
+                    else -> slidePx
+                }
+                bar.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(190)
+                    .setInterpolator(interpolator)
+                    .start()
             }
         }
         header.isVisible = !enabled
@@ -2154,20 +2166,31 @@ class ReaderActivity : FragmentActivity() {
                 shape = CircleShape,
                 color = colors.surfaceContainerHigh,
                 contentColor = colors.onSurface,
-                border = BorderStroke(1.25.dp, if (status == SpeechStatus.PLAYING) colors.primary else colors.outline.copy(alpha = 0.55f)),
-                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    width = if (status == SpeechStatus.PLAYING) 1.5.dp else 1.25.dp,
+                    color = if (status == SpeechStatus.PLAYING) colors.primary else colors.outline.copy(alpha = 0.55f),
+                ),
+                shadowElevation = if (status == SpeechStatus.PLAYING) 8.dp else 6.dp,
             ) {
                 Row(
-                    Modifier.heightIn(min = 44.dp).padding(horizontal = 10.dp),
+                    Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(
-                        painterResource(R.drawable.speaker),
-                        null,
-                        Modifier.size(20.dp),
-                        tint = if (status == SpeechStatus.PLAYING) colors.primary else colors.onSurface,
-                    )
+                    if (status == SpeechStatus.PLAYING) {
+                        AnimatedAudioWave(
+                            playing = true,
+                            color = colors.primary,
+                            modifier = Modifier.size(width = 16.dp, height = 16.dp),
+                        )
+                    } else {
+                        Icon(
+                            painterResource(R.drawable.speaker),
+                            null,
+                            Modifier.size(20.dp),
+                            tint = colors.onSurface,
+                        )
+                    }
                     if (countdown != null) {
                         Icon(
                             painterResource(R.drawable.sleep_timer),

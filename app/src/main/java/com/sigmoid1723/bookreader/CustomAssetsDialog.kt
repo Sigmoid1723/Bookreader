@@ -153,39 +153,20 @@ internal fun CustomAssetsDialog(
                 }
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
 
-                val trackShape = RoundedCornerShape(10.dp)
-                val tabShape = RoundedCornerShape(8.dp)
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                        .background(colors.surfaceContainer, trackShape)
-                        .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), trackShape)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    for ((index, label) in listOf(0 to "Fonts (${customFonts.size})", 1 to "TTS voices (${customVoices.size})")) {
-                        val active = activeTab == index
-                        Box(
-                            Modifier.weight(1f).heightIn(min = 38.dp).clip(tabShape)
-                                .background(if (active) colors.primaryContainer else Color.Transparent)
-                                .then(if (active) Modifier.border(1.dp, colors.primary.copy(alpha = 0.6f), tabShape) else Modifier)
-                                .clickable(enabled = !isBusy, role = Role.Tab) {
-                                    activeTab = index
-                                    statusMessage = null
-                                    errorMessage = null
-                                }
-                                .semantics { selected = active }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    SlidingSegmentedTabs(
+                        items = listOf(
+                            SegmentedTabItem("Fonts (${customFonts.size})"),
+                            SegmentedTabItem("TTS voices (${customVoices.size})"),
+                        ),
+                        selectedIndex = activeTab,
+                        enabled = !isBusy,
+                        onSelect = { index ->
+                            activeTab = index
+                            statusMessage = null
+                            errorMessage = null
+                        },
+                    )
                 }
 
                 Column(
