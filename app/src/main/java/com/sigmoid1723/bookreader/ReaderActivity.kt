@@ -164,6 +164,12 @@ class ReaderActivity : FragmentActivity() {
     private var pdfActionMode: ActionMode? = null
     private var pdfSelectionJob: Job? = null
     private val pdfSelectionPaint = Paint()
+    private var pdfHighlightsByPage: Map<Int, List<PdfHighlightGeometry>> = emptyMap()
+    private val pdfUserHighlightPaint = Paint()
+    private val pdfNoteUnderlinePaint = Paint().apply {
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+    }
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
@@ -446,6 +452,7 @@ class ReaderActivity : FragmentActivity() {
             pdf != null || epub != null || epubScroll != null) return
         updateListening(ReadAloudService.state.value.isListeningTo(selected))
         if (selected.format == "PDF") {
+            observeBookHighlights(selected)
             val viewer = PdfReadingView(this, appearance.pdfMode)
             viewer.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
             pdf = viewer
@@ -453,13 +460,47 @@ class ReaderActivity : FragmentActivity() {
             var tap: Pair<Int, android.graphics.PointF>? = null
             val pageTap = Runnable {
                 val hit = tap
-                handleTap { hit?.let { (number, point) -> pdfText(selected, number)?.sentenceAt(number, point.x, point.y) } }
+                if (!listening) {
+                    val tappedHighlight = hit?.let { (number, point) ->
+                        PdfHighlights.hitTest(pdfHighlightsByPage[number].orEmpty(), point.x, point.y)
+                    }
+                    if (tappedHighlight != null && openHighlightEditorById(tappedHighlight.id)) {
+                        return@Runnable
+                    }
+                }
+                handleTap {
+                    if (listening) hit?.let { (number, point) -> pdfText(selected, number)?.sentenceAt(number, point.x, point.y) }
+                    else null
+                }
             }
             val links = DefaultLinkHandler(viewer)
             viewer.configure(viewer.fromFile(library.file(selected)))
                 .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
                 .nightMode(appearance.invertPdfColors)
                 .onDrawAll { canvas, width, height, index ->
+                    pdfHighlightsByPage[index + 1]?.let { pageHighlights ->
+                        val offset = viewer.highlightOffset(index)
+                        val fillAlpha = if (appearance.invertPdfColors) 108 else 96
+                        pdfNoteUnderlinePaint.strokeWidth = 2f * resources.displayMetrics.density
+                        for (geo in pageHighlights) {
+                            val color = HighlightColor.fromName(geo.highlight.color)
+                            pdfUserHighlightPaint.color = ColorUtils.setAlphaComponent(color.tintColor, fillAlpha)
+                            val hasNote = geo.highlight.note.isNotBlank()
+                            if (hasNote) {
+                                pdfNoteUnderlinePaint.color = ColorUtils.setAlphaComponent(color.tintColor, 225)
+                            }
+                            for (rect in geo.rects) {
+                                val left = offset.x + rect.left * width
+                                val top = offset.y + rect.top * height
+                                val right = offset.x + rect.right * width
+                                val bottom = offset.y + rect.bottom * height
+                                canvas.drawRect(left, top, right, bottom, pdfUserHighlightPaint)
+                                if (hasNote) {
+                                    canvas.drawLine(left, bottom, right, bottom, pdfNoteUnderlinePaint)
+                                }
+                            }
+                        }
+                    }
                     if (index + 1 == searchMatch?.pdfMatch?.page) {
                         val offset = viewer.highlightOffset(index)
                         for (rect in pdfMatchRects) canvas.drawRect(
@@ -488,7 +529,7 @@ class ReaderActivity : FragmentActivity() {
                         return@onTap true
                     }
                     // AndroidPdfViewer checks for a link immediately after its confirmed-tap callback.
-                    tap = if (listening) viewer.pagePoint(it.x, it.y) else null
+                    tap = viewer.pagePoint(it.x, it.y)
                     viewer.post(pageTap)
                     true
                 }
@@ -709,16 +750,7 @@ class ReaderActivity : FragmentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { followSpeech(selected) }
         }
-        if (selected.format != "PDF") {
-            highlightsJob?.cancel()
-            highlightsJob = lifecycleScope.launch {
-                library.books.observeHighlights(selected.id).collect { list ->
-                    val sorted = NotesExporter.sortForReadingOrder(list, publication)
-                    bookHighlights = sorted
-                    syncHighlightDecorations(sorted)
-                }
-            }
-        }
+        observeBookHighlights(selected)
         val openedAt = System.currentTimeMillis()
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
         lifecycleScope.launch {
@@ -1445,6 +1477,22 @@ class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun observeBookHighlights(selected: Book) {
+        highlightsJob?.cancel()
+        highlightsJob = lifecycleScope.launch {
+            library.books.observeHighlights(selected.id).collect { list ->
+                val sorted = NotesExporter.sortForReadingOrder(list, publication)
+                bookHighlights = sorted
+                if (selected.format == "PDF") {
+                    pdfHighlightsByPage = PdfHighlights.groupByPage(sorted)
+                    pdf?.invalidate()
+                } else {
+                    syncHighlightDecorations(sorted)
+                }
+            }
+        }
+    }
+
     private suspend fun syncHighlightDecorations(highlights: List<Highlight>) {
         val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
         val darkPage = appearance.pageTheme(resources.configuration, fixed) == Theme.DARK
@@ -1485,6 +1533,20 @@ class ReaderActivity : FragmentActivity() {
         showingBookmarks = false
         bookmarkJump?.cancel()
         onUserBrowsed()
+        val viewer = pdf
+        if (viewer != null) {
+            val geo = PdfHighlights.parse(item) ?: return
+            val targetPage = geo.page.coerceIn(1, pages.coerceAtLeast(1))
+            if (targetPage != page) recordJumpOrigin()
+            val rect = geo.boundingRect()
+            if (rect != null) {
+                viewer.jumpToMatch(targetPage, rect, currentTopInset(), currentBottomInset())
+            } else {
+                viewer.runProgrammatic { viewer.jumpTo(targetPage - 1, false) }
+            }
+            viewer.invalidate()
+            return
+        }
         val target = runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull() ?: return
         captureCurrentJumpOrigin()?.let { origin ->
             val destination = JumpOrigin(
@@ -1749,7 +1811,7 @@ class ReaderActivity : FragmentActivity() {
             BookmarksDialog(
                 bookmarks = bookmarks,
                 highlights = bookHighlights,
-                supportsHighlights = selected.format != "PDF",
+                supportsHighlights = true,
                 saving = savingBookmark,
                 message = bookmarkMessage,
                 onSave = { saveBookmark(selected) },
@@ -3072,11 +3134,13 @@ class ReaderActivity : FragmentActivity() {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 menu.add(Menu.NONE, R.id.action_copy_selection, 0, "Copy")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                menu.add(Menu.NONE, R.id.action_translate, 1, "Translate")
+                menu.add(Menu.NONE, R.id.action_highlight, 1, "Highlight")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                menu.add(Menu.NONE, R.id.action_dictionary, 2, "Dictionary")
+                menu.add(Menu.NONE, R.id.action_translate, 2, "Translate")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                menu.add(Menu.NONE, R.id.action_select_sentence, 3, "Sentence")
+                menu.add(Menu.NONE, R.id.action_dictionary, 3, "Dictionary")
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(Menu.NONE, R.id.action_select_sentence, 4, "Sentence")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
                 return true
             }
@@ -3089,6 +3153,11 @@ class ReaderActivity : FragmentActivity() {
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                 val active = pdfSelection ?: return false
                 return when (item.itemId) {
+                    R.id.action_highlight -> {
+                        clearPdfSelection()
+                        openPdfHighlightEditor(selected, active)
+                        true
+                    }
                     R.id.action_copy_selection -> {
                         copyToClipboard(active.text)
                         clearPdfSelection()
@@ -3136,6 +3205,29 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         pdfActionMode = viewer.startActionMode(callback, ActionMode.TYPE_FLOATING)
+    }
+
+    private fun openPdfHighlightEditor(selected: Book, selection: PdfTextSelection) {
+        val anchorKey = PdfHighlights.anchorFor(selection.page, selection.range)
+        val locatorJson = PdfHighlights.locatorJson(selection)
+        val href = PdfHighlights.hrefFor(selection.page)
+        val chapter = PdfHighlights.chapterLabel(selection.page)
+        lifecycleScope.launch {
+            val existing = library.books.findHighlight(selected.id, anchorKey)
+            if (isFinishing || isDestroyed) return@launch
+            highlightEditor = HighlightEditorState(
+                existing = existing,
+                bookId = selected.id,
+                anchor = anchorKey,
+                href = href,
+                locator = locatorJson,
+                quote = existing?.quote ?: selection.text,
+                chapter = existing?.chapter?.ifBlank { chapter } ?: chapter,
+                initialColor = existing?.let { HighlightColor.fromName(it.color) }
+                    ?: HighlightColor.loadPreferred(this@ReaderActivity),
+                initialNote = existing?.note.orEmpty(),
+            )
+        }
     }
 
     private fun copyToClipboard(text: String) {

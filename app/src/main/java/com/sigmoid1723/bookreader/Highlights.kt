@@ -3,6 +3,7 @@ package com.sigmoid1723.bookreader
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.graphics.RectF
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,6 +43,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
+import org.json.JSONArray
 import org.json.JSONObject
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -119,6 +122,131 @@ internal data class HighlightEditorState(
     val initialNote: String,
 )
 
+internal data class PdfHighlightGeometry(
+    val highlight: Highlight,
+    val page: Int,
+    val rects: List<RectF>,
+    val startOffset: Int,
+) {
+    fun boundingRect(): RectF? {
+        if (rects.isEmpty()) return null
+        var left = Float.POSITIVE_INFINITY
+        var top = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var bottom = Float.NEGATIVE_INFINITY
+        for (rect in rects) {
+            if (rect.left < left) left = rect.left
+            if (rect.top < top) top = rect.top
+            if (rect.right > right) right = rect.right
+            if (rect.bottom > bottom) bottom = rect.bottom
+        }
+        return RectF(left, top, right, bottom)
+    }
+}
+
+internal object PdfHighlights {
+    private const val TOUCH_SLOP = 0.008f
+
+    fun anchorFor(page: Int, range: IntRange): String =
+        JSONArray(listOf("pdf", page, range.first, range.last)).toString()
+
+    fun hrefFor(page: Int): String = "page-$page"
+
+    fun chapterLabel(page: Int): String = "Page $page"
+
+    fun locatorJson(selection: PdfTextSelection): String {
+        val rectsArray = JSONArray()
+        for (rect in selection.rects) {
+            rectsArray.put(
+                JSONArray().apply {
+                    put(roundCoord(rect.left))
+                    put(roundCoord(rect.top))
+                    put(roundCoord(rect.right))
+                    put(roundCoord(rect.bottom))
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("type", "application/pdf")
+            put("href", hrefFor(selection.page))
+            put("locations", JSONObject().apply {
+                put("position", selection.page)
+                put("highlightStart", selection.range.first)
+                put("highlightEnd", selection.range.last)
+                put("pdfRects", rectsArray)
+            })
+            put("text", JSONObject().apply {
+                put("highlight", selection.text)
+            })
+        }.toString()
+    }
+
+    fun pageOf(highlight: Highlight): Int? {
+        val json = runCatching { JSONObject(highlight.locator) }.getOrNull()
+        val pos = json?.optJSONObject("locations")?.optInt("position", -1) ?: -1
+        if (pos > 0) return pos
+        return highlight.href.removePrefix("page-").toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    fun parse(highlight: Highlight): PdfHighlightGeometry? {
+        val json = runCatching { JSONObject(highlight.locator) }.getOrNull() ?: return null
+        val locations = json.optJSONObject("locations") ?: return null
+        val page = locations.optInt("position", -1).takeIf { it > 0 }
+            ?: highlight.href.removePrefix("page-").toIntOrNull()?.takeIf { it > 0 }
+            ?: return null
+        val startOffset = locations.optInt("highlightStart", 0).coerceAtLeast(0)
+        val rectsJson = locations.optJSONArray("pdfRects")
+        val rects = mutableListOf<RectF>()
+        if (rectsJson != null) {
+            for (i in 0 until rectsJson.length()) {
+                val r = rectsJson.optJSONArray(i) ?: continue
+                if (r.length() < 4) continue
+                val left = r.optDouble(0, Double.NaN).toFloat()
+                val top = r.optDouble(1, Double.NaN).toFloat()
+                val right = r.optDouble(2, Double.NaN).toFloat()
+                val bottom = r.optDouble(3, Double.NaN).toFloat()
+                if (left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() && right > left && bottom > top) {
+                    rects += RectF(left, top, right, bottom)
+                }
+            }
+        }
+        return PdfHighlightGeometry(highlight, page, rects, startOffset)
+    }
+
+    fun groupByPage(highlights: List<Highlight>): Map<Int, List<PdfHighlightGeometry>> {
+        if (highlights.isEmpty()) return emptyMap()
+        val grouped = HashMap<Int, MutableList<PdfHighlightGeometry>>()
+        for (item in highlights) {
+            val geo = parse(item) ?: continue
+            grouped.getOrPut(geo.page) { mutableListOf() }.add(geo)
+        }
+        return grouped
+    }
+
+    fun hitTest(pageHighlights: List<PdfHighlightGeometry>, x: Float, y: Float): Highlight? {
+        if (pageHighlights.isEmpty()) return null
+        var best: Highlight? = null
+        var bestArea = Float.POSITIVE_INFINITY
+        for (geo in pageHighlights) {
+            val hit = geo.rects.any { rect ->
+                x in (rect.left - TOUCH_SLOP)..(rect.right + TOUCH_SLOP) &&
+                    y in (rect.top - TOUCH_SLOP)..(rect.bottom + TOUCH_SLOP)
+            }
+            if (hit) {
+                val area = geo.rects.sumOf { ((it.right - it.left) * (it.bottom - it.top)).toDouble() }.toFloat()
+                if (area < bestArea) {
+                    bestArea = area
+                    best = geo.highlight
+                }
+            }
+        }
+        return best
+    }
+
+    private fun roundCoord(value: Float): Double =
+        (value.coerceIn(0f, 1f) * 100_000.0).roundToInt() / 100_000.0
+}
+
 internal enum class ExportFormat(
     val label: String,
     val extension: String,
@@ -140,18 +268,33 @@ internal object NotesExporter {
 
     fun sortForReadingOrder(highlights: List<Highlight>, publication: Publication?): List<Highlight> {
         if (highlights.size <= 1) return highlights
-        val spineIndex = publication?.readingOrder?.mapIndexed { index, link ->
+        if (publication == null) {
+            return highlights.sortedWith(
+                compareBy<Highlight>(
+                    { PdfHighlights.pageOf(it) ?: Int.MAX_VALUE },
+                    { h ->
+                        val json = runCatching { JSONObject(h.locator) }.getOrNull()
+                        val start = json?.optJSONObject("locations")?.optInt("highlightStart", -1) ?: -1
+                        if (start >= 0) start else Int.MAX_VALUE
+                    },
+                    { h -> PdfHighlights.parse(h)?.rects?.minOfOrNull { it.top } ?: Float.MAX_VALUE },
+                    { it.createdAt },
+                    { it.id },
+                )
+            )
+        }
+        val spineIndex = publication.readingOrder.mapIndexed { index, link ->
             link.url().removeFragment().toString() to index
-        }?.toMap().orEmpty()
+        }.toMap()
         return highlights.sortedWith(
             compareBy<Highlight>(
                 { h ->
-                    spineIndex[h.href] ?: publication?.readingOrder?.indexOfFirst { link ->
+                    spineIndex[h.href] ?: publication.readingOrder.indexOfFirst { link ->
                         runCatching {
                             val locator = Locator.fromJSON(JSONObject(h.locator))
                             locator != null && link.url().removeFragment().isEquivalent(locator.href.removeFragment())
                         }.getOrDefault(false)
-                    }?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+                    }.takeIf { it >= 0 } ?: Int.MAX_VALUE
                 },
                 { h ->
                     val json = runCatching { JSONObject(h.locator) }.getOrNull()

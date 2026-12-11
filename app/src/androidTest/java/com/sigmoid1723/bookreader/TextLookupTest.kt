@@ -206,8 +206,8 @@ class TextLookupTest {
 
                 longPress(targetPoint)
                 assertNotNull("Missing Copy in PDF menu", device.wait(Until.findObject(By.text("Copy")), 10_000))
+                assertNotNull("Missing Highlight in PDF menu", device.wait(Until.findObject(By.text("Highlight")), 5_000))
                 assertNotNull("Missing Translate in PDF menu", device.wait(Until.findObject(By.text("Translate")), 5_000))
-                assertNotNull("Missing Dictionary in PDF menu", device.wait(Until.findObject(By.text("Dictionary")), 5_000))
                 findActionMenuItem("Sentence").click()
                 assertTrue(
                     "Sentence button should hide after expanding to full sentence",
@@ -224,7 +224,7 @@ class TextLookupTest {
 
                 captured.set(null)
                 longPress(targetPoint)
-                requireNotNull(device.wait(Until.findObject(By.text("Dictionary")), 10_000)).click()
+                findActionMenuItem("Dictionary").click()
 
                 val dictResult = awaitResult(captured, "PDF Dictionary")
                 assertEquals(TextLookupAction.DICTIONARY, dictResult.action)
