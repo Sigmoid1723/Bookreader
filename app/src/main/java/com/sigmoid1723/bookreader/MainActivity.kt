@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
@@ -1104,6 +1105,9 @@ private fun LibraryScreen(
                             model.toggleSelection(book.id)
                         }
                     }
+                    val bookStatus = ReadingStatus.of(book)
+                    val isManualUnread = book.readingStatus == ReadingStatus.UNREAD.name &&
+                        (book.lastReadAt != null || (book.progress ?: 0.0) > 0.0)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1118,7 +1122,40 @@ private fun LibraryScreen(
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ShelfCover(book, Modifier.size(46.dp, 62.dp))
+                        Box(Modifier.size(46.dp, 62.dp)) {
+                            ShelfCover(book, Modifier.fillMaxSize())
+                            if (bookStatus == ReadingStatus.FINISHED) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 3.dp, y = 3.dp)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary)
+                                        .border(1.5.dp, colors.background, CircleShape)
+                                        .semantics { contentDescription = "Finished" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(11.dp),
+                                        tint = colors.onPrimary,
+                                    )
+                                }
+                            } else if (isManualUnread) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary)
+                                        .border(1.5.dp, colors.background, CircleShape)
+                                        .semantics { contentDescription = "Marked unread" },
+                                )
+                            }
+                        }
                         Column(
                             Modifier.weight(1f).padding(start = 14.dp, end = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1141,14 +1178,18 @@ private fun LibraryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                BookFileDetails(book, color = colors.onSurfaceVariant)
+                                Box(Modifier.align(Alignment.CenterVertically)) {
+                                    BookFileDetails(book, color = colors.onSurfaceVariant)
+                                }
                                 book.progress?.let { pct ->
                                     val clamped = pct.toFloat().coerceIn(0f, 1f)
+                                    val progressColor = if (isManualUnread) colors.onSurfaceVariant else colors.primary
                                     Row(
+                                        Modifier.align(Alignment.CenterVertically),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
@@ -1164,32 +1205,17 @@ private fun LibraryScreen(
                                                     .fillMaxHeight()
                                                     .fillMaxWidth(clamped)
                                                     .clip(CircleShape)
-                                                    .background(colors.primary),
+                                                    .background(progressColor),
                                             )
                                         }
                                         Text(
                                             "${(pct * 100).roundToInt()}% read",
-                                            color = colors.primary,
+                                            color = progressColor,
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
                                         )
                                     }
-                                }
-                                if (book.readingStatus == ReadingStatus.FINISHED.name &&
-                                    (book.progress ?: 0.0) < ReadingStatus.FINISHED_THRESHOLD
-                                ) {
-                                    Text(
-                                        "Marked finished",
-                                        color = colors.primary,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                } else if (book.readingStatus == ReadingStatus.UNREAD.name &&
-                                    (book.lastReadAt != null || (book.progress ?: 0.0) > 0.0)
-                                ) {
-                                    Text(
-                                        "Marked unread",
-                                        color = colors.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
                                 }
                             }
                             if (!showRecent) {
