@@ -26,9 +26,13 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.services.content.contentServiceFactory
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.isRestricted
+import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.data.Container
+import org.readium.r2.shared.util.file.FileResource
 import org.readium.r2.shared.util.getOrElse
 import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.resource.Resource
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 
@@ -485,6 +489,7 @@ class Library(
         val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
         val publication = opener.open(asset, allowUserInteraction = false, onCreatePublication = {
             if (forSpeech) servicesBuilder.contentServiceFactory = SpeechPassage::content
+            container = CustomFontContainer(container, context.applicationContext)
         }).getOrElse {
             asset.close()
             throw IOException("The book could not be opened. It may be damaged or protected.")
@@ -575,5 +580,19 @@ class Library(
 
     private companion object {
         const val COPY_BUFFER_BYTES = 64 * 1024
+    }
+}
+
+private class CustomFontContainer(
+    private val delegate: Container<Resource>,
+    private val context: Context,
+) : Container<Resource> by delegate {
+    override fun get(url: Url): Resource? {
+        delegate[url]?.let { return it }
+        val path = url.removeFragment().toString().trimStart('/')
+        if (!path.startsWith(CustomFonts.PUBLICATION_PREFIX)) return null
+        val fileName = path.removePrefix(CustomFonts.PUBLICATION_PREFIX)
+        val file = CustomFonts.fileForName(context, fileName) ?: return null
+        return FileResource(file)
     }
 }

@@ -235,6 +235,7 @@ class ReaderActivity : FragmentActivity() {
         ActivityResultContracts.CreateDocument(ExportFormat.PLAIN_TEXT.mimeType)
     ) { uri -> finishExportToUri(uri, ExportFormat.PLAIN_TEXT) }
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
+    private var pickingCustomVoice by mutableStateOf(false)
     private var appearance by mutableStateOf(Appearance())
     private var bookLength by mutableStateOf<BookReadingLength?>(null)
     private val jumpHistory = JumpHistory()
@@ -644,11 +645,21 @@ class ReaderActivity : FragmentActivity() {
                 locations = Locator.Locations(progression = exactAnchor.locations.progression), text = Locator.Text(),
             )
             val navigatorConfig = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
+            val customFont = appearance.activeCustomFont(this)
             val font = appearance.font
-            if (!fixedLayout && font.cssFamily != null && font.asset != null) {
-                navigatorConfig.servedAssets += font.asset
-                navigatorConfig.addFontFamilyDeclaration(EpubFontFamily(font.cssFamily)) {
-                    addFontFace { addSource(font.asset, true) }
+            if (!fixedLayout) {
+                if (customFont != null) {
+                    val customUrl = Url("https://readium/publication/${customFont.publicationPath}")
+                    if (customUrl != null) {
+                        navigatorConfig.addFontFamilyDeclaration(EpubFontFamily(customFont.cssFamily)) {
+                            addFontFace { addSource(customUrl, true) }
+                        }
+                    }
+                } else if (font.cssFamily != null && font.asset != null) {
+                    navigatorConfig.servedAssets += font.asset
+                    navigatorConfig.addFontFamilyDeclaration(EpubFontFamily(font.cssFamily)) {
+                        addFontFace { addSource(font.asset, true) }
+                    }
                 }
             }
             val epubListener = object : EpubNavigatorFragment.Listener {
@@ -681,7 +692,7 @@ class ReaderActivity : FragmentActivity() {
             }
             val factory = EpubNavigatorFactory(opened).createFragmentFactory(
                 navigatorInitial,
-                initialPreferences = appearance.preferences(resources.configuration, fixedLayout),
+                initialPreferences = appearance.preferences(resources.configuration, fixedLayout, customFont),
                 listener = epubListener,
                 configuration = navigatorConfig,
             )
@@ -1204,7 +1215,7 @@ class ReaderActivity : FragmentActivity() {
     private fun layoutKey(appearance: Appearance, continuous: Boolean, fixed: Boolean): String = resources.configuration.run {
         val textLayout = if (continuous) "scroll" else "overlay"
         val typography = if (fixed) "" else buildString {
-            appearance.font.cssFamily?.let { append("/$it") }
+            (appearance.activeCustomFont(this@ReaderActivity)?.cssFamily ?: appearance.font.cssFamily)?.let { append("/$it") }
             appearance.lineSpacing.cssLineHeight?.let { append("/lh$it") }
             appearance.pageMargins.readiumFactor?.let { append("/pm$it") }
         }
@@ -1232,7 +1243,7 @@ class ReaderActivity : FragmentActivity() {
             epubScroll?.setHighlights(bookHighlights, darkPage)
         }
         val navigator = epub ?: return
-        val preferences = appearance.preferences(resources.configuration)
+        val preferences = appearance.preferences(resources.configuration, customFont = appearance.activeCustomFont(this))
         if (navigator.settings.value.theme != preferences.theme) {
             navigator.submitPreferences(preferences)
         }
@@ -1299,6 +1310,7 @@ class ReaderActivity : FragmentActivity() {
         val reflowable = publication?.let { it.metadata.presentation.layout != EpubLayout.FIXED } == true
         val changeTypography = reflowable && (
             choice.font != appearance.font ||
+            choice.customFontId != appearance.customFontId ||
             choice.lineSpacing != appearance.lineSpacing ||
             choice.pageMargins != appearance.pageMargins
         )
@@ -2536,7 +2548,9 @@ class ReaderActivity : FragmentActivity() {
             },
             onClose = { voiceDialogSource = null },
             onSelect = { voice ->
-                prefs.edit().putString(key, voice).apply()
+                prefs.edit().apply {
+                    if (voice != null) putString(key, voice) else remove(key)
+                }.apply()
                 if (speech.value.bookId == selected.id) ReadAloudService.send(this, selected.id, SpeechCommand.VOICE)
                 voiceDialogSource = null
             },
@@ -2550,6 +2564,7 @@ class ReaderActivity : FragmentActivity() {
                     } != null
                 } else true
             },
+            onPickingFileChanged = { pickingCustomVoice = it },
         )
     }
 
@@ -3107,7 +3122,7 @@ class ReaderActivity : FragmentActivity() {
         clearPdfSelection()
         highlightSelectionJob?.cancel()
         highlightSelectionJob = null
-        voiceDialogSource = null
+        if (!pickingCustomVoice) voiceDialogSource = null
         clearBrowseDeferral()
         pdf?.cancelAutoCenter()
         epubScroll?.cancelAutoScroll()

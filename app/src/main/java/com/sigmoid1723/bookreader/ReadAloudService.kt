@@ -51,6 +51,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.Language
+import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.getOrElse
 
@@ -293,9 +294,19 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val publication = requireNotNull(opened)
             val bookLocale = publication.metadata.language?.locale?.takeIf { it.language.isNotEmpty() }
             val preferred = prefs.getString(speechVoiceKey(id), null)
-            if (installedVoices.isEmpty() ||
-                (bookLocale != null && installedVoices.none { it.name == preferred } &&
-                    rankedSpeechVoices(installedVoices, bookLocale).isEmpty())) {
+            val customVoices = withContext(Dispatchers.IO) { CustomVoices.list(this@ReadAloudService) }
+            val preferredCustom = CustomVoices.customVoiceId(preferred)
+                ?.let { cid -> customVoices.firstOrNull { it.id == cid } }
+                ?.takeIf { withContext(Dispatchers.IO) { CustomVoices.verifyIntegrity(this@ReadAloudService, it) } }
+            val hasSystemVoice = installedVoices.isNotEmpty() &&
+                (bookLocale == null || installedVoices.any { it.name == preferred } ||
+                    rankedSpeechVoices(installedVoices, bookLocale).isNotEmpty())
+            val fallbackCustom = if (preferredCustom == null && !hasSystemVoice) {
+                pickBestCustomVoice(customVoices, bookLocale)
+                    ?.takeIf { withContext(Dispatchers.IO) { CustomVoices.verifyIntegrity(this@ReadAloudService, it) } }
+            } else null
+            val initialCustomVoice = preferredCustom ?: fallbackCustom
+            if (initialCustomVoice == null && !hasSystemVoice) {
                 throw VoiceSetupRequired(bookLocale)
             }
             val voiceSelector = AndroidTtsEngine.VoiceSelector { language, available ->
@@ -310,11 +321,48 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             }
             val androidProvider = AndroidTtsEngineProvider(this, voiceSelector = voiceSelector)
             var prepareUtterance: (String) -> Int? = { 0 }
+            var hybridEngine: HybridSpeechEngine? = null
             val engineProvider = object : TtsEngineProvider<AndroidTtsSettings, AndroidTtsPreferences,
                 AndroidTtsPreferencesEditor, AndroidTtsEngine.Error, AndroidTtsEngine.Voice> by androidProvider {
                 override suspend fun createEngine(publication: Publication, preferences: AndroidTtsPreferences) =
-                    androidProvider.createEngine(publication, preferences).map { engine ->
-                        SleepTimerSpeechEngine(engine, scope) { prepareUtterance(it) }
+                    if (installedVoices.isNotEmpty()) {
+                        val androidResult = androidProvider.createEngine(publication, preferences)
+                        val androidEngine = androidResult.getOrNull()
+                        if (androidEngine != null) {
+                            val hybrid = HybridSpeechEngine(
+                                context = this@ReadAloudService,
+                                androidEngine = androidEngine,
+                                initialCustomVoice = initialCustomVoice,
+                                initialLanguage = bookLocale ?: Locale.getDefault(),
+                                initialPreferences = preferences,
+                            )
+                            hybridEngine = hybrid
+                            Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
+                        } else if (initialCustomVoice != null) {
+                            val hybrid = HybridSpeechEngine(
+                                context = this@ReadAloudService,
+                                androidEngine = null,
+                                initialCustomVoice = initialCustomVoice,
+                                initialLanguage = bookLocale ?: Locale.getDefault(),
+                                initialPreferences = preferences,
+                            )
+                            hybridEngine = hybrid
+                            Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
+                        } else {
+                            androidResult
+                        }
+                    } else if (initialCustomVoice != null) {
+                        val hybrid = HybridSpeechEngine(
+                            context = this@ReadAloudService,
+                            androidEngine = null,
+                            initialCustomVoice = initialCustomVoice,
+                            initialLanguage = bookLocale ?: Locale.getDefault(),
+                            initialPreferences = preferences,
+                        )
+                        hybridEngine = hybrid
+                        Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
+                    } else {
+                        androidProvider.createEngine(publication, preferences)
                     }
             }
             val factory = TtsNavigatorFactory(application, publication, engineProvider,
@@ -343,7 +391,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             speech = player
             currentCoroutineContext().ensureActive()
             val bookLanguage = player.settings.value.language.locale
-            updateVoice = { applyVoice(id, player, installedVoices, bookLanguage) }
+            var controlsRef: CallAwarePlayer? = null
+            updateVoice = { applyVoice(id, player, hybridEngine, installedVoices, bookLanguage, controlsRef) }
             updateVoice?.invoke()
             mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
             val fader = SleepTimerVolumeFader(streamVolumeControlFactory(this), scope)
@@ -377,6 +426,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     if (!pausingForTimer) fader.restoreAfterPause()
                 },
             ).apply { setPlaybackSpeed(speechSpeed()) }
+            controlsRef = controls
 
             if (start != null) {
                 prefs.edit().remove(ReadAloudPrefs.pausedAtKey(id)).apply()
@@ -787,8 +837,43 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
 
-    private fun applyVoice(bookId: String, speech: AndroidTtsNavigator, installed: List<Voice>, bookLanguage: Locale) {
+    private fun pickBestCustomVoice(voices: List<CustomVoice>, bookLocale: Locale?): CustomVoice? {
+        if (voices.isEmpty()) return null
+        if (bookLocale != null && bookLocale.language.isNotEmpty()) {
+            voices.firstOrNull { it.locale == bookLocale }?.let { return it }
+            voices.firstOrNull { it.locale.language.equals(bookLocale.language, ignoreCase = true) }?.let { return it }
+        }
+        return voices.first()
+    }
+
+    private fun applyVoice(
+        bookId: String,
+        speech: AndroidTtsNavigator,
+        hybrid: HybridSpeechEngine?,
+        installed: List<Voice>,
+        bookLanguage: Locale,
+        controls: CallAwarePlayer?,
+    ) {
         val preferred = settings(this).getString(speechVoiceKey(bookId), null)
+        val custom = CustomVoices.findValid(this, preferred)
+            ?.takeIf { CustomVoices.verifyIntegrity(this, it) }
+        val wasPlaying = controls?.playWhenReady == true
+        val wasCustom = hybrid?.isUsingCustomVoice() == true
+        if (custom != null) {
+            hybrid?.setCustomVoice(custom)
+            if (wasPlaying && !wasCustom) {
+                controls?.pause()
+                controls?.play()
+            }
+            return
+        }
+        if (installed.isEmpty()) {
+            val fallback = pickBestCustomVoice(CustomVoices.list(this), bookLanguage)
+                ?.takeIf { CustomVoices.verifyIntegrity(this, it) }
+            hybrid?.setCustomVoice(fallback)
+            return
+        }
+        hybrid?.setCustomVoice(null)
         val voice = if (installed.any { it.name == preferred }) {
             speech.voices.firstOrNull { it.id.value == preferred && !it.requiresNetwork }
         } else null
@@ -801,6 +886,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             speech.submitPreferences(AndroidTtsPreferences(
                 language = language, pitch = current.pitch, speed = current.speed, voices = voices,
             ))
+        }
+        if (wasPlaying && wasCustom) {
+            controls?.pause()
+            controls?.play()
         }
     }
 

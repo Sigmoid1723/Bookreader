@@ -3,7 +3,11 @@ package com.sigmoid1723.bookreader
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.text.format.Formatter
 import android.view.Window
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,9 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.FontFamily as EpubFontFamily
 import org.readium.r2.navigator.preferences.Theme
@@ -126,21 +135,28 @@ internal data class Appearance(
     val accent: Accent = Accent.GREEN,
     val secondary: Accent = Accent.PURPLE,
     val font: ReadingFont = ReadingFont.DEFAULT,
+    val customFontId: String? = null,
     val lineSpacing: LineSpacing = LineSpacing.DEFAULT,
     val pageMargins: PageMargins = PageMargins.STANDARD,
     val pageTone: PageTone = PageTone.MATCH_APP,
 ) {
+    fun activeCustomFont(context: Context): CustomFont? = CustomFonts.findValid(context, customFontId)
+
     fun pageTheme(configuration: Configuration, fixedLayout: Boolean = false): Theme = when {
         !fixedLayout && pageTone == PageTone.SEPIA -> Theme.SEPIA
         theme.isDark(configuration) -> Theme.DARK
         else -> Theme.LIGHT
     }
 
-    fun preferences(configuration: Configuration, fixedLayout: Boolean = false) = EpubPreferences(
+    fun preferences(
+        configuration: Configuration,
+        fixedLayout: Boolean = false,
+        customFont: CustomFont? = null,
+    ) = EpubPreferences(
         fontSize = percent / 100.0,
         theme = pageTheme(configuration, fixedLayout),
         scroll = false,
-        fontFamily = font.cssFamily?.takeUnless { fixedLayout }?.let(::EpubFontFamily),
+        fontFamily = (customFont?.cssFamily ?: font.cssFamily)?.takeUnless { fixedLayout }?.let(::EpubFontFamily),
         lineHeight = lineSpacing.cssLineHeight?.takeUnless { fixedLayout },
         publisherStyles = if (!fixedLayout && lineSpacing.cssLineHeight != null) false else null,
         pageMargins = pageMargins.readiumFactor?.takeUnless { fixedLayout },
@@ -162,6 +178,10 @@ internal data class Appearance(
             .putInt("size", percent).putString("theme", theme.name)
             .putBoolean("invert_pdf_colors", invertPdfColors)
             .putString("font_family", font.name)
+            .apply {
+                if (customFontId != null) putString("custom_font_id", customFontId)
+                else remove("custom_font_id")
+            }
             .putString("line_spacing", lineSpacing.name)
             .putString("page_margins", pageMargins.name)
             .putString("page_tone", pageTone.name)
@@ -178,6 +198,8 @@ internal data class Appearance(
             val prefs = preferencesStore(context)
             val savedTheme = prefs.getString("theme", null)
             val savedFont = prefs.getString("font_family", null)
+            val savedCustomFontId = prefs.getString("custom_font_id", null)
+                ?.takeIf { CustomFonts.findValid(context, it) != null }
             return Appearance(
                 percent = prefs.getInt("size", 100).coerceIn(75, 200),
                 theme = DisplayMode.entries.find { it.name == savedTheme } ?: DisplayMode.SYSTEM,
@@ -190,6 +212,7 @@ internal data class Appearance(
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
                 secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
                 font = ReadingFont.entries.find { it.name == savedFont } ?: ReadingFont.DEFAULT,
+                customFontId = savedCustomFontId,
                 lineSpacing = LineSpacing.entries.find { it.name == prefs.getString("line_spacing", null) }
                     ?: LineSpacing.DEFAULT,
                 pageMargins = PageMargins.entries.find { it.name == prefs.getString("page_margins", null) }
@@ -290,7 +313,7 @@ internal fun AppearanceButton(
     showPdfInversion: Boolean = false,
     showReadingMode: Boolean = false,
 ) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     if (showReadingMode) {
         OutlinedButton(
@@ -322,10 +345,54 @@ internal fun AppearanceButton(
         }
     }
     if (open) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
         val maximumHeight = LocalConfiguration.current.screenHeightDp.dp * .88f
         var choice by remember(appearance) { mutableStateOf(appearance) }
+        var customFonts by remember { mutableStateOf(CustomFonts.list(context)) }
+        var installingFont by remember { mutableStateOf(false) }
+        var fontError by remember { mutableStateOf<String?>(null) }
+
+        fun installFontUris(uris: List<Uri>) {
+            if (uris.isEmpty() || installingFont) return
+            installingFont = true
+            fontError = null
+            scope.launch {
+                val installed = mutableListOf<CustomFont>()
+                val errors = mutableListOf<String>()
+                try {
+                    for (uri in uris) {
+                        try {
+                            installed += CustomFonts.install(context, uri)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            val name = CustomFonts.queryDisplayName(context, uri)
+                            val reason = e.message ?: "This font file is invalid and was not installed."
+                            errors += if (uris.size > 1 && !name.isNullOrBlank()) "$name: $reason" else reason
+                        }
+                    }
+                    customFonts = CustomFonts.list(context)
+                    if (installed.size == 1 && errors.isEmpty()) {
+                        choice = choice.copy(font = ReadingFont.DEFAULT, customFontId = installed.first().id)
+                    } else if (installed.isNotEmpty() && choice.customFontId == null) {
+                        choice = choice.copy(font = ReadingFont.DEFAULT, customFontId = installed.first().id)
+                    }
+                    if (errors.isNotEmpty()) {
+                        fontError = errors.joinToString("\n")
+                    }
+                } finally {
+                    installingFont = false
+                }
+            }
+        }
+
+        val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            installFontUris(uris)
+        }
+
         Dialog(
-            onDismissRequest = { open = false },
+            onDismissRequest = { if (!installingFont) open = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             BookreaderTheme(choice) {
@@ -386,11 +453,41 @@ internal fun AppearanceButton(
                             }
                             if (showFontSize) {
                                 SectionCard {
-                                    FontSizePreview(choice) { choice = choice.copy(percent = it) }
+                                    FontSizePreview(choice, customFonts) { choice = choice.copy(percent = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
-                                    PageTonePicker(choice) { choice = choice.copy(pageTone = it) }
+                                    PageTonePicker(choice, customFonts) { choice = choice.copy(pageTone = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
-                                    ReadingFontPicker(choice) { choice = choice.copy(font = it) }
+                                    ReadingFontPicker(
+                                        choice = choice,
+                                        customFonts = customFonts,
+                                        installingFont = installingFont,
+                                        fontError = fontError,
+                                        onSelectBuiltIn = {
+                                            fontError = null
+                                            choice = choice.copy(font = it, customFontId = null)
+                                        },
+                                        onSelectCustom = {
+                                            fontError = null
+                                            choice = choice.copy(font = ReadingFont.DEFAULT, customFontId = it.id)
+                                        },
+                                        onInstallFont = {
+                                            val override = CustomFonts.fontImportOverride
+                                            if (override != null) {
+                                                override()?.let(::installFontUris)
+                                            } else {
+                                                fontPicker.launch(CustomFonts.PICKER_MIME_TYPES)
+                                            }
+                                        },
+                                        onRemoveCustom = { font ->
+                                            scope.launch {
+                                                CustomFonts.remove(context, font.id)
+                                                customFonts = CustomFonts.list(context)
+                                                if (choice.customFontId == font.id) {
+                                                    choice = choice.copy(font = ReadingFont.DEFAULT, customFontId = null)
+                                                }
+                                            }
+                                        },
+                                    )
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
                                     LineSpacingPicker(choice.lineSpacing) { choice = choice.copy(lineSpacing = it) }
                                     HorizontalDivider(color = modalColors.outlineVariant.copy(alpha = 0.55f))
@@ -412,6 +509,7 @@ internal fun AppearanceButton(
                         ) {
                             TextButton(
                                 onClick = { open = false },
+                                enabled = !installingFont,
                                 shape = RoundedCornerShape(10.dp),
                             ) { Text("Cancel") }
                             Button(
@@ -419,6 +517,7 @@ internal fun AppearanceButton(
                                     open = false
                                     onApply(choice)
                                 },
+                                enabled = !installingFont,
                                 modifier = Modifier.widthIn(min = 96.dp),
                                 shape = RoundedCornerShape(10.dp),
                             ) { Text("Apply") }
@@ -480,17 +579,38 @@ private fun ReadingFont.previewFontFamily(): FontFamily {
 }
 
 @Composable
+private fun Appearance.previewFontFamily(customFonts: List<CustomFont>): FontFamily {
+    val context = LocalContext.current
+    val custom = customFontId?.let { id -> customFonts.firstOrNull { it.id == id } }
+    if (custom != null) {
+        return remember(custom.id) { CustomFonts.previewFontFamily(context, custom) }
+    }
+    return font.previewFontFamily()
+}
+
+@Composable
 @OptIn(ExperimentalReadiumApi::class)
-private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Unit) {
+private fun ReadingFontPicker(
+    choice: Appearance,
+    customFonts: List<CustomFont>,
+    installingFont: Boolean,
+    fontError: String?,
+    onSelectBuiltIn: (ReadingFont) -> Unit,
+    onSelectCustom: (CustomFont) -> Unit,
+    onInstallFont: () -> Unit,
+    onRemoveCustom: (CustomFont) -> Unit,
+) {
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pageTheme = choice.pageTheme(LocalConfiguration.current)
     val itemShape = RoundedCornerShape(10.dp)
     val badgeShape = RoundedCornerShape(8.dp)
+    val activeCustom = choice.customFontId?.let { id -> customFonts.firstOrNull { it.id == id } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader("Font", choice.font.label)
+        SectionHeader("Font", activeCustom?.name ?: choice.font.label)
         Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (font in ReadingFont.entries) {
-                val active = font == choice.font
+                val active = activeCustom == null && font == choice.font
                 val fontFamily = font.previewFontFamily()
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(itemShape)
@@ -500,7 +620,7 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                             if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.65f),
                             itemShape,
                         )
-                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(font) })
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelectBuiltIn(font) })
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -549,6 +669,107 @@ private fun ReadingFontPicker(choice: Appearance, onSelect: (ReadingFont) -> Uni
                     }
                 }
             }
+            for (custom in customFonts) {
+                val active = activeCustom?.id == custom.id
+                val fontFamily = remember(custom.id) { CustomFonts.previewFontFamily(context, custom) }
+                val sizeLabel = remember(custom.sizeBytes) { Formatter.formatShortFileSize(context, custom.sizeBytes) }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(itemShape)
+                        .background(if (active) colors.primaryContainer else colors.surfaceContainerLow)
+                        .border(
+                            if (active) 1.5.dp else 1.dp,
+                            if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.65f),
+                            itemShape,
+                        )
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelectCustom(custom) })
+                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier.size(34.dp).clip(badgeShape)
+                            .background(Color(pageTheme.backgroundColor))
+                            .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), badgeShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Aa",
+                            Modifier.clearAndSetSemantics {},
+                            fontFamily = fontFamily,
+                            fontSize = 16.sp,
+                            color = Color(pageTheme.contentColor),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            custom.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontFamily = fontFamily,
+                            color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "Custom · ${custom.format} · $sizeLabel",
+                            Modifier.clearAndSetSemantics {},
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (active) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (active) {
+                        Box(
+                            Modifier.size(20.dp).background(colors.primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Check, null, Modifier.size(13.dp), tint = colors.onPrimary)
+                        }
+                    } else {
+                        Box(Modifier.size(20.dp).border(1.5.dp, colors.outline.copy(alpha = 0.55f), CircleShape))
+                    }
+                    IconButton(
+                        onClick = { onRemoveCustom(custom) },
+                        enabled = !installingFont,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove ${custom.name}",
+                            modifier = Modifier.size(16.dp),
+                            tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = onInstallFont,
+            enabled = !installingFont,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+            ),
+        ) {
+            if (installingFont) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Validating font…", style = MaterialTheme.typography.labelLarge)
+            } else {
+                Icon(Icons.Default.Add, null, Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Install font (.ttf, .otf)", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        if (fontError != null) {
+            Text(
+                fontError,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+            )
         }
     }
 }
@@ -736,11 +957,11 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
 
 @Composable
 @OptIn(ExperimentalReadiumApi::class)
-private fun PageTonePicker(choice: Appearance, onSelect: (PageTone) -> Unit) {
+private fun PageTonePicker(choice: Appearance, customFonts: List<CustomFont>, onSelect: (PageTone) -> Unit) {
     val configuration = LocalConfiguration.current
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
-    val previewFont = choice.font.previewFontFamily()
+    val previewFont = choice.previewFontFamily(customFonts)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader("Page tone", choice.pageTone.label)
         Row(
@@ -888,11 +1109,11 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
 
 @Composable
 @OptIn(ExperimentalReadiumApi::class)
-private fun FontSizePreview(choice: Appearance, onSizeChange: (Int) -> Unit) {
+private fun FontSizePreview(choice: Appearance, customFonts: List<CustomFont>, onSizeChange: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scale = choice.percent / 100f
     val pageTheme = choice.pageTheme(LocalConfiguration.current)
-    val previewFont = choice.font.previewFontFamily()
+    val previewFont = choice.previewFontFamily(customFonts)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val pageShape = RoundedCornerShape(10.dp)
         Box(

@@ -6,20 +6,27 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -178,24 +186,93 @@ internal fun SpeechVoiceDialog(
     onClose: () -> Unit,
     onSelect: (String?) -> Unit,
     pauseNarration: suspend () -> Boolean,
+    onPickingFileChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var language by remember { mutableStateOf(initialLanguage) }
     var installed by remember { mutableStateOf<List<Voice>?>(null) }
+    var customVoices by remember { mutableStateOf(CustomVoices.list(context)) }
     var fingerprints by remember { mutableStateOf(emptyMap<String, String>()) }
     var preview by remember { mutableStateOf<Voice?>(null) }
+    var previewingCustom by remember { mutableStateOf<CustomVoice?>(null) }
+    var installingVoice by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    fun installVoiceUris(uris: List<Uri>) {
+        if (uris.isEmpty() || installingVoice) return
+        installingVoice = true
+        message = null
+        infoMessage = null
+        scope.launch {
+            try {
+                val installedVoice = CustomVoices.install(context, uris)
+                customVoices = CustomVoices.list(context)
+                query = ""
+                infoMessage = "Installed “${installedVoice.name}”. Tap it to use for this book."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = e.message ?: "This voice file is invalid and was not installed."
+            } finally {
+                installingVoice = false
+            }
+        }
+    }
+
+    val voicePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        onPickingFileChanged(false)
+        installVoiceUris(uris)
+    }
+
+    val selectedCustomId = CustomVoices.customVoiceId(preferred)
+    val selectedCustom = remember(customVoices, selectedCustomId) {
+        selectedCustomId?.let { id -> customVoices.firstOrNull { it.id == id } }
+    }
+    val systemPreferred = if (selectedCustom != null) null else preferred
     val catalog = remember(installed, language) { speechVoiceCatalog(installed.orEmpty(), language) }
     val labels = remember(installed) { speechVoiceLabels(installed.orEmpty()) }
     val recommended = remember(installed, language) {
         rankedSpeechVoices(installed.orEmpty(), preferredSpeechLocale(language)).firstOrNull()
     }
-    val choices = remember(catalog, fingerprints, preferred) { distinctSpeechVoices(catalog, preferred, fingerprints) }
+    val choices = remember(catalog, fingerprints, systemPreferred) {
+        distinctSpeechVoices(catalog, systemPreferred, fingerprints)
+    }
     val options = remember(choices, labels, query) {
         val term = query.trim()
         choices.voices.filter { voice -> voice.matchesSearch(labels.getValue(voice.name), term) }
     }
+    val filteredCustom = remember(customVoices, query) {
+        val term = query.trim()
+        if (term.isEmpty()) customVoices
+        else customVoices.filter { v ->
+            v.name.contains(term, ignoreCase = true) ||
+                v.displaySubtitle().contains(term, ignoreCase = true) ||
+                v.languageTag.contains(term, ignoreCase = true)
+        }
+    }
+
+    LaunchedEffect(customVoices.firstOrNull()?.id, installed != null) {
+        if (customVoices.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(previewingCustom) {
+        val requested = previewingCustom ?: return@LaunchedEffect
+        message = null
+        try {
+            if (!pauseNarration() || !CustomVoices.preview(context, requested, sample, speed)) {
+                message = "Could not play this custom voice preview."
+            }
+        } finally {
+            previewingCustom = null
+        }
+    }
+
     LaunchedEffect(Unit) {
         launch { bookLanguage()?.takeIf { it.language.isNotEmpty() }?.let { language = it } }
         withSpeechEngine(context) { client ->
@@ -234,24 +311,55 @@ internal fun SpeechVoiceDialog(
         installed = emptyList()
     }
 
-    val active = choices.selected ?: recommended
-    val needsSetup = installed != null && active == null
+    val active = if (selectedCustom != null) null else (choices.selected ?: recommended)
+    val needsSetup = installed != null && active == null && customVoices.isEmpty()
+    val isPreviewBusy = preview != null || previewingCustom != null
     val colors = MaterialTheme.colorScheme
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (!installingVoice) onClose() },
         shape = RoundedCornerShape(16.dp),
         containerColor = colors.surfaceContainerLow,
         title = { Text("Read-aloud voice", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column {
+                OutlinedButton(
+                    onClick = {
+                        val override = CustomVoices.voiceImportOverride
+                        if (override != null) {
+                            override()?.let(::installVoiceUris)
+                        } else {
+                            onPickingFileChanged(true)
+                            voicePicker.launch(CustomVoices.PICKER_MIME_TYPES)
+                        }
+                    },
+                    enabled = !installingVoice && !isPreviewBusy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.surfaceContainer,
+                        contentColor = colors.onSurface,
+                    ),
+                ) {
+                    if (installingVoice) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Validating voice…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(Icons.Filled.Add, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install custom voice", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 when {
-                    installed == null -> Text(
+                    installed == null && customVoices.isEmpty() -> Text(
                         "Finding installed voices…",
                         Modifier.padding(vertical = 8.dp),
                         color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    catalog.isEmpty() -> Unit
+                    catalog.isEmpty() && customVoices.isEmpty() -> Unit
                     else -> {
                         OutlinedTextField(
                             query, { query = it },
@@ -261,14 +369,80 @@ internal fun SpeechVoiceDialog(
                             singleLine = true,
                         )
                         Spacer(Modifier.height(10.dp))
-                        if (options.isEmpty()) {
+                        if (options.isEmpty() && filteredCustom.isEmpty()) {
                             Text("No voices match your search.", color = colors.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                         LazyColumn(
                             Modifier.weight(1f, fill = false).selectableGroup(),
+                            state = listState,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
+                            if (filteredCustom.isNotEmpty()) {
+                                item(key = "custom-header") {
+                                    Text(
+                                        "Custom offline voices",
+                                        Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.primary,
+                                    )
+                                }
+                                items(filteredCustom, key = { "custom:${it.id}" }) { custom ->
+                                    val isSelected = selectedCustom?.id == custom.id
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSelected) colors.primaryContainer else Color.Transparent),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(Modifier.weight(1f)) {
+                                            VoiceOption(
+                                                title = custom.name,
+                                                subtitle = custom.displaySubtitle(),
+                                                selected = isSelected,
+                                                onClick = { onSelect(custom.preferenceValue) },
+                                            )
+                                        }
+                                        IconButton(
+                                            enabled = !isPreviewBusy && !installingVoice,
+                                            onClick = { previewingCustom = custom },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.PlayArrow,
+                                                "Preview ${custom.name}",
+                                                tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        IconButton(
+                                            enabled = !isPreviewBusy && !installingVoice,
+                                            onClick = {
+                                                scope.launch {
+                                                    CustomVoices.remove(context, custom.id)
+                                                    customVoices = CustomVoices.list(context)
+                                                    if (isSelected) onSelect(null)
+                                                }
+                                            },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                "Remove ${custom.name}",
+                                                tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (options.isNotEmpty() && filteredCustom.isNotEmpty()) {
+                                item(key = "system-header") {
+                                    Text(
+                                        "System voices",
+                                        Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             items(options, key = { it.name }) { voice ->
                                 val name = labels.getValue(voice.name)
                                 val locale = voice.locale.getDisplayName()
@@ -283,7 +457,10 @@ internal fun SpeechVoiceDialog(
                                         VoiceOption(name, subtitle, isSelected,
                                             onClick = { onSelect(voice.name.takeUnless { voice == recommended }) })
                                     }
-                                    IconButton(enabled = preview == null, onClick = { preview = voice }) {
+                                    IconButton(
+                                        enabled = !isPreviewBusy && !installingVoice,
+                                        onClick = { preview = voice },
+                                    ) {
                                         Icon(
                                             Icons.Filled.PlayArrow,
                                             "Preview $name",
@@ -302,18 +479,29 @@ internal fun SpeechVoiceDialog(
                         shape = RoundedCornerShape(10.dp),
                     ) { Text("Speech settings") }
                 }
+                infoMessage?.let {
+                    Text(it, Modifier.padding(top = 8.dp), color = colors.primary, style = MaterialTheme.typography.bodySmall)
+                }
                 message?.let { Text(it, Modifier.padding(top = 8.dp), color = colors.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         dismissButton = if (preferred != null) {
             {
-                TextButton(onClick = { onSelect(null) }, shape = RoundedCornerShape(10.dp)) {
+                TextButton(
+                    onClick = { onSelect(null) },
+                    enabled = !installingVoice,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
                     Text("Use automatic voice")
                 }
             }
         } else null,
         confirmButton = {
-            TextButton(onClick = onClose, shape = RoundedCornerShape(10.dp)) { Text("Done") }
+            TextButton(
+                onClick = onClose,
+                enabled = !installingVoice,
+                shape = RoundedCornerShape(10.dp),
+            ) { Text("Done") }
         },
     )
 }

@@ -554,6 +554,7 @@ private fun LibraryScreen(
     var confirmRemoval by remember { mutableStateOf(false) }
     var showManageShelves by remember { mutableStateOf(false) }
     var showBackupDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomAssetsDialog by rememberSaveable { mutableStateOf(false) }
     var showLibraryMenu by remember { mutableStateOf(false) }
     var assignShelvesTargetIds by remember { mutableStateOf<Set<String>?>(null) }
     var assignClearSelection by remember { mutableStateOf(false) }
@@ -651,6 +652,13 @@ private fun LibraryScreen(
                 onChooseRestoreFile()
             },
             onDismiss = { showBackupDialog = false },
+        )
+    }
+
+    if (showCustomAssetsDialog) {
+        CustomAssetsDialog(
+            onAppearanceChanged = onAppearance,
+            onDismiss = { showCustomAssetsDialog = false },
         )
     }
 
@@ -788,6 +796,13 @@ private fun LibraryScreen(
                             containerColor = colors.surfaceContainerLow,
                             border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Custom fonts & voices", style = MaterialTheme.typography.bodyMedium) },
+                                onClick = {
+                                    showLibraryMenu = false
+                                    showCustomAssetsDialog = true
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Backup & restore", style = MaterialTheme.typography.bodyMedium) },
                                 onClick = {

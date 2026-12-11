@@ -17,6 +17,9 @@
 -keep class org.bouncycastle.jce.provider.BouncyCastleProvider { *; }
 -keep class org.bouncycastle.jcajce.provider.symmetric.AES$* { *; }
 -keep class org.bouncycastle.jcajce.provider.digest.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+-dontwarn org.apache.commons.compress.**
 -dontwarn org.bouncycastle.**
 -dontwarn com.tom_roush.pdfbox.**
 -dontwarn com.tom_roush.fontbox.**

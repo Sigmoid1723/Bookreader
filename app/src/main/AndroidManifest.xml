@@ -24,6 +24,8 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
         </service>
+        <service android:name=".CustomVoiceValidatorService" android:exported="false"
+            android:process=":voice_validator" />
         <activity android:name=".CloseFromNotificationActivity" android:exported="false"
             android:excludeFromRecents="true" android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />

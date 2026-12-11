@@ -262,6 +262,7 @@ internal object LibraryBackup {
                 put("accent", appearance.accent.name)
                 put("secondary", appearance.secondary.name)
                 put("font", appearance.font.name)
+                if (appearance.customFontId != null) put("customFontId", appearance.customFontId)
                 put("lineSpacing", appearance.lineSpacing.name)
                 put("pageMargins", appearance.pageMargins.name)
                 put("pageTone", appearance.pageTone.name)
@@ -588,8 +589,10 @@ internal object LibraryBackup {
             if (prefsApplied) {
                 val prefs = requireNotNull(parsed.preferences)
                 prefs.appearance?.let { restored ->
-                    restored.save(context)
-                    restoredAppearance = restored
+                    val validatedCustomId = restored.customFontId?.takeIf { CustomFonts.findValid(context, it) != null }
+                    val safeRestored = restored.copy(customFontId = validatedCustomId)
+                    safeRestored.save(context)
+                    restoredAppearance = safeRestored
                 }
                 prefs.highlightColor?.let { color ->
                     HighlightColor.savePreferred(context, color)
@@ -856,6 +859,7 @@ internal object LibraryBackup {
                 accent = Accent.fromPreference(a.optNullableString("accent")) ?: Accent.GREEN,
                 secondary = Accent.fromPreference(a.optNullableString("secondary")) ?: Accent.PURPLE,
                 font = ReadingFont.entries.find { it.name == a.optNullableString("font") } ?: ReadingFont.DEFAULT,
+                customFontId = a.optNullableString("customFontId"),
                 lineSpacing = LineSpacing.entries.find { it.name == a.optNullableString("lineSpacing") }
                     ?: LineSpacing.DEFAULT,
                 pageMargins = PageMargins.entries.find { it.name == a.optNullableString("pageMargins") }

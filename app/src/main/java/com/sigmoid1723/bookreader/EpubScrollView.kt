@@ -378,11 +378,12 @@ internal class EpubScrollView(
 
     private fun pageStyle(appearance: Appearance): JSONObject {
         val theme = appearance.pageTheme(resources.configuration, fixedLayout)
+        val customFont = appearance.activeCustomFont(context)
         fun cssColor(color: Int) = "#%06x".format(color and 0xffffff)
         return JSONObject().put("size", appearance.percent)
-            .put("family", appearance.font.cssFamily)
-            .put("fontUrl", appearance.font.asset?.let { "/$it" })
-            .put("fontFallback", appearance.font.fallback)
+            .put("family", customFont?.cssFamily ?: appearance.font.cssFamily)
+            .put("fontUrl", customFont?.scrollPath ?: appearance.font.asset?.let { "/$it" })
+            .put("fontFallback", if (customFont != null) "serif" else appearance.font.fallback)
             .put("lineHeight", appearance.lineSpacing.cssLineHeight)
             .put("marginPx", appearance.pageMargins.scrollPaddingPx)
             .put("background", cssColor(theme.backgroundColor))
@@ -408,6 +409,16 @@ internal class EpubScrollView(
             font.asset?.takeIf { uri.toString() == "$ORIGIN/$it" }
         }
         if (fontAsset != null) return response("font/ttf", context.assets.open(fontAsset))
+        val customFontPath = uri.path?.takeIf { it.startsWith(CustomFonts.SCROLL_PREFIX) }
+        if (customFontPath != null) {
+            val fileName = customFontPath.removePrefix(CustomFonts.SCROLL_PREFIX)
+            val fontFile = CustomFonts.fileForName(context, fileName)
+            if (fontFile != null) {
+                val mime = if (fileName.endsWith(".otf", ignoreCase = true)) "font/otf" else "font/ttf"
+                return response(mime, BufferedInputStream(fontFile.inputStream()))
+            }
+            return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), "".byteInputStream())
+        }
         val href = bookHref(uri)
         val type = href?.let { publication.linkWithHref(it)?.mediaType }?.toString()
             ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.path.orEmpty().substringAfterLast('.').lowercase())
