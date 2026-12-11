@@ -95,6 +95,13 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var showRecent by mutableStateOf(false)
     var activeFilter by mutableStateOf(LibraryFilter.ALL)
     var selectedShelfId by mutableStateOf<Long?>(null)
+    internal var backupStats by mutableStateOf<BackupStats?>(null)
+        private set
+    internal var backupBusyMessage by mutableStateOf<String?>(null)
+        private set
+    internal var pendingRestore by mutableStateOf<Pair<Uri, BackupPreview>?>(null)
+    internal var pendingExportIncludeFiles by mutableStateOf(false)
+    internal var restoredAppearance by mutableStateOf<Appearance?>(null)
     private var importJob: Job? = null
 
     fun observeBooks() = library.books.observeBooks(sort)
@@ -267,6 +274,80 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         selection = if (id in selected) selected - id else selected + id
     }
 
+    fun loadBackupStats() {
+        viewModelScope.launch {
+            backupStats = try {
+                LibraryBackup.collectStats(library)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                BackupStats(0, 0, 0L, 0, 0, 0)
+            }
+        }
+    }
+
+    fun exportBackup(destinationUri: Uri, includeBookFiles: Boolean) {
+        if (backupBusyMessage != null) return
+        backupBusyMessage = "Exporting backup…"
+        error = null
+        viewModelScope.launch {
+            try {
+                val app = getApplication<BookreaderApp>()
+                val result = LibraryBackup.exportBackup(app, library, destinationUri, includeBookFiles)
+                error = LibraryError("Backup exported", LibraryBackup.formatExportSummary(app, result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = LibraryError("Export failed", e.message ?: "Could not write the backup file.")
+            } finally {
+                backupBusyMessage = null
+            }
+        }
+    }
+
+    fun inspectBackup(sourceUri: Uri) {
+        if (backupBusyMessage != null) return
+        backupBusyMessage = "Reading backup…"
+        error = null
+        viewModelScope.launch {
+            try {
+                val app = getApplication<BookreaderApp>()
+                val preview = LibraryBackup.inspectBackup(app, sourceUri)
+                pendingRestore = sourceUri to preview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = LibraryError("Could not read backup", e.message ?: "Choose a valid Bookreader .zip backup.")
+            } finally {
+                backupBusyMessage = null
+            }
+        }
+    }
+
+    fun confirmRestore(restorePreferences: Boolean) {
+        val target = pendingRestore ?: return
+        if (backupBusyMessage != null) return
+        pendingRestore = null
+        backupBusyMessage = "Restoring backup…"
+        error = null
+        viewModelScope.launch {
+            try {
+                val app = getApplication<BookreaderApp>()
+                val result = LibraryBackup.restoreBackup(app, library, target.first, restorePreferences)
+                result.restoredSort?.let { sort = it }
+                result.restoredAppearance?.let { restoredAppearance = it }
+                backupStats = LibraryBackup.collectStats(library)
+                error = LibraryError("Backup restored", LibraryBackup.formatRestoreSummary(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = LibraryError("Restore failed", e.message ?: "Could not restore this backup.")
+            } finally {
+                backupBusyMessage = null
+            }
+        }
+    }
+
     fun removeSelected() {
         val ids = selection.orEmpty()
         if (ids.isEmpty() || removing || importing) return
@@ -324,6 +405,20 @@ class MainActivity : ComponentActivity() {
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
                 model.import(it)
             }
+            val backupExportPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument(LibraryBackup.ZIP_MIME_TYPE)
+            ) { uri ->
+                if (uri != null) model.exportBackup(uri, model.pendingExportIncludeFiles)
+            }
+            val backupImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) model.inspectBackup(uri)
+            }
+            LaunchedEffect(model.restoredAppearance) {
+                model.restoredAppearance?.let {
+                    applyAppearance(it)
+                    model.restoredAppearance = null
+                }
+            }
             LaunchedEffect(model.openedBook) {
                 model.openedBook?.let {
                     model.selection = null
@@ -349,6 +444,22 @@ class MainActivity : ComponentActivity() {
                         applyAppearance(it)
                     }, onImport = {
                         picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
+                    }, onExportBackup = { includeFiles ->
+                        val suggested = LibraryBackup.suggestedFileName()
+                        val override = LibraryBackup.exportDestinationOverride
+                        if (override != null) {
+                            override(suggested, includeFiles)?.let { model.exportBackup(it, includeFiles) }
+                        } else {
+                            model.pendingExportIncludeFiles = includeFiles
+                            backupExportPicker.launch(suggested)
+                        }
+                    }, onChooseRestoreFile = {
+                        val override = LibraryBackup.importSourceOverride
+                        if (override != null) {
+                            override()?.let { model.inspectBackup(it) }
+                        } else {
+                            backupImportPicker.launch(LibraryBackup.RESTORE_MIME_TYPES)
+                        }
                     }, onOpen = ::open, onOpenSample = {
                         startActivity(Intent(this@MainActivity, ReaderActivity::class.java)
                             .putExtra(ReaderActivity.BOOK_ID, SAMPLE_BOOK_ID))
@@ -431,6 +542,8 @@ private fun LibraryScreen(
     appearance: Appearance,
     onAppearance: (Appearance) -> Unit,
     onImport: () -> Unit,
+    onExportBackup: (includeBookFiles: Boolean) -> Unit,
+    onChooseRestoreFile: () -> Unit,
     onOpen: (Book) -> Unit,
     onOpenSample: () -> Unit,
 ) {
@@ -440,10 +553,15 @@ private fun LibraryScreen(
     val selectedCount = selection.orEmpty().size
     var confirmRemoval by remember { mutableStateOf(false) }
     var showManageShelves by remember { mutableStateOf(false) }
+    var showBackupDialog by rememberSaveable { mutableStateOf(false) }
+    var showLibraryMenu by remember { mutableStateOf(false) }
     var assignShelvesTargetIds by remember { mutableStateOf<Set<String>?>(null) }
     var assignClearSelection by remember { mutableStateOf(false) }
     var editingBookId by remember { mutableStateOf<String?>(null) }
     var menuBookId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showBackupDialog) {
+        if (showBackupDialog) model.loadBackupStats()
+    }
     BackHandler(enabled = selection != null) {
         if (!model.removing) model.selection = null
     }
@@ -518,6 +636,49 @@ private fun LibraryScreen(
     }
     val recent = remember(sectionBooks) {
         sectionBooks.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null }
+    }
+
+    if (showBackupDialog) {
+        BackupAndRestoreDialog(
+            stats = model.backupStats,
+            busy = model.backupBusyMessage != null,
+            onExport = { includeFiles ->
+                showBackupDialog = false
+                onExportBackup(includeFiles)
+            },
+            onChooseRestoreFile = {
+                showBackupDialog = false
+                onChooseRestoreFile()
+            },
+            onDismiss = { showBackupDialog = false },
+        )
+    }
+
+    model.pendingRestore?.let { (_, preview) ->
+        RestoreConfirmDialog(
+            preview = preview,
+            busy = model.backupBusyMessage != null,
+            onConfirm = { restorePrefs -> model.confirmRestore(restorePrefs) },
+            onDismiss = { model.pendingRestore = null },
+        )
+    }
+
+    model.backupBusyMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = {},
+            shape = RoundedCornerShape(16.dp),
+            containerColor = colors.surfaceContainerLow,
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                    Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                }
+            },
+            confirmButton = {},
+        )
     }
 
     if (showManageShelves) {
@@ -597,6 +758,45 @@ private fun LibraryScreen(
                         }
                     }
                     AppearanceButton(appearance, onAppearance)
+                    Box {
+                        Surface(
+                            onClick = {
+                                focusManager.clearFocus()
+                                showLibraryMenu = true
+                            },
+                            enabled = !model.importing && model.backupBusyMessage == null,
+                            modifier = Modifier.size(40.dp).semantics {
+                                contentDescription = "Library options"
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surfaceContainerLow,
+                            contentColor = colors.onSurface,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showLibraryMenu,
+                            onDismissRequest = { showLibraryMenu = false },
+                            shape = RoundedCornerShape(12.dp),
+                            containerColor = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Backup & restore", style = MaterialTheme.typography.bodyMedium) },
+                                onClick = {
+                                    showLibraryMenu = false
+                                    showBackupDialog = true
+                                },
+                            )
+                        }
+                    }
                 } else {
                     Text(
                         "$selectedCount selected",
@@ -669,7 +869,8 @@ private fun LibraryScreen(
                     } else if (selection == null && !showRecent &&
                         (sectionBooks.isEmpty() || (!searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null && recent != null))) {
                         ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
-                            onOpenSample.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null })
+                            onOpenSample.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null },
+                            onRestoreBackup = onChooseRestoreFile.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null })
                     } else if (showRecent && sectionBooks.isEmpty()) {
                         Surface(
                             Modifier.fillMaxWidth(),
@@ -1128,6 +1329,7 @@ private fun ReadingPanel(
     onImport: () -> Unit,
     onOpen: (Book) -> Unit,
     onOpenSample: (() -> Unit)?,
+    onRestoreBackup: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val bannerSurface = appearance.accent.darkBrand
@@ -1181,6 +1383,15 @@ private fun ReadingPanel(
                             border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
                             Text("Try a sample book")
+                        }
+                    }
+                    onRestoreBackup?.let {
+                        TextButton(
+                            onClick = it,
+                            enabled = !importing,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Restore backup")
                         }
                     }
                 }

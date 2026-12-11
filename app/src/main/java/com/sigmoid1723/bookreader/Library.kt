@@ -74,6 +74,9 @@ interface BookDao {
     """)
     fun observeBooks(sort: LibrarySort = LibrarySort.LAST_READ): Flow<List<Book>>
 
+    @Query("SELECT * FROM books WHERE removed = 0 AND id != '$SAMPLE_BOOK_ID' ORDER BY added ASC, id ASC")
+    suspend fun allActiveBooks(): List<Book>
+
     @Query("SELECT * FROM books WHERE id = :id AND removed = 0")
     suspend fun find(id: String): Book?
 
@@ -82,6 +85,9 @@ interface BookDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(book: Book)
+
+    @Update
+    suspend fun updateBook(book: Book)
 
     @Update(entity = Book::class)
     suspend fun removeFromShelf(books: List<BookRemoval>)
@@ -122,8 +128,14 @@ interface BookDao {
     @Query("SELECT * FROM shelves ORDER BY name COLLATE NOCASE, id")
     fun observeShelves(): Flow<List<Shelf>>
 
+    @Query("SELECT * FROM shelves ORDER BY name COLLATE NOCASE, id")
+    suspend fun allShelves(): List<Shelf>
+
     @Query("SELECT * FROM book_shelves")
     fun observeBookShelves(): Flow<List<BookShelf>>
+
+    @Query("SELECT * FROM book_shelves")
+    suspend fun allBookShelves(): List<BookShelf>
 
     @Query("SELECT * FROM shelves WHERE LOWER(name) = LOWER(:name) LIMIT 1")
     suspend fun findShelfByName(name: String): Shelf?
@@ -146,14 +158,26 @@ interface BookDao {
     @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY id DESC")
     fun observeBookmarks(bookId: String): Flow<List<Bookmark>>
 
+    @Query("SELECT * FROM bookmarks WHERE bookId != '$SAMPLE_BOOK_ID' ORDER BY id ASC")
+    suspend fun allBookmarks(): List<Bookmark>
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId AND anchor = :anchor LIMIT 1")
+    suspend fun findBookmark(bookId: String, anchor: String): Bookmark?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addBookmark(bookmark: Bookmark): Long
+
+    @Update
+    suspend fun updateBookmark(bookmark: Bookmark)
 
     @Delete
     suspend fun deleteBookmark(bookmark: Bookmark)
 
     @Query("SELECT * FROM highlights WHERE bookId = :bookId ORDER BY createdAt DESC, id DESC")
     fun observeHighlights(bookId: String): Flow<List<Highlight>>
+
+    @Query("SELECT * FROM highlights WHERE bookId != '$SAMPLE_BOOK_ID' ORDER BY createdAt ASC, id ASC")
+    suspend fun allHighlights(): List<Highlight>
 
     @Query("SELECT * FROM highlights WHERE bookId = :bookId AND anchor = :anchor LIMIT 1")
     suspend fun findHighlight(bookId: String, anchor: String): Highlight?
@@ -277,7 +301,7 @@ class BookreaderApp : Application() {
                 LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7,
                 LibraryDatabase.MIGRATION_7_8)
             .build()
-        Library(this, db.books())
+        Library(this, db.books(), db)
     }
 
     override fun onCreate() {
@@ -306,7 +330,11 @@ class BookreaderApp : Application() {
     }
 }
 
-class Library(private val context: Context, val books: BookDao) {
+class Library(
+    private val context: Context,
+    val books: BookDao,
+    internal val database: LibraryDatabase? = null,
+) {
     private val directory = File(context.filesDir, "books")
     internal val covers = ShelfCovers(context, this)
     private val http = DefaultHttpClient()
@@ -321,6 +349,19 @@ class Library(private val context: Context, val books: BookDao) {
     private val fileSizes = ConcurrentHashMap<String, Long>()
 
     fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    internal fun booksDirectory(): File = directory
+
+    internal fun recordFileSize(bookId: String, bytes: Long) {
+        fileSizes[bookId] = bytes
+    }
+
+    internal suspend fun <T> withShelfLock(block: suspend () -> T): T = shelfMutex.withLock { block() }
+
+    internal suspend fun <T> runInTransaction(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) db.withTransaction { block() } else block()
+    }
 
     internal fun cachedFileSize(book: Book): Long? = fileSizes[book.id]
 
@@ -484,7 +525,10 @@ class Library(private val context: Context, val books: BookDao) {
                 val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Untitled"
                 val book = if (name?.endsWith(".txt", ignoreCase = true) == true ||
                     resolver.getType(uri)?.substringBefore(';')?.equals("text/plain", ignoreCase = true) == true) {
-                    Book(id, title, "", "TXT", System.currentTimeMillis()).also { textPublication(it, temp) }
+                    val txtEntry = existing?.takeIf { it.format == "TXT" }
+                        ?: Book(id, title, "", "TXT", System.currentTimeMillis())
+                    if (existing != null) File(context.cacheDir, "txt-$id.epub").delete()
+                    txtEntry.also { textPublication(it, temp) }
                 } else {
                     val publication = open(temp)
                     try {
