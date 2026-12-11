@@ -45,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -56,7 +58,34 @@ internal fun voiceSetupMessage(language: Locale?): String {
     return "Read-aloud needs $voice. In Android Settings, find Text-to-speech output, choose a speech engine, then use Install voice data. Return here and try Read aloud again."
 }
 
+internal object SpeechVoiceCache {
+    private const val TTL_MS = 90_000L
+    private data class Entry(val engine: String?, val loadedAt: Long, val voices: List<Voice>)
+
+    private val loadLock = Mutex()
+    @Volatile private var cached: Entry? = null
+
+    private fun configuredEngine(context: Context) =
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.TTS_DEFAULT_SYNTH)
+
+    fun invalidate() {
+        cached = null
+    }
+
+    suspend fun getOrLoad(context: Context): List<Voice> = loadLock.withLock {
+        val engine = configuredEngine(context)
+        val entry = cached
+        if (entry != null && entry.engine == engine && SystemClock.elapsedRealtime() - entry.loadedAt < TTL_MS) {
+            return@withLock entry.voices
+        }
+        val voices = withSpeechEngine(context) { withContext(Dispatchers.IO) { it.installedSpeechVoices() } }.orEmpty()
+        cached = voices.takeIf { it.isNotEmpty() }?.let { Entry(engine, SystemClock.elapsedRealtime(), it) }
+        voices
+    }
+}
+
 internal fun Context.openSpeechSettings() {
+    SpeechVoiceCache.invalidate()
     val actions = listOf("com.android.settings.TTS_SETTINGS", TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA,
         Settings.ACTION_SETTINGS)
     for (action in actions) {

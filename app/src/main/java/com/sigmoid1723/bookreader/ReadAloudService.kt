@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.Voice
@@ -84,6 +85,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         private val closeApp = SessionCommand(ACTION_CLOSE_APP, Bundle.EMPTY)
         private val mutableState = MutableStateFlow(SpeechState())
         internal val state = mutableState.asStateFlow()
+        private var activeInstance: ReadAloudService? = null
         // Instrumentation can shorten the countdown while exercising the real foreground service.
         internal var sleepTimerDurationMillis: (SleepTimer) -> Long = { it.minutes * 60_000L }
         internal var sleepTimerFadeDurationMillis: Long = SleepTimerVolumeFader.DEFAULT_FADE_DURATION_MS
@@ -116,6 +118,12 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         }
 
         internal fun send(context: Context, bookId: String, command: SpeechCommand, locator: Locator? = null) {
+            // Fast in-process dispatch avoids startService Binder IPC overhead on jumps and playback toggles.
+            if (Looper.myLooper() == Looper.getMainLooper() &&
+                activeInstance?.dispatchDirect(bookId, command) == true
+            ) {
+                return
+            }
             val intent = Intent(context, ReadAloudService::class.java).setAction(command.name)
                 .putExtra(ReaderActivity.BOOK_ID, bookId)
                 .putExtra("locator", locator?.toJSON()?.toString())
@@ -194,6 +202,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         setMediaNotificationProvider(object : DefaultMediaNotificationProvider(this) {
             override fun addNotificationActions(
                 session: MediaSession,
@@ -214,6 +223,21 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         })
     }
 
+    private fun dispatchDirect(bookId: String, command: SpeechCommand): Boolean {
+        if (bookId != state.value.bookId || playbackJob?.isActive != true) return false
+        when (command) {
+            SpeechCommand.PAUSE -> session?.player?.pause()
+            SpeechCommand.PLAY -> session?.player?.play()
+            SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
+            SpeechCommand.VOICE -> updateVoice?.invoke()
+            SpeechCommand.PREVIOUS_SENTENCE, SpeechCommand.NEXT_SENTENCE ->
+                (session?.player as? SpeechNotificationPlayer)?.skipSentence(forward = command == SpeechCommand.NEXT_SENTENCE)
+            SpeechCommand.STOP -> onStopRequested()
+            else -> return false
+        }
+        return true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CLOSE_APP) {
             closeFromNotification()
@@ -227,6 +251,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 if (playbackJob?.isActive != true) stopSelf(startId)
                 return START_NOT_STICKY
             }
+            val locatorJson = intent.getStringExtra("locator")
             val startPlaying = command == SpeechCommand.START
             val opening = OpeningSpeechPlayer(id, intent.getStringExtra("title"), startPlaying, ::onStopRequested)
             session?.let {
@@ -249,17 +274,12 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
                 sleepTimer = chosenTimer, sleepTimerDeadlineMs = chosenDeadline)
             playbackJob = scope.launch {
-                playbackLock.withLock { read(id, intent.getStringExtra("locator"), startId, opening) }
+                playbackLock.withLock { read(id, locatorJson, startId, opening) }
             }
+        } else if (dispatchDirect(id, command)) {
+            return START_NOT_STICKY
         } else if (id == state.value.bookId && playbackJob?.isActive == true) {
             when (command) {
-                SpeechCommand.PAUSE -> session?.player?.pause()
-                SpeechCommand.PLAY -> session?.player?.play()
-                SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
-                SpeechCommand.VOICE -> updateVoice?.invoke()
-                SpeechCommand.PREVIOUS_SENTENCE, SpeechCommand.NEXT_SENTENCE ->
-                    (session?.player as? SpeechNotificationPlayer)?.skipSentence(forward = command == SpeechCommand.NEXT_SENTENCE)
-                SpeechCommand.STOP -> onStopRequested()
                 SpeechCommand.SLEEP_TIMER -> SleepTimer.entries.firstOrNull { it.name == intent.getStringExtra(TIMER_OPTION) }
                     ?.let { selectTimer?.invoke(it) }
                 SpeechCommand.SLEEP_OPTIONS -> updateOptions?.invoke()
@@ -283,7 +303,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val book = library.books.find(id) ?: throw IOException("This book is unavailable.")
             val installedVoices = coroutineScope {
                 val voices = async {
-                    withSpeechEngine(this@ReadAloudService) { it.installedSpeechVoices() }.orEmpty()
+                    SpeechVoiceCache.getOrLoad(this@ReadAloudService)
                 }
                 withContext(Dispatchers.IO) {
                     val file = library.file(book)
@@ -376,7 +396,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val savedOffset = initial?.let(SpeechResume::savedWordOffset) ?: 0
             val startPassage = initial?.copyWithLocations(
                 otherLocations = initial.locations.otherLocations - SpeechResume.SLEEP_WORD_OFFSET)
-            val player = factory.createNavigator(this, startPassage, speechPreferences())
+            val initialPrefs = initialSpeechPreferences(preferred, initialCustomVoice, installedVoices, bookLocale)
+            val player = factory.createNavigator(this, startPassage, initialPrefs)
                 .getOrElse { error ->
                     if (error !is org.readium.navigator.media.tts.TtsNavigatorFactory.Error.UnsupportedPublication) {
                         throw VoiceSetupRequired(bookLocale)
@@ -837,6 +858,24 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
 
     private fun speechPreferences() = AndroidTtsPreferences(speed = speechSpeed().toDouble())
 
+    private fun initialSpeechPreferences(
+        preferred: String?,
+        initialCustomVoice: CustomVoice?,
+        installedVoices: List<Voice>,
+        bookLocale: Locale?,
+    ): AndroidTtsPreferences {
+        if (initialCustomVoice != null || preferred.isNullOrBlank()) return speechPreferences()
+        val match = installedVoices.firstOrNull { it.name == preferred } ?: return speechPreferences()
+        val voiceLang = Language(match.locale.toLanguageTag())
+        val voices = mapOf(Language(match.locale.language) to AndroidTtsEngine.Voice.Id(match.name))
+        val overrideLang = if (bookLocale != null && speechVoiceLanguageOverride(bookLocale, match.locale)) voiceLang else null
+        return AndroidTtsPreferences(
+            language = overrideLang,
+            speed = speechSpeed().toDouble(),
+            voices = voices,
+        )
+    }
+
     private fun pickBestCustomVoice(voices: List<CustomVoice>, bookLocale: Locale?): CustomVoice? {
         if (voices.isEmpty()) return null
         if (bookLocale != null && bookLocale.language.isNotEmpty()) {
@@ -941,6 +980,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         scope.cancel()
         activeFader?.restoreImmediately()
         activeFader = null

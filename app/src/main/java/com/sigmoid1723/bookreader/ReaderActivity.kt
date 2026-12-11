@@ -786,6 +786,15 @@ class ReaderActivity : FragmentActivity() {
                 bookLength = measured
             }
         }
+        lifecycleScope.launch(Dispatchers.IO) {
+            SpeechVoiceCache.getOrLoad(applicationContext)
+        }
+        if (selected.format == "PDF" && page in 1..pages) {
+            val openingPage = page
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { PdfSpeech.layout(applicationContext, library.file(selected), openingPage) }
+            }
+        }
         placeJumpReturnOverlay()
     }
 

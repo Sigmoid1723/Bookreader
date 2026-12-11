@@ -77,6 +77,9 @@ internal class CustomTtsBackend(
 
     private var loadedVoiceId: String? = null
     private var synthesizer: CustomVoiceSynthesizer? = null
+    private var reusableTrack: AudioTrack? = null
+    private var reusableSampleRate: Int = 0
+    private var reusableTrackSpeed: Float = 1.0f
 
     fun setListener(listener: TtsEngine.Listener<AndroidTtsEngine.Error>?) {
         this.listener = listener
@@ -104,28 +107,7 @@ internal class CustomTtsBackend(
                 val trackSpeed = (clampedSpeed / ttsSpeed).coerceIn(0.5f, 2.5f)
                 val sampleRate = synth.sampleRate
 
-                val attributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                val minBuffer = AudioTrack.getMinBufferSize(
-                    sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
-                ).coerceAtLeast(4096)
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(attributes)
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuffer * 2)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-                if (abs(trackSpeed - 1.0f) > 0.01f) {
-                    runCatching { track.playbackParams = PlaybackParams().setSpeed(trackSpeed) }
-                }
+                track = obtainAudioTrack(sampleRate, trackSpeed)
                 activeTrack = track
                 track.play()
 
@@ -137,6 +119,7 @@ internal class CustomTtsBackend(
                     listener?.onRange(requestId, words.first())
                 }
 
+                val headOrigin = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                 var totalFramesWritten = 0L
                 val cleanText = text.trim()
                 if (cleanText.isNotEmpty()) {
@@ -153,7 +136,8 @@ internal class CustomTtsBackend(
                                 totalFramesWritten += written
                             }
                             if (words.size > 1 && totalFramesWritten > 0L) {
-                                val playedFrames = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                                val playedFrames = ((track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - headOrigin)
+                                    .coerceAtLeast(0L)
                                 val ratio = (playedFrames.toFloat() / totalFramesWritten.toFloat()).coerceIn(0f, 0.99f)
                                 val idx = (ratio * words.size).toInt().coerceIn(0, words.lastIndex)
                                 if (idx > lastWordIdx) {
@@ -172,7 +156,8 @@ internal class CustomTtsBackend(
                         .coerceAtMost(30_000L)
                     val drainDeadline = android.os.SystemClock.elapsedRealtime() + maxDrainMs
                     while (!isCancelled(token) && android.os.SystemClock.elapsedRealtime() < drainDeadline) {
-                        val playedFrames = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                        val playedFrames = ((track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - headOrigin)
+                            .coerceAtLeast(0L)
                         if (words.size > 1) {
                             val ratio = (playedFrames.toFloat() / totalFramesWritten.toFloat()).coerceIn(0f, 1f)
                             val idx = (ratio * (words.size - 1)).toInt().coerceIn(0, words.lastIndex)
@@ -182,7 +167,7 @@ internal class CustomTtsBackend(
                             }
                         }
                         if (playedFrames >= totalFramesWritten) break
-                        Thread.sleep(25L)
+                        Thread.sleep(10L)
                     }
                 }
 
@@ -198,6 +183,7 @@ internal class CustomTtsBackend(
                 listener?.onInterrupted(requestId)
             } catch (_: Throwable) {
                 if (!isCancelled(token)) {
+                    releaseAudioTrack()
                     releaseSynthesizer()
                     listener?.onError(requestId, AndroidTtsEngine.Error.Synthesis)
                 }
@@ -206,8 +192,6 @@ internal class CustomTtsBackend(
                 runCatching {
                     track?.pause()
                     track?.flush()
-                    track?.stop()
-                    track?.release()
                 }
                 if (activeRequestId == requestId) activeRequestId = null
             }
@@ -220,14 +204,75 @@ internal class CustomTtsBackend(
 
     fun releaseModel() {
         stopInternal(emitInterrupted = false)
-        scope.launch { releaseSynthesizer() }
+        scope.launch {
+            releaseAudioTrack()
+            releaseSynthesizer()
+        }
     }
 
     fun close() {
+        if (executor.isShutdown) return
         stopInternal(emitInterrupted = false)
-        scope.launch { releaseSynthesizer() }
         scope.cancel()
+        // Finish cleanup on the same worker as synthesis, after any ongoing native call returns.
+        executor.execute {
+            releaseAudioTrack()
+            releaseSynthesizer()
+        }
         executor.shutdown()
+    }
+
+    private fun obtainAudioTrack(sampleRate: Int, trackSpeed: Float): AudioTrack {
+        val existing = reusableTrack
+        if (existing != null &&
+            existing.state == AudioTrack.STATE_INITIALIZED &&
+            reusableSampleRate == sampleRate
+        ) {
+            runCatching {
+                existing.pause()
+                existing.flush()
+                if (abs(reusableTrackSpeed - trackSpeed) > 0.01f) {
+                    existing.playbackParams = PlaybackParams().setSpeed(trackSpeed)
+                    reusableTrackSpeed = trackSpeed
+                }
+            }
+            return existing
+        }
+        releaseAudioTrack()
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val minBuffer = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
+        ).coerceAtLeast(4096)
+        val created = AudioTrack.Builder()
+            .setAudioAttributes(attributes)
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuffer)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        if (abs(trackSpeed - 1.0f) > 0.01f) {
+            runCatching { created.playbackParams = PlaybackParams().setSpeed(trackSpeed) }
+        }
+        reusableTrack = created
+        reusableSampleRate = sampleRate
+        reusableTrackSpeed = trackSpeed
+        return created
+    }
+
+    private fun releaseAudioTrack() {
+        val track = reusableTrack ?: return
+        reusableTrack = null
+        reusableSampleRate = 0
+        reusableTrackSpeed = 1.0f
+        runCatching { track.release() }
     }
 
     private fun stopInternal(emitInterrupted: Boolean) {

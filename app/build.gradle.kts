@@ -41,6 +41,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Keep both ARM ABIs for release and leave x86 available in debug for emulator tests.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -73,6 +75,15 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
 }
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // Shrink the standalone APK. Play's ABI splits can load native code directly from disk.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        variant.packaging.jniLibs.useLegacyPackagingFromBundle.set(false)
+    }
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.activity:activity-compose:1.10.1")

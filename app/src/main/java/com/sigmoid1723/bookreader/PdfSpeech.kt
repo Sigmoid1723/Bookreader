@@ -3,6 +3,7 @@ package com.sigmoid1723.bookreader
 import android.content.Context
 import android.graphics.RectF
 import android.text.TextUtils
+import android.util.LruCache
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -28,6 +29,11 @@ import org.readium.r2.shared.util.resource.StringResource
 /** Expose PDF text to the same Readium content iterator and speech session used for EPUB. */
 @OptIn(ExperimentalReadiumApi::class)
 internal object PdfSpeech {
+    private val pageCache = LruCache<String, PdfPageText>(8)
+
+    private fun cacheKey(file: File, page: Int): String =
+        "${file.absolutePath}:${file.lastModified()}:$page"
+
     private fun url(page: Int) = requireNotNull(RelativeUrl("page-$page.html"))
 
     fun locator(page: Int) = Locator(href = url(page), mediaType = MediaType.HTML)
@@ -35,9 +41,15 @@ internal object PdfSpeech {
     fun language(context: Context, file: File): String? =
         document(context, file).use { it.documentCatalog.language }
 
-    fun layout(context: Context, file: File, page: Int): PdfPageText = document(context, file).use { pdf ->
-        checkPermissions(pdf)
-        pageText(file, pdf, page - 1, collectBounds = true)
+    fun layout(context: Context, file: File, page: Int): PdfPageText {
+        val key = cacheKey(file, page)
+        pageCache.get(key)?.let { return it }
+        val extracted = document(context, file).use { pdf ->
+            checkPermissions(pdf)
+            pageText(file, pdf, page - 1, collectBounds = true)
+        }
+        pageCache.put(key, extracted)
+        return extracted
     }
 
     suspend fun forEachEmbeddedPage(context: Context, file: File, visit: suspend (Int, List<String>) -> Unit) {
@@ -136,7 +148,9 @@ internal object PdfSpeech {
                     try {
                         val paragraphs = synchronized(this@Pages) {
                             if (closed) throw IOException("PDF is closed.")
-                            pageText(file, pdf, index, collectBounds = false).paragraphs
+                            // Reuse the reader's layout where possible. Background playback needs only text.
+                            pageCache.get(cacheKey(file, index + 1))?.paragraphs
+                                ?: pageText(file, pdf, index, collectBounds = false).paragraphs
                         }
                         Try.success(buildString {
                             append("<html><body>")

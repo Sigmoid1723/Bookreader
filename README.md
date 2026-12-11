@@ -55,6 +55,8 @@ Opening another book during a listening session pauses narration and switches An
 
 Bookreader supports Android 7.0 (API 24) and later. Use JDK 17 and Android SDK 36. Run `./gradlew :app:assembleDebug` to build the debug APK at `app/build/outputs/apk/debug/app-debug.apk`.
 
+Run `./gradlew :app:assembleRelease :app:bundleRelease` to build the standalone APK and Play app bundle for `arm64-v8a` and `armeabi-v7a`. Use the debug APK for x86 and x86_64 emulator testing.
+
 Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connectedDebugAndroidTest` with an unlocked device or emulator and an installed English voice for the playback test. GitHub Actions runs the full suite on Android 15 (API 35) and the PDF speech and call interruption tests on Android 8.0 (API 26). Both emulators use eSpeak NG. The Android workflow also publishes the APK as the `bookreader-debug` artifact.
 
 ## Feature tracker
