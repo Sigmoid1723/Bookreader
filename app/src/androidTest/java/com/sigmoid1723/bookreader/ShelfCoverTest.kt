@@ -82,16 +82,23 @@ class ShelfCoverTest {
                 library.books.setStarred(books.first().id, true)
             }
             ActivityScenario.launch(MainActivity::class.java).use {
-                for ((tab, book) in listOf("Imported", "Recently opened").zip(books)) {
+                val tabs = listOf("Imported", "Recently opened")
+                for ((tab, book) in tabs.zip(books)) {
                     control(tab).click()
                     val before = control(book.title).visibleBounds
-                    control("Select").click()
-                    control("0 selected")
-                    val during = control(book.title).visibleBounds
-                    assertEquals(tab, before.width(), during.width())
-                    assertEquals(tab, before.height(), during.height())
-                    control("Cancel").click()
-                    assertTrue(device.wait(Until.gone(By.text("0 selected")), 15_000))
+                    val otherTab = tabs.single { it != tab }
+                    for (useBack in listOf(false, true)) {
+                        control("Select").click()
+                        control("0 selected")
+                        control(tab)
+                        assertTrue(device.wait(Until.gone(By.text(otherTab)), 5_000))
+                        assertEquals(tab, before, control(book.title).visibleBounds)
+                        if (useBack) device.pressBack() else control("Cancel").click()
+                        assertTrue(device.wait(Until.gone(By.text("0 selected")), 15_000))
+                        control(tab)
+                        control(otherTab)
+                        assertEquals(tab, before, control(book.title).visibleBounds)
+                    }
                 }
             }
         } finally {

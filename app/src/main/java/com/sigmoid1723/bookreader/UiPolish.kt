@@ -115,6 +115,8 @@ internal data class SegmentedTabItem(
     val badgeCount: Int? = null,
 )
 
+internal val SegmentedTabsHeight = 40.dp
+
 /**
  * Stark, typography-led sliding segmented switcher (zero gradients, zero icon clutter).
  * Uses crisp solid surface contrast and a spring-animated sliding elevated pill.
@@ -136,7 +138,7 @@ internal fun SlidingSegmentedTabs(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(SegmentedTabsHeight)
             .clip(trackShape)
             .background(colors.surfaceContainer)
             .border(1.dp, colors.outlineVariant.copy(alpha = 0.85f), trackShape)

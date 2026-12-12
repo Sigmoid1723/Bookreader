@@ -35,6 +35,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -79,6 +81,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -903,7 +907,7 @@ private fun LibraryScreen(
                 }
             }
             AnimatedVisibility(
-                visible = searching && !selectionMode,
+                visible = searching,
                 enter = fadeIn(tween(180)) + expandVertically(tween(200)),
                 exit = fadeOut(tween(140)) + shrinkVertically(tween(160)),
             ) {
@@ -911,15 +915,27 @@ private fun LibraryScreen(
                 OutlinedTextField(
                     query, { query = it },
                     Modifier.fillMaxWidth().padding(bottom = 10.dp).focusRequester(focus),
+                    enabled = !selectionMode,
                     shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     label = { Text("Search by title or author") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 )
-                LaunchedEffect(Unit) { focus.requestFocus() }
+                LaunchedEffect(Unit) { if (!selectionMode) focus.requestFocus() }
             }
             val listState = rememberLazyListState()
+            val density = LocalDensity.current
+            // The shelf and filter chips can wrap. Keep their measured space when Select All takes over.
+            var controlsHeight by remember(showRecent, density) { mutableStateOf(0.dp) }
+            val actionWidth = if (showRecent) {
+                val measurer = rememberTextMeasurer()
+                val style = MaterialTheme.typography.labelLarge
+                remember(measurer, style, density) {
+                    val labelWidth = measurer.measure(AddToLibraryLabel, style).size.width
+                    with(density) { labelWidth.toDp() } + 24.dp
+                }
+            } else 88.dp
             LaunchedEffect(showRecent, model.sort, query, effectiveFilter, activeShelf?.id) {
                 if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                     listState.scrollToItem(0)
@@ -927,16 +943,29 @@ private fun LibraryScreen(
             }
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
                 item {
-                    val tabsEnabled = !selectionMode && !model.importing
-                    SlidingSegmentedTabs(
-                        items = listOf(
-                            SegmentedTabItem("Imported"),
-                            SegmentedTabItem("Recently opened"),
-                        ),
-                        selectedIndex = if (showRecent) 1 else 0,
-                        onSelect = { model.showRecent = (it == 1) },
-                        enabled = tabsEnabled,
-                    )
+                    val tabs = listOf(SegmentedTabItem("Imported"), SegmentedTabItem("Recently opened"))
+                    val activeTab = if (showRecent) 1 else 0
+                    if (selectionMode) {
+                        Box(
+                            Modifier.fillMaxWidth().height(SegmentedTabsHeight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                tabs[activeTab].label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        SlidingSegmentedTabs(
+                            items = tabs,
+                            selectedIndex = activeTab,
+                            onSelect = { model.showRecent = (it == 1) },
+                            enabled = !model.importing,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     if (!loaded) {
                         LinearProgressIndicator(
@@ -944,9 +973,10 @@ private fun LibraryScreen(
                             color = colors.primary,
                             trackColor = colors.surfaceContainerHighest,
                         )
-                    } else if (!selectionMode && !showRecent &&
+                    } else if (!showRecent &&
                         (sectionBooks.isEmpty() || (!searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null && recent != null))) {
                         ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
+                            selection = model.takeIf { selectionMode },
                             onOpenSample.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null },
                             onRestoreBackup = onChooseRestoreFile.takeIf { books.isEmpty() && !searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null })
                     } else if (showRecent && sectionBooks.isEmpty()) {
@@ -964,115 +994,124 @@ private fun LibraryScreen(
                             )
                         }
                     }
-                    if (selectionMode) {
-                        SelectAllHeaderRow(visibleBooks, model)
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
-                    }
                     if (sectionBooks.isNotEmpty()) {
-                        if (!selectionMode && !showRecent) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        showManageShelves = true
-                                    },
-                                    enabled = !model.importing,
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp),
-                                ) {
-                                    Text(
-                                        if (shelves.isEmpty()) "Shelves" else "Shelves (${shelves.size})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    SortMenu(model.sort) {
-                                        focusManager.clearFocus()
-                                        model.chooseSort(it)
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            model.enterSelection()
-                                        },
-                                        enabled = !model.importing,
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 36.dp),
+                        if (selectionMode) {
+                            val scope = if (showRecent) null else listOfNotNull(
+                                activeShelf?.name, effectiveFilter.label, model.sort.label,
+                            ).joinToString(" · ")
+                            SelectAllHeaderRow(visibleBooks, model, controlsHeight, scope)
+                        } else {
+                            Column(Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }) {
+                                if (!showRecent) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("Select", style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                            }
-                            if (shelves.isNotEmpty()) {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(bottom = 5.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    LibraryFilterPill(
-                                        label = "All shelves",
-                                        selected = activeShelf == null,
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            model.selectedShelfId = null
-                                        },
-                                    )
-                                    shelves.forEach { shelf ->
-                                        val isSelected = activeShelf?.id == shelf.id
-                                        val count = shelfCounts[shelf.id] ?: 0
-                                        LibraryFilterPill(
-                                            label = shelf.name,
-                                            count = count,
-                                            selected = isSelected,
-                                            contentDescription = "Shelf ${shelf.name}",
+                                        TextButton(
                                             onClick = {
                                                 focusManager.clearFocus()
-                                                model.selectedShelfId = if (isSelected) null else shelf.id
+                                                showManageShelves = true
                                             },
-                                        )
+                                            enabled = !model.importing,
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 36.dp),
+                                        ) {
+                                            Text(
+                                                if (shelves.isEmpty()) "Shelves" else "Shelves (${shelves.size})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            SortMenu(model.sort) {
+                                                focusManager.clearFocus()
+                                                model.chooseSort(it)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    model.enterSelection()
+                                                },
+                                                enabled = !model.importing,
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier.heightIn(min = 36.dp),
+                                            ) {
+                                                Text("Select", style = MaterialTheme.typography.labelLarge)
+                                            }
+                                        }
+                                    }
+                                    if (shelves.isNotEmpty()) {
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(bottom = 5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            LibraryFilterPill(
+                                                label = "All shelves",
+                                                selected = activeShelf == null,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    model.selectedShelfId = null
+                                                },
+                                            )
+                                            shelves.forEach { shelf ->
+                                                val isSelected = activeShelf?.id == shelf.id
+                                                val count = shelfCounts[shelf.id] ?: 0
+                                                LibraryFilterPill(
+                                                    label = shelf.name,
+                                                    count = count,
+                                                    selected = isSelected,
+                                                    contentDescription = "Shelf ${shelf.name}",
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        model.selectedShelfId = if (isSelected) null else shelf.id
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    FlowRow(
+                                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        LibraryFilter.entries.forEach { filter ->
+                                            val selectedFilter = model.activeFilter == filter
+                                            LibraryFilterPill(
+                                                label = filter.label,
+                                                selected = selectedFilter,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    model.activeFilter = filter
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else if (visibleBooks.isNotEmpty()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                model.enterSelection()
+                                            },
+                                            enabled = !model.importing,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text("Select", style = MaterialTheme.typography.labelLarge)
+                                        }
                                     }
                                 }
                             }
-                            FlowRow(
-                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                LibraryFilter.entries.forEach { filter ->
-                                    val selectedFilter = model.activeFilter == filter
-                                    LibraryFilterPill(
-                                        label = filter.label,
-                                        selected = selectedFilter,
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            model.activeFilter = filter
-                                        },
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-                        } else if (!selectionMode && showRecent && visibleBooks.isNotEmpty()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TextButton(
-                                    onClick = { model.enterSelection() },
-                                    enabled = !model.importing,
-                                    shape = RoundedCornerShape(8.dp),
-                                ) {
-                                    Text("Select", style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
+                        }
+                        if (!showRecent || visibleBooks.isNotEmpty() || selectionMode) {
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
                         }
                         if (visibleBooks.isEmpty()) {
@@ -1117,6 +1156,7 @@ private fun LibraryScreen(
                         selectionMode = selectionMode,
                         isSelected = { model.isSelected(book.id) },
                         showRecent = showRecent,
+                        actionWidth = actionWidth,
                         importing = model.importing,
                         removing = model.removing,
                         assignedShelves = assigned,
@@ -1197,7 +1237,7 @@ private fun SelectionCountBadge(model: LibraryModel) {
 }
 
 @Composable
-private fun SelectAllHeaderRow(visibleBooks: List<Book>, model: LibraryModel) {
+private fun SelectAllHeaderRow(visibleBooks: List<Book>, model: LibraryModel, height: Dp, scope: String?) {
     val allSelected by remember(visibleBooks, model) {
         derivedStateOf {
             visibleBooks.isNotEmpty() && visibleBooks.all { model.isSelected(it.id) }
@@ -1210,10 +1250,16 @@ private fun SelectAllHeaderRow(visibleBooks: List<Book>, model: LibraryModel) {
     }
     val deselectAll = allSelected && model.selectedCount > 0
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        Modifier.fillMaxWidth().heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Select books", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Select books", style = MaterialTheme.typography.titleMedium)
+            if (scope != null) {
+                Text(scope, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         TextButton(
             onClick = {
                 if (deselectAll) model.deselectAll() else model.selectAll(visibleBooks)
@@ -1268,6 +1314,8 @@ private fun SelectionBottomBar(
     }
 }
 
+private const val AddToLibraryLabel = "Add to library"
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun BookShelfRow(
@@ -1275,6 +1323,7 @@ private fun BookShelfRow(
     selectionMode: Boolean,
     isSelected: () -> Boolean,
     showRecent: Boolean,
+    actionWidth: Dp,
     importing: Boolean,
     removing: Boolean,
     assignedShelves: List<Shelf>,
@@ -1458,7 +1507,7 @@ private fun BookShelfRow(
         if (selectionMode) {
             // Reserve the same trailing slot width without composing hidden buttons or dropdown menus.
             Box(
-                Modifier.width(if (showRecent) 48.dp else 88.dp).height(48.dp),
+                Modifier.width(actionWidth).height(48.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -1473,7 +1522,7 @@ private fun BookShelfRow(
                 border = BorderStroke(1.dp, colors.outlineVariant),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Text("Add to library", style = MaterialTheme.typography.labelLarge)
+                Text(AddToLibraryLabel, style = MaterialTheme.typography.labelLarge)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1573,6 +1622,7 @@ private fun ReadingPanel(
     importing: Boolean,
     onImport: () -> Unit,
     onOpen: (Book) -> Unit,
+    selection: LibraryModel?,
     onOpenSample: (() -> Unit)?,
     onRestoreBackup: (() -> Unit)? = null,
 ) {
@@ -1682,6 +1732,23 @@ private fun ReadingPanel(
         }
     } else {
         val heroInteraction = remember { MutableInteractionSource() }
+        val selected = selection?.isSelected(book.id)
+        val action = if (selection != null) {
+            Modifier.toggleable(
+                value = selected == true,
+                interactionSource = heroInteraction,
+                indication = ripple(color = Color.White),
+                enabled = !selection.removing,
+                role = Role.Checkbox,
+            ) { selection.toggleSelection(book.id) }
+        } else {
+            Modifier.clickable(
+                interactionSource = heroInteraction,
+                indication = ripple(color = Color.White),
+                enabled = !importing,
+                onClickLabel = "Continue reading",
+            ) { onOpen(book) }
+        }
         val heroShape = RoundedCornerShape(16.dp)
         val rawProgress = (book.progress ?: 0.0).toFloat().coerceIn(0f, 1f)
         val animatedProgress by animateFloatAsState(
@@ -1701,16 +1768,7 @@ private fun ReadingPanel(
                 .padding(bottom = 10.dp)
                 .tactileScale(heroInteraction, pressedScale = 0.98f),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = heroInteraction,
-                        indication = ripple(color = Color.White),
-                        enabled = !importing,
-                        onClickLabel = "Continue reading",
-                    ) { onOpen(book) }
-            ) {
+            Box(Modifier.fillMaxWidth().then(action)) {
                 AnimatedHeroBackdrop(
                     accent = appearance.accent,
                     secondary = appearance.secondary,
@@ -1734,7 +1792,7 @@ private fun ReadingPanel(
                         ) {
                             Icon(emblem, contentDescription = null, modifier = Modifier.size(12.dp), tint = mood.shimmerFoil)
                             Text(
-                                "Continue reading",
+                                if (selection == null) "Continue reading" else "Last read",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = detail,
@@ -1804,12 +1862,20 @@ private fun ReadingPanel(
                                     .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = cardInk,
-                                )
+                                if (selected != null) {
+                                    Checkbox(
+                                        checked = selected,
+                                        onCheckedChange = null,
+                                        colors = CheckboxDefaults.colors(uncheckedColor = cardInk),
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = cardInk,
+                                    )
+                                }
                             }
                         }
                     }
