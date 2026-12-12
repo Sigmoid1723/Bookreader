@@ -1,12 +1,15 @@
 package com.sigmoid1723.bookreader
 
 import android.content.ContextWrapper
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -14,6 +17,8 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.epub.EpubLayout
+import org.readium.r2.shared.publication.presentation.presentation
 import org.readium.r2.shared.publication.services.content.content
 
 @OptIn(ExperimentalReadiumApi::class)
@@ -172,6 +177,125 @@ class DocumentImportTest {
             File(root, "entities.fb2").apply { writeText("<!DOCTYPE FictionBook><FictionBook><body><p>Text</p></body></FictionBook>") },
             archive("wrong.docx", "other.xml" to "<document/>"),
             archive("empty.odt", "content.xml" to "<document-content/>"),
+        )
+        for (file in files) {
+            assertThrows(file.name, IOException::class.java) { runBlocking { library.import(Uri.fromFile(file)) } }
+        }
+        assertTrue(runBlocking { library.books.allActiveBooks().isEmpty() })
+        assertTrue(root.listFiles().orEmpty().none { it.extension == "epub" || it.extension == "tmp" })
+    }
+
+    private fun fixture(name: String) = File(root, name).apply {
+        InstrumentationRegistry.getInstrumentation().context.assets.open("formats/$name").use { input ->
+            outputStream().use { input.copyTo(it) }
+        }
+    }
+
+    @Test fun kindleAndPalmBooksExposeTextOffline() = runBlocking {
+        for (ext in listOf("mobi", "azw3", "pdb", "prc", "azw")) {
+            val source = if (ext == "prc" || ext == "azw") {
+                // Change the Palm database name to give each alias a distinct content hash.
+                File(root, "book.$ext").apply {
+                    writeBytes(fixture("voyage.mobi").readBytes().also { it[0] = ext.first().code.toByte() })
+                }
+            } else fixture("voyage.$ext")
+            val book = verifyVoyage(source, ext.uppercase())
+            if (ext != "pdb") {
+                assertEquals("Coastal Voyage", book.title)
+                assertTrue(book.author, book.author.contains("Robin") && book.author.contains("Stone"))
+            }
+        }
+    }
+
+    @Test fun zippedTextFictionBookAndHtmlRestoreTheirOriginalBytes() = runBlocking {
+        for ((suffix, format) in mapOf("txtz" to "TXTZ", "fb2.zip" to "FBZ", "htmlz" to "HTMLZ")) {
+            verifyVoyage(fixture("voyage.$suffix"), format)
+        }
+        val backup = Uri.fromFile(File(root, "backup.zip"))
+        LibraryBackup.exportBackup(context, library, backup, includeBookFiles = true)
+        val books = library.books.allActiveBooks()
+        val originals = books.associate { it.id to library.file(it).readBytes() }
+        for (book in books) assertTrue(library.file(book).delete())
+        db.clearAllTables()
+        assertEquals(3, LibraryBackup.restoreBackup(context, library, backup, restorePreferences = false).bookFilesRestored)
+        for (book in books) assertArrayEquals(originals[book.id], library.file(book).readBytes())
+    }
+
+    private suspend fun verifyVoyage(source: File, format: String): Book {
+        val book = library.import(Uri.fromFile(source))
+        assertEquals(format, book.format)
+        assertArrayEquals(source.readBytes(), library.file(book).readBytes())
+        assertTrue(source.delete())
+        assertTrue(library.publicationFile(book).delete())
+        val publication = library.open(book, forSpeech = true)
+        try {
+            val text = requireNotNull(publication.content()?.text())
+            assertTrue("$format $text", text.contains("café") && text.contains("Open Sea"))
+            assertTrue("$format $text", text.indexOf("Bay of Glass") in 0 until text.indexOf("Open Sea"))
+            assertFalse(text.contains("font-size:") || text.contains("Times New Roman"))
+            assertEquals(1, searchPublication(publication, "green lantern").toList().flatten().size)
+        } finally {
+            publication.close()
+        }
+        return book
+    }
+
+    @Test fun richTextHandlesEscapesUnicodeAndHiddenDestinations() = runBlocking {
+        verifyVoyage(fixture("voyage.rtf"), "RTF")
+        val source = File(root, "unicode.rtf").apply {
+            writeText("""{\rtf1\ansi\ansicpg1252{\fonttbl hidden}{\*\custom hidden}
+                Caf\'e9 \uc1\u937? \{words\}\par{\pict hidden}End.}""")
+        }
+        val publication = library.open(library.import(Uri.fromFile(source)), forSpeech = true)
+        try {
+            val text = requireNotNull(publication.content()?.text())
+            assertTrue(text, text.contains("Café Ω {words}") && text.contains("End."))
+            assertFalse(text.contains("hidden"))
+        } finally {
+            publication.close()
+        }
+    }
+
+    @Test fun comicArchivesUseNaturalPageOrderAndFirstImageCover() = runBlocking {
+        for (format in listOf("CBZ", "CBR", "CB7", "CBT")) {
+            val source = fixture("pages.${format.lowercase()}")
+            val book = library.import(Uri.fromFile(source))
+            assertEquals(format, book.format)
+            assertArrayEquals(source.readBytes(), library.file(book).readBytes())
+            assertTrue(library.publicationFile(book).delete())
+            val publication = library.open(book)
+            try {
+                assertEquals(EpubLayout.FIXED, publication.metadata.presentation.layout)
+                assertEquals(listOf("Page 1", "Page 2"), publication.tableOfContents.map { it.title })
+                assertEquals(2, publication.readingOrder.size)
+                ZipFile(library.publicationFile(book)).use { zip ->
+                    for ((index, expected) in listOf(Color.RED, Color.BLUE).withIndex()) {
+                        val page = zip.getInputStream(zip.getEntry("part${index + 1}.xhtml")).bufferedReader().use { it.readText() }
+                        val path = page.substringAfter("img src=\"").substringBefore('"')
+                        val bitmap = zip.getInputStream(zip.getEntry(path)).use { BitmapFactory.decodeStream(it) }
+                        assertEquals(format, expected, requireNotNull(bitmap).getPixel(32, 32))
+                        bitmap.recycle()
+                    }
+                }
+                val cover = requireNotNull(library.covers.load(book))
+                assertEquals(format, Color.RED, cover.getPixel(cover.width / 2, cover.height / 2))
+            } finally {
+                publication.close()
+            }
+        }
+    }
+
+    @Test fun rejectsProtectedDamagedAndMislabeledBooks() {
+        val bytes = fixture("voyage.mobi").readBytes()
+        val header = java.nio.ByteBuffer.wrap(bytes).getInt(78)
+        val files = listOf(
+            File(root, "locked.azw").apply { writeBytes(bytes.clone().also { it[header + 13] = 2 }) },
+            File(root, "broken.pdb").apply { writeBytes(bytes.copyOf(90)) },
+            File(root, "broken.rtf").apply { writeText("""{\rtf1 Incomplete""") },
+            archive("wrong.fbz", "document.txt" to "Unrelated file"),
+            archive("ambiguous.txtz", "one.txt" to "Book 1", "two.txt" to "Book 2"),
+            archive("no-pages.cbz", "notes.txt" to "No artwork"),
+            archive("invalid.cbz", "cover.jpg" to "Invalid image"),
         )
         for (file in files) {
             assertThrows(file.name, IOException::class.java) { runBlocking { library.import(Uri.fromFile(file)) } }

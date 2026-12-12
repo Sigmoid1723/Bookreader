@@ -771,18 +771,20 @@ class ReaderActivity : FragmentActivity() {
         observeBookHighlights(selected)
         val openedAt = System.currentTimeMillis()
         lifecycleScope.launch { library.books.markRead(selected.id, openedAt) }
-        lifecycleScope.launch {
-            val measured = if (selected.format == "PDF") {
-                ListeningEstimate.measurePdf(this@ReaderActivity, library, selected)
-            } else {
-                publication?.let { ListeningEstimate.measure(this@ReaderActivity, library, selected, it) }
+        if (selected.format !in BookFormats.comics) {
+            lifecycleScope.launch {
+                val measured = if (selected.format == "PDF") {
+                    ListeningEstimate.measurePdf(this@ReaderActivity, library, selected)
+                } else {
+                    publication?.let { ListeningEstimate.measure(this@ReaderActivity, library, selected, it) }
+                }
+                if (!isDestroyed && book?.id == selected.id) {
+                    bookLength = measured
+                }
             }
-            if (!isDestroyed && book?.id == selected.id) {
-                bookLength = measured
+            lifecycleScope.launch(Dispatchers.IO) {
+                SpeechVoiceCache.getOrLoad(applicationContext)
             }
-        }
-        lifecycleScope.launch(Dispatchers.IO) {
-            SpeechVoiceCache.getOrLoad(applicationContext)
         }
         if (selected.format == "PDF" && page in 1..pages) {
             val openingPage = page
@@ -1880,6 +1882,7 @@ class ReaderActivity : FragmentActivity() {
     private fun Header() {
         val selected = book
         val opened = publication
+        val hasText = selected != null && selected.format !in BookFormats.comics
         LaunchedEffect(searchActive) {
             updateSpeechDecoration(ReadAloudService.state.value.takeIf {
                 selected != null && it.isListeningTo(selected)
@@ -1929,7 +1932,7 @@ class ReaderActivity : FragmentActivity() {
                             Modifier.size(24.dp).offset(y = (-7).dp),
                             visible = headerVisible, surface = colors.readerBarSurface,
                         )
-                        ReaderAction(onClick = {
+                        if (hasText) ReaderAction(onClick = {
                             tapJob?.cancel()
                             clearBrowseDeferral()
                             preSearchOrigin = captureCurrentJumpOrigin()
@@ -1979,7 +1982,7 @@ class ReaderActivity : FragmentActivity() {
                     dismiss = ::closeSearch,
                 )
             }
-            if (ready && (!searchActive || finding || listening)) book?.let { SpeechControls(it) }
+            if (ready && hasText && (!searchActive || finding || listening)) SpeechControls(selected)
             error?.let {
                 Text(
                     it,

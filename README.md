@@ -1,6 +1,6 @@
 # Bookreader
 
-Bookreader is an Android app for reading DRM-free EPUB, PDF, TXT, Markdown, HTML, DOCX, ODT, and FictionBook (FB2) files offline. Read-aloud uses the Android speech engine and continues after you leave the reader.
+Bookreader reads DRM-free ebooks, comics, and documents offline on Android. It opens EPUB and PDF directly and creates local reading copies for [other formats](#supported-files). Read-aloud uses the Android speech engine and continues after you leave the reader.
 
 ## Read a book
 
@@ -13,19 +13,29 @@ On an empty shelf, tap **Try a sample book** to open *The Lion and the Mouse* of
 
 To search the open book, reveal the reader controls and tap **Find in book**. Enter a word or phrase, then tap a snippet to see the highlighted match. Use the arrows to browse matches or **Results** to reopen the list with your query. During read-aloud, search controls the visible page while narration continues. **Close search** returns to the current spoken passage, including when narration is paused. When reading silently, closing search keeps the selected passage. Search works offline in all text formats and in PDFs with selectable text.
 
-Touch and hold text in any book (including PDF pages with embedded or OCR-recognized text) to open **Highlight**, **Translate**, or **Dictionary** from the floating selection menu. In PDFs, long-pressing selects the word under your finger with **Copy**, **Highlight**, **Translate**, **Dictionary**, and **Sentence** (to expand the selection to the full sentence). **Translate** hands off to Google Translate when installed or opens `translate.google.com` in your browser; **Dictionary** hands off to an installed ColorDict-compatible dictionary app or opens Google’s `define …` search in your browser, keeping Bookreader free of network permissions.
+Touch and hold selectable text in a book (including PDF pages with embedded or OCR-recognized text) to open **Highlight**, **Translate**, or **Dictionary** from the floating selection menu. In PDFs, long-pressing selects the word under your finger with **Copy**, **Highlight**, **Translate**, **Dictionary**, and **Sentence** (to expand the selection to the full sentence). **Translate** hands off to Google Translate when installed or opens `translate.google.com` in your browser; **Dictionary** hands off to an installed ColorDict-compatible dictionary app or opens Google’s `define …` search in your browser, keeping Bookreader free of network permissions.
 
-### Importing text and documents
+### Supported files
 
-Bookreader keeps the original file and builds a private, reflowable reading copy on the device. You can search the text, listen, highlight passages, and resume reading offline.
+Bookreader keeps the original file in private storage for offline use and backups. It opens EPUB (including DRM-free Kobo `.kepub.epub` files) and PDF directly. The following text formats use a reflowable reading copy with search, highlighting, bookmarks and read-aloud.
 
 | File type | Reading behavior |
 | --- | --- |
 | Plain text (`.txt`) | The filename becomes the title. Long files are divided into numbered sections. |
 | Markdown (`.md`, `.markdown`) and HTML (`.html`, `.htm`, `.xhtml`) | Headings become chapters. Links appear as text. Scripts and remote resources are ignored. Each file can be up to 2 MiB. |
-| Word (`.docx`), OpenDocument Text (`.odt`), and FictionBook (`.fb2`) | Bookreader extracts paragraphs, headings, and available title and author information. Each XML part read by the importer can be up to 16 MiB. Use uncompressed FB2 files. |
+| Word (`.docx`), OpenDocument Text (`.odt`), and FictionBook (`.fb2`) | Bookreader extracts paragraphs, headings, and available title and author information. Each XML part read by the importer can be up to 16 MiB. |
+| Kindle and Mobipocket (`.mobi`, `.azw`, `.azw3`, `.prc`) | Extracts text from DRM-free MOBI and KF8 books with uncompressed or PalmDOC-compressed text up to 8 MiB. Hybrid books use their first rendition. Complex KF8 layouts can lose reading order. KFX, HUFF/CDIC compression and encrypted Kindle purchases are unsupported. |
+| PalmDOC (`.pdb`, `.prc`) | Reads PalmDOC text databases with Windows-1252 encoding. Other Palm database types are unsupported. |
+| Rich Text (`.rtf`) | Extracts paragraphs, Unicode text, and common punctuation from files up to 8 MiB. Skips formatting, embedded objects, headers and footers. |
+| Compressed books (`.fbz`, `.fb2.zip`, `.txtz`, `.htmlz`) | Use one FictionBook, plain-text or HTML document per archive. The extracted file limit is 16 MiB for FictionBook and text, or 2 MiB for HTML. |
 
 Save TXT, Markdown, and HTML as UTF-8 or as UTF-16 with a byte-order mark. Document imports focus on readable text and omit images, original page layout, and rich styling. If your file manager does not offer **Open with**, use **Import book** in Bookreader.
+
+### Comics and manga
+
+Open a CBZ (ZIP), CBR (RAR), CB7 (7z), or CBT (TAR) archive with **Import book**. Bookreader sorts pages by folder and filename in numeric order, uses the first page as the cover, and keeps the original artwork. Use paged or continuous reading, bookmarks and the progress bar. Image-only comics have no searchable or spoken text.
+
+Use unencrypted archives with JPEG, PNG, WebP or GIF pages. A comic can have up to 3,000 pages and 512 MiB of extracted artwork. Each page can be up to 32 MiB and 40 megapixels.
 
 ### Reading and listening controls
 

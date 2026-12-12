@@ -105,6 +105,7 @@ dependencies {
     implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.jsoup:jsoup:1.18.1")
+    implementation("me.zhanghai.android.libarchive:library:1.1.6")
     implementation("commons-io:commons-io:2.16.1")
     implementation("org.apache.commons:commons-compress:1.27.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

@@ -486,7 +486,7 @@ class Library(
     private fun preparePublication(book: Book, source: File, readMetadata: Boolean): Book {
         val temp = File.createTempFile("publication-", ".tmp", context.cacheDir)
         try {
-            val prepared = TextPublication.write(source, temp, book, readMetadata)
+            val prepared = EpubWriter.write(source, temp, book, readMetadata)
             if (!temp.renameTo(cacheFile(book))) throw IOException("The book could not be prepared.")
             return prepared
         } finally {
@@ -496,7 +496,7 @@ class Library(
 
     @OptIn(ExperimentalReadiumApi::class)
     suspend fun open(file: File, forSpeech: Boolean = false): Publication {
-        val asset = assets.retrieve(file).getOrElse { throw IOException("Choose an EPUB, PDF, TXT, Markdown, HTML, DOCX, ODT, or FB2 file.") }
+        val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a supported ebook, comic or document.") }
         val publication = opener.open(asset, allowUserInteraction = false, onCreatePublication = {
             if (forSpeech) servicesBuilder.contentServiceFactory = SpeechPassage::content
             container = CustomFontContainer(container, context.applicationContext)

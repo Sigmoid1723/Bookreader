@@ -1632,7 +1632,7 @@ private fun ReadingPanel(
                         color = colors.onSurface,
                     )
                     Text(
-                        "Read EPUB, PDF, TXT, Markdown, HTML, DOCX, ODT and FB2 offline.",
+                        "Read ebooks, comics and documents offline.",
                         Modifier.padding(top = 4.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,

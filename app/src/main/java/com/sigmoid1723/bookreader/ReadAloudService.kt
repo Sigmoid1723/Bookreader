@@ -113,6 +113,11 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         internal fun selectBook(context: Context, book: Book) {
             val current = state.value
             if (current.bookId == null || current.status == SpeechStatus.ERROR) return
+            if (book.format in BookFormats.comics) {
+                // Image-only pages have no narration target. Keep the prior book resumable.
+                send(context, current.bookId, SpeechCommand.PAUSE)
+                return
+            }
             context.startService(Intent(context, ReadAloudService::class.java).setAction(SpeechCommand.SELECT.name)
                 .putExtra(ReaderActivity.BOOK_ID, book.id).putExtra("title", book.title))
         }

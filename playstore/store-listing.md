@@ -18,7 +18,9 @@ Built with zero internet permission, no accounts, no ads, and no tracking. Your 
 
 READ YOUR BOOKS OFFLINE
 • Supports reflowable and fixed-layout EPUB, text and scanned PDFs, and UTF-8 / UTF-16 TXT files
-• Read text and headings from Markdown, HTML, DOCX, ODT, and FictionBook (FB2) files offline
+• Read text from Markdown, HTML, DOCX, ODT, RTF, FictionBook, HTMLZ, TXTZ and FBZ files offline
+• Import DRM-free MOBI, AZW, AZW3, PRC and PalmDOC books using uncompressed or PalmDOC-compressed text
+• Read CBZ, CBR, CB7 and CBT comics with full-page artwork and bookmarks
 • Import one or many books at once from your device or cloud document providers, or open supported files directly from Android file managers
 • Automatic cover previews on the shelf, stars, sorting (Last read, Recently added, Title, Author, Most read), and library search
 • Try the bundled offline sample book (The Lion and the Mouse) right away on an empty shelf

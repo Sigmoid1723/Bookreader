@@ -8,7 +8,7 @@ import java.nio.charset.CharacterCodingException
 
 internal object PlainText {
     fun writePublication(source: File, destination: File, book: Book) {
-        TextPublication.write(source, destination, book.copy(format = "TXT"))
+        EpubWriter.write(source, destination, book.copy(format = "TXT"))
     }
 
     fun readSections(file: File, emit: (String) -> Unit) {

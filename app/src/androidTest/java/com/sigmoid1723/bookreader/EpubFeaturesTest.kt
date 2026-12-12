@@ -304,6 +304,37 @@ class EpubFeaturesTest {
         }
     }
 
+    @Test fun comicArtworkRendersInBothReadingModes() {
+        val prefs = Appearance.preferencesStore(app)
+        val previousMode = prefs.getString("text_mode", null)
+        val file = File.createTempFile("pages-", ".cbz", app.cacheDir)
+        instrumentation.context.assets.open("formats/pages.cbz").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        val book = runBlocking { app.library.import(Uri.fromFile(file)) }
+        file.delete()
+        try {
+            for (mode in ReadingMode.entries) {
+                prefs.edit().putString("text_mode", mode.name).apply()
+                open(book).use { scene ->
+                    visibleContent(scene, readerContent(mode, """
+                        const art = document.querySelector('img');
+                        return art?.complete && art.naturalWidth === 160 && art.naturalHeight === 240
+                            && art.getBoundingClientRect().width > 0;
+                    """))
+                    device.wait(Until.findObject(By.text("Got it")), 1_000)?.click()
+                    if (!device.hasObject(By.desc("Bookmarks"))) device.pressBack()
+                    control(By.desc("Bookmarks"))
+                    assertFalse(device.hasObject(By.desc("Read aloud")))
+                    assertFalse(device.hasObject(By.desc("Find in book")))
+                }
+            }
+        } finally {
+            prefs.edit().putString("text_mode", previousMode).commit()
+            runBlocking { app.library.removeFromShelf(setOf(book.id)) }
+        }
+    }
+
     @Test fun fixedLayoutEpubRenders() {
         val original = Appearance.load(app)
         Appearance(font = ReadingFont.SANS_SERIF).save(app)

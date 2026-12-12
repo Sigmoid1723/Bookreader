@@ -1,6 +1,6 @@
 package com.sigmoid1723.bookreader
 
-import android.text.TextUtils
+import androidx.core.text.htmlEncode
 import java.io.File
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
@@ -23,6 +23,8 @@ internal class DocumentText(private val emit: (String?, String) -> Unit) {
     fun read(file: File, format: String) {
         when (format) {
             "HTML", "MD" -> readMarkup(file, markdown = format == "MD")
+            "MOBI", "AZW", "AZW3", "PRC", "PDB" -> readPalmBook(file)
+            "RTF" -> readRichText(file)
             "DOCX", "ODT", "FB2" -> readXmlDocument(file, format)
             else -> throw IOException("Unsupported document format.")
         }
@@ -44,7 +46,7 @@ internal class DocumentText(private val emit: (String?, String) -> Unit) {
             var end = minOf(start + 32_768, value.length)
             if (end < value.length && value[end - 1].isHighSurrogate()) end--
             val tag = if (start == 0 && isHeading) "h2" else "p"
-            body.append("<$tag>").append(TextUtils.htmlEncode(value.substring(start, end))).append("</$tag>")
+            body.append("<$tag>").append(value.substring(start, end).htmlEncode()).append("</$tag>")
             start = end
         }
     }
@@ -75,10 +77,14 @@ internal class DocumentText(private val emit: (String?, String) -> Unit) {
             val tree = Parser.builder().build().parse(source)
             HtmlRenderer.builder().build().render(tree)
         } else source
+        readHtml(html)
+    }
+
+    fun readHtml(html: String) {
         val doc = Jsoup.parse(html)
         title = doc.title().truncate(512)
         author = doc.selectFirst("meta[name=author]")?.attr("content")?.trim().orEmpty().truncate(512)
-        doc.select("script,style,noscript,template,iframe,object,svg,form,[hidden]").remove()
+        doc.select("title,script,style,noscript,template,iframe,object,svg,form,[hidden]").remove()
 
         val line = StringBuilder()
         val whitespace = Regex("[\\t\\n\\r ]+")

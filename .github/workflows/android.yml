@@ -59,14 +59,18 @@ jobs:
           cp build/outputs/apk/debug/espeak-debug.apk "$RUNNER_TEMP/espeak.apk"
           # The emulator needs free space to initialize its userdata partition.
           rm -rf "$GRADLE_USER_HOME" build .cxx
-      - name: Enable emulator acceleration
-        run: sudo chmod a+rw /dev/kvm
+      - name: Prepare hosted runner for the Android emulator
+        # The system image can require a 7 GiB userdata partition even for a smaller AVD.
+        # The Android build does not use the hosted runner's preinstalled .NET SDK.
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo chmod a+rw /dev/kvm
+          df -h "$HOME"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
-          disk-size: 3G
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true

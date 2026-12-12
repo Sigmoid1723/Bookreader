@@ -84,7 +84,11 @@ class PickerTest {
         val id = MessageDigest.getInstance("SHA-256").digest(contents).joinToString("") { "%02x".format(it) }
         val resolver = app.contentResolver
         val source = createDownload(name, "text/plain", contents)
+        // isReadingText checks the paged navigator. A continuous reader uses a different WebView.
+        val prefs = Appearance.preferencesStore(app)
+        val previousMode = prefs.getString("text_mode", null)
         try {
+            prefs.edit().putString("text_mode", ReadingMode.PAGED.name).apply()
             ActivityScenario.launch(MainActivity::class.java).use {
                 pickDownload(name)
                 text(firstLine)
@@ -113,6 +117,7 @@ class PickerTest {
                 device.pressBack()
             }
         } finally {
+            prefs.edit().putString("text_mode", previousMode).commit()
             resolver.delete(source, null, null)
             runBlocking { app.library.removeFromShelf(setOf(id)) }
         }

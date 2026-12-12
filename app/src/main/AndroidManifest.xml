@@ -47,6 +47,28 @@
                 <data android:mimeType="application/vnd.oasis.opendocument.text" />
                 <data android:mimeType="application/x-fictionbook+xml" />
                 <data android:mimeType="application/fb2+xml" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.mobi8" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/x-amz-ebook" />
+                <data android:mimeType="application/x-azw3" />
+                <data android:mimeType="application/vnd.amazon.azw3" />
+                <data android:mimeType="application/x-pilot" />
+                <data android:mimeType="application/vnd.palm" />
+                <data android:mimeType="application/x-palm-database" />
+                <data android:mimeType="application/rtf" />
+                <data android:mimeType="text/rtf" />
+                <data android:mimeType="application/x-rtf" />
+                <data android:mimeType="application/x-zip-compressed-fb2" />
+                <data android:mimeType="application/fb2+zip" />
+                <data android:mimeType="application/x-htmlz" />
+                <data android:mimeType="application/x-txtz" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-cb7" />
+                <data android:mimeType="application/x-cbt" />
             </intent-filter>
         </activity>
         <activity android:name=".LauncherActivity" android:exported="false" android:taskAffinity=""
