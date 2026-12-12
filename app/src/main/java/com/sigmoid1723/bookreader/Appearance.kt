@@ -141,7 +141,7 @@ internal data class Appearance(
     val textMode: ReadingMode = ReadingMode.PAGED,
     val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
     val accent: Accent = Accent.GREEN,
-    val secondary: Accent = Accent.PURPLE,
+    val secondary: Accent = Accent.SEPIA,
     val font: ReadingFont = ReadingFont.DEFAULT,
     val customFontId: String? = null,
     val lineSpacing: LineSpacing = LineSpacing.DEFAULT,
@@ -218,7 +218,7 @@ internal data class Appearance(
                     ?: ReadingMode.CONTINUOUS,
                 accent = Accent.fromPreference(prefs.getString(ACCENT_KEY, null))
                     ?: if (savedTheme == "SEPIA") Accent.SEPIA else Accent.GREEN,
-                secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.PURPLE,
+                secondary = Accent.fromPreference(prefs.getString("secondary", null)) ?: Accent.SEPIA,
                 font = ReadingFont.entries.find { it.name == savedFont } ?: ReadingFont.DEFAULT,
                 customFontId = savedCustomFontId,
                 lineSpacing = LineSpacing.entries.find { it.name == prefs.getString("line_spacing", null) }

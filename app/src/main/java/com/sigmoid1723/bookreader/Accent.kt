@@ -77,7 +77,7 @@ internal const val SPEECH_HIGHLIGHT_ALPHA = 76
 
 internal val LocalDarkAppearance = staticCompositionLocalOf { false }
 internal val LocalAccent = staticCompositionLocalOf { Accent.GREEN }
-internal val LocalSecondaryAccent = staticCompositionLocalOf { Accent.PURPLE }
+internal val LocalSecondaryAccent = staticCompositionLocalOf { Accent.SEPIA }
 
 private val Paper = Color(0xFFFAFBFD)
 private val Ink = Color(0xFF0F1419)
