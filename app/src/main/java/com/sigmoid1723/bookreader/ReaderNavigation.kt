@@ -1,6 +1,5 @@
 package com.sigmoid1723.bookreader
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -396,15 +395,7 @@ internal fun JumpReturnPill(
     onReturn: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 320.dp),
-        shape = CircleShape,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
-        shadowElevation = 4.dp,
-    ) {
+    ReadingTray(Modifier.padding(horizontal = 16.dp).widthIn(max = 320.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f, fill = false)
@@ -419,25 +410,25 @@ internal fun JumpReturnPill(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = colors.onPrimaryContainer,
                 )
                 Text(
                     "Back to $label",
                     style = MaterialTheme.typography.labelLarge,
-                    color = colors.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                ReadingTrayArt()
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(34.dp).semantics { contentDescription = "Dismiss return button" },
+                // Reserve the full touch width so Android doesn't extend it into Return.
+                modifier = Modifier.size(width = 48.dp, height = 38.dp)
+                    .semantics { contentDescription = "Dismiss return button" },
             ) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = colors.onPrimaryContainer,
                 )
             }
         }

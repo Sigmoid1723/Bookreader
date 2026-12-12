@@ -32,6 +32,9 @@ class AppearanceContrastTest {
                         colors.onPrimaryContainer to colors.primaryContainer,
                         colors.onSecondary to colors.secondary,
                         colors.onSecondaryContainer to colors.secondaryContainer,
+                        colors.onSurface to colors.readerBarSurface,
+                        colors.readerBarLabel to colors.readerBarSurface,
+                        colors.primary to colors.readerBarSurface,
                         Color.White to primary.darkBrand,
                         primary.darkBrand to secondary.lightBrand,
                     )
@@ -53,6 +56,7 @@ class AppearanceContrastTest {
                         highlight.compositeOver(if (dark) Color.Black else Color.White), 4.5)
                     assertContrast(name, colors.outline, colors.surfaceContainer, 3.0)
                     assertContrast(name, colors.outline, colors.surfaceContainerHigh, 3.0)
+                    assertContrast(name, colors.outline, colors.readerBarSurface, 3.0)
                 }
             }
         }

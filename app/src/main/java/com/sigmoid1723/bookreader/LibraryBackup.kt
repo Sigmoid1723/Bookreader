@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -1137,13 +1138,12 @@ internal fun BackupAndRestoreDialog(
                                 )
                             }
                         }
-                        Button(
+                        ScenicActionCard(
+                            label = "Export backup",
                             onClick = { onExport(includeBookFiles) },
                             enabled = !busy && stats != null,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text("Export backup", style = MaterialTheme.typography.labelLarge)
+                            Icon(painterResource(R.drawable.export_backup), null, Modifier.size(18.dp))
                         }
                     }
 

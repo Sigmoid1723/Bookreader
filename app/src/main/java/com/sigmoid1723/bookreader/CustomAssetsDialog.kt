@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -154,7 +153,7 @@ internal fun CustomAssetsDialog(
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
 
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    SlidingSegmentedTabs(
+                    SegmentedTabs(
                         items = listOf(
                             SegmentedTabItem("Fonts (${customFonts.size})"),
                             SegmentedTabItem("TTS voices (${customVoices.size})"),
@@ -180,7 +179,8 @@ internal fun CustomAssetsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
-                        Button(
+                        ScenicActionCard(
+                            label = busyMessage ?: "Install font (.ttf, .otf)",
                             onClick = {
                                 val override = CustomFonts.fontImportOverride
                                 if (override != null) {
@@ -190,19 +190,8 @@ internal fun CustomAssetsDialog(
                                 }
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            if (busyMessage != null) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onPrimary)
-                                Spacer(Modifier.width(8.dp))
-                                Text(busyMessage.orEmpty())
-                            } else {
-                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Install font (.ttf, .otf)")
-                            }
-                        }
+                            busy = busyMessage != null,
+                        )
                         if (customFonts.isEmpty()) {
                             EmptyAssetHint("No custom fonts installed yet.")
                         } else {
@@ -265,7 +254,8 @@ internal fun CustomAssetsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
-                        Button(
+                        ScenicActionCard(
+                            label = busyMessage ?: "Install custom voice",
                             onClick = {
                                 val override = CustomVoices.voiceImportOverride
                                 if (override != null) {
@@ -275,19 +265,8 @@ internal fun CustomAssetsDialog(
                                 }
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            if (busyMessage != null) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onPrimary)
-                                Spacer(Modifier.width(8.dp))
-                                Text(busyMessage.orEmpty())
-                            } else {
-                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Install custom voice")
-                            }
-                        }
+                            busy = busyMessage != null,
+                        )
                         if (customVoices.isEmpty()) {
                             EmptyAssetHint("No custom TTS voices installed yet.")
                         } else {

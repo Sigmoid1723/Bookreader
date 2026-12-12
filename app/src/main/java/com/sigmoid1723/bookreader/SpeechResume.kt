@@ -1,6 +1,5 @@
 package com.sigmoid1723.bookreader
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -8,13 +7,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -99,14 +96,7 @@ internal fun ResumeListeningChip(
     target: SavedListeningTarget,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-        shape = RoundedCornerShape(8.dp),
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.3f)),
-    ) {
+    ReadingTray(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
         Row(
             Modifier
                 .clickable(onClick = onClick)
@@ -120,15 +110,14 @@ internal fun ResumeListeningChip(
                 Icons.Filled.PlayArrow,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = colors.onPrimaryContainer,
             )
             Text(
                 target.buttonLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = colors.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            ReadingTrayArt()
         }
     }
 }
@@ -138,16 +127,8 @@ internal fun BackToPlayingPill(
     paused: Boolean,
     onReturn: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val label = if (paused) "Back to listening" else "Back to playing"
-    Surface(
-        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 260.dp),
-        shape = CircleShape,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
-        shadowElevation = 4.dp,
-    ) {
+    ReadingTray(Modifier.padding(horizontal = 16.dp).widthIn(max = 260.dp)) {
         Row(
             Modifier
                 .clickable(onClick = onReturn)
@@ -160,7 +141,7 @@ internal fun BackToPlayingPill(
             if (!paused) {
                 AnimatedAudioWave(
                     playing = true,
-                    color = colors.onPrimaryContainer,
+                    color = LocalContentColor.current,
                     modifier = Modifier.size(width = 16.dp, height = 14.dp),
                 )
             } else {
@@ -168,16 +149,15 @@ internal fun BackToPlayingPill(
                     painterResource(R.drawable.speaker),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = colors.onPrimaryContainer,
                 )
             }
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
-                color = colors.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            ReadingTrayArt()
         }
     }
 }

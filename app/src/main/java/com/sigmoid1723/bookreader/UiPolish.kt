@@ -1,10 +1,6 @@
 package com.sigmoid1723.bookreader
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -47,49 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/**
- * Smoothly interpolates core theme colors when switching Light/Dark or Accent palettes.
- */
-@Composable
-internal fun animateColorScheme(target: ColorScheme): ColorScheme {
-    val motion = rememberMotionEnabled()
-    if (!motion) return target
-    val spec = tween<Color>(durationMillis = 220)
-    val primary by animateColorAsState(target.primary, spec, label = "primary")
-    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
-    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
-    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "onPrimaryContainer")
-    val secondary by animateColorAsState(target.secondary, spec, label = "secondary")
-    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "secondaryContainer")
-    val background by animateColorAsState(target.background, spec, label = "background")
-    val onBackground by animateColorAsState(target.onBackground, spec, label = "onBackground")
-    val surface by animateColorAsState(target.surface, spec, label = "surface")
-    val onSurface by animateColorAsState(target.onSurface, spec, label = "onSurface")
-    val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, spec, label = "surfaceLow")
-    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "surfaceMid")
-    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "surfaceHigh")
-    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "outlineVariant")
-    return target.copy(
-        primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = primaryContainer,
-        onPrimaryContainer = onPrimaryContainer,
-        secondary = secondary,
-        secondaryContainer = secondaryContainer,
-        background = background,
-        onBackground = onBackground,
-        surface = surface,
-        onSurface = onSurface,
-        surfaceContainerLow = surfaceContainerLow,
-        surfaceContainer = surfaceContainer,
-        surfaceContainerHigh = surfaceContainerHigh,
-        outlineVariant = outlineVariant,
-    )
-}
-
-/**
- * Subtle tactile press-scale spring for cards and primary actions.
- */
+// Apply the pressed state immediately. Only the release eases back into place.
 internal fun Modifier.tactileScale(
     interactionSource: MutableInteractionSource,
     pressedScale: Float = 0.975f,
@@ -98,10 +50,7 @@ internal fun Modifier.tactileScale(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && motion) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        animationSpec = tween(if (motion && !pressed) 85 else 0),
         label = "tactileScale",
     )
     this.graphicsLayer {
@@ -118,11 +67,11 @@ internal data class SegmentedTabItem(
 internal val SegmentedTabsHeight = 40.dp
 
 /**
- * Stark, typography-led sliding segmented switcher (zero gradients, zero icon clutter).
- * Uses crisp solid surface contrast and a spring-animated sliding elevated pill.
+ * Stark, typography-led segmented switcher (zero gradients, zero icon clutter).
+ * Uses crisp solid surface contrast and an elevated pill.
  */
 @Composable
-internal fun SlidingSegmentedTabs(
+internal fun SegmentedTabs(
     items: List<SegmentedTabItem>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
@@ -130,7 +79,6 @@ internal fun SlidingSegmentedTabs(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
-    val motion = rememberMotionEnabled()
     val trackShape = RoundedCornerShape(10.dp)
     val thumbShape = RoundedCornerShape(7.dp)
     val pad = 3.dp
@@ -147,20 +95,11 @@ internal fun SlidingSegmentedTabs(
         val count = items.size.coerceAtLeast(1)
         val tabWidth = maxWidth / count
         val targetOffset = tabWidth * selectedIndex.coerceIn(0, count - 1)
-        val indicatorOffset by animateDpAsState(
-            targetValue = targetOffset,
-            animationSpec = if (motion) {
-                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-            } else {
-                tween(0)
-            },
-            label = "tabOffset",
-        )
 
         // Crisp elevated matte thumb with hairline border and solid primary accent bar
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .offset(x = targetOffset)
                 .width(tabWidth)
                 .fillMaxHeight()
                 .shadow(elevation = 2.dp, shape = thumbShape)
@@ -182,11 +121,7 @@ internal fun SlidingSegmentedTabs(
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             items.forEachIndexed { index, item ->
                 val active = index == selectedIndex
-                val contentTint by animateColorAsState(
-                    targetValue = if (active) colors.onSurface else colors.onSurfaceVariant,
-                    animationSpec = if (motion) tween(150) else tween(0),
-                    label = "tabTint",
-                )
+                val contentTint = if (active) colors.onSurface else colors.onSurfaceVariant
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -221,7 +156,7 @@ internal fun SlidingSegmentedTabs(
 }
 
 /**
- * Tactile primary action button with smooth press spring and crisp flat geometry.
+ * Tactile primary action button with immediate press feedback and crisp flat geometry.
  */
 @Composable
 internal fun TactilePrimaryButton(

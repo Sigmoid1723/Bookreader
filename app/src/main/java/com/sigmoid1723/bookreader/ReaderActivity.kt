@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
@@ -392,19 +393,13 @@ class ReaderActivity : FragmentActivity() {
                 bar.translationY = 0f
             }
         } else if (!header.isVisible && animatorsEnabled()) {
-            val slidePx = 16f * resources.displayMetrics.density
             val interpolator = android.view.animation.DecelerateInterpolator(1.6f)
             for (bar in chromeViews) {
                 bar.animate().cancel()
-                bar.alpha = 0f
-                bar.translationY = when (bar) {
-                    header, headerShadow -> -slidePx
-                    else -> slidePx
-                }
+                bar.alpha = .65f
                 bar.animate()
                     .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(190)
+                    .setDuration(85)
                     .setInterpolator(interpolator)
                     .start()
             }
@@ -1300,12 +1295,13 @@ class ReaderActivity : FragmentActivity() {
         pdf?.invalidate()
         val configuration = resources.configuration
         val colors = choice.colors(configuration)
-        val chrome = colors.surfaceContainerHigh.toArgb()
+        val chrome = colors.readerBarSurface.toArgb()
         header.setBackgroundColor(chrome)
         footer.setBackgroundColor(chrome)
         updateChromeShadows(choice.theme.isDark(configuration))
         updateReaderBackground()
         choice.applyWindowAppearance(window)
+        applyBookIcon(choice)
     }
 
     private fun updateReaderBackground() {
@@ -1811,36 +1807,11 @@ class ReaderActivity : FragmentActivity() {
     @Composable
     private fun ReaderDialogs() {
         val selected = book
-        highlightEditor?.let { state ->
-            HighlightEditorDialog(
-                state = state,
-                onSave = { color, note -> saveHighlightFromEditor(state, color, note) },
-                onDelete = state.existing?.let { existing -> { deleteHighlight(existing) } },
-                onCopyQuote = { text -> copyToClipboard(text) },
-                onDismiss = { highlightEditor = null },
-            )
-        }
-        if (showingExportDialog && selected != null) {
-            val bookmarks by remember(selected.id) { library.books.observeBookmarks(selected.id) }
-                .collectAsState(initial = emptyList())
-            ExportNotesDialog(
-                highlightCount = bookHighlights.size,
-                noteCount = bookHighlights.count { it.note.isNotBlank() },
-                bookmarkCount = bookmarks.size,
-                onExportFile = ::startNotesExport,
-                onCopyAll = ::copyNotesExport,
-                onDismiss = { showingExportDialog = false },
-            )
-        }
-    }
-
-    @Composable
-    private fun Header() {
-        val selected = book
-        val opened = publication
+        // Subscribe once per book. Opening a dialog never starts a query or remeasures the toolbar.
+        val bookmarks by remember(selected?.id) {
+            selected?.let { library.books.observeBookmarks(it.id) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+        }.collectAsState(initial = emptyList())
         if (showingBookmarks && selected != null) {
-            val bookmarks by remember(selected.id) { library.books.observeBookmarks(selected.id) }
-                .collectAsState(initial = emptyList())
             BookmarksDialog(
                 bookmarks = bookmarks,
                 highlights = bookHighlights,
@@ -1869,6 +1840,46 @@ class ReaderActivity : FragmentActivity() {
                 onDismiss = { showingBookmarks = false },
             )
         }
+        highlightEditor?.let { state ->
+            HighlightEditorDialog(
+                state = state,
+                onSave = { color, note -> saveHighlightFromEditor(state, color, note) },
+                onDelete = state.existing?.let { existing -> { deleteHighlight(existing) } },
+                onCopyQuote = { text -> copyToClipboard(text) },
+                onDismiss = { highlightEditor = null },
+            )
+        }
+        if (showingExportDialog && selected != null) {
+            ExportNotesDialog(
+                highlightCount = bookHighlights.size,
+                noteCount = bookHighlights.count { it.note.isNotBlank() },
+                bookmarkCount = bookmarks.size,
+                onExportFile = ::startNotesExport,
+                onCopyAll = ::copyNotesExport,
+                onDismiss = { showingExportDialog = false },
+            )
+        }
+    }
+
+    @Composable
+    private fun ReaderAction(onClick: () -> Unit, content: @Composable () -> Unit) {
+        val colors = MaterialTheme.colorScheme
+        val shape = RoundedCornerShape(10.dp)
+        // Keep the full 48dp touch target around a small inset tile.
+        Box(Modifier.size(48.dp).clip(shape).clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(36.dp).background(colors.surfaceContainerLow, shape)
+                    .border(1.dp, colors.outlineVariant, shape),
+                contentAlignment = Alignment.Center,
+            ) { content() }
+        }
+    }
+
+    @Composable
+    private fun Header() {
+        val selected = book
+        val opened = publication
         LaunchedEffect(searchActive) {
             updateSpeechDecoration(ReadAloudService.state.value.takeIf {
                 selected != null && it.isListeningTo(selected)
@@ -1891,7 +1902,12 @@ class ReaderActivity : FragmentActivity() {
             epubScroll?.showSearch(searchActive, locator)
         }
         val colors = MaterialTheme.colorScheme
-        Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().readerScenery(
+                colors.readerBarSurface, strength = .23f, ink = colors.primary,
+                placement = ScenePlacement.Header, visible = headerVisible,
+            ),
+        ) {
             if (!searchActive || finding) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1909,7 +1925,11 @@ class ReaderActivity : FragmentActivity() {
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (ready) {
-                        IconButton(onClick = {
+                        ReaderSky(
+                            Modifier.size(24.dp).offset(y = (-7).dp),
+                            visible = headerVisible, surface = colors.readerBarSurface,
+                        )
+                        ReaderAction(onClick = {
                             tapJob?.cancel()
                             clearBrowseDeferral()
                             preSearchOrigin = captureCurrentJumpOrigin()
@@ -1919,13 +1939,13 @@ class ReaderActivity : FragmentActivity() {
                         }) {
                             Icon(Icons.Default.Search, "Find in book", Modifier.size(21.dp))
                         }
-                        if (!searchActive) IconButton(onClick = {
+                        if (!searchActive) ReaderAction(onClick = {
                             bookmarkMessage = null
                             showingBookmarks = true
                         }) {
                             Icon(painterResource(R.drawable.bookmark_outline), "Bookmarks", Modifier.size(21.dp))
                         }
-                        IconButton(onClick = { updateFullScreen(true) }) {
+                        ReaderAction(onClick = { updateFullScreen(true) }) {
                             Icon(painterResource(R.drawable.fullscreen), "Full screen", Modifier.size(20.dp))
                         }
                     }
@@ -2024,7 +2044,7 @@ class ReaderActivity : FragmentActivity() {
                     painterResource(R.drawable.speaker),
                     contentDescription = null,
                     modifier = Modifier.size(19.dp),
-                    tint = if (enabled) colors.primary else colors.onSurfaceVariant,
+                    tint = if (enabled) colors.primary else colors.readerBarLabel,
                 )
                 Switch(
                     checked = enabled,
@@ -2039,6 +2059,7 @@ class ReaderActivity : FragmentActivity() {
                     ) { PlaybackIcon(status) }
                     SleepTimerButton(selected, status != SpeechStatus.LOADING)
                 }
+                ReaderIllustration(Modifier.weight(1f).height(36.dp), visible = headerVisible)
             }
             var speedOpen by remember { mutableStateOf(false) }
             var customSpeedOpen by remember { mutableStateOf(false) }
@@ -2155,7 +2176,7 @@ class ReaderActivity : FragmentActivity() {
         var choosingCustomSpeed by remember { mutableStateOf(false) }
         var choosingTimer by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
-        val colors = MaterialTheme.colorScheme
+        val accent = LocalAccent.current
         val chipShape = RoundedCornerShape(8.dp)
         Box(Modifier.padding(10.dp)) {
             Surface(
@@ -2172,24 +2193,26 @@ class ReaderActivity : FragmentActivity() {
                         else -> "Collapsed"
                     }
                 },
-                shape = CircleShape,
-                color = colors.surfaceContainerHigh,
-                contentColor = colors.onSurface,
+                shape = RoundedCornerShape(14.dp),
+                color = accent.darkBrand,
+                contentColor = ComposeColor.White,
                 border = BorderStroke(
-                    width = if (status == SpeechStatus.PLAYING) 1.5.dp else 1.25.dp,
-                    color = if (status == SpeechStatus.PLAYING) colors.primary else colors.outline.copy(alpha = 0.55f),
+                    width = if (status == SpeechStatus.PLAYING) 1.5.dp else 1.dp,
+                    color = accent.lightBrand.copy(alpha = if (status == SpeechStatus.PLAYING) .9f else .46f),
                 ),
                 shadowElevation = if (status == SpeechStatus.PLAYING) 8.dp else 6.dp,
             ) {
                 Row(
-                    Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                    Modifier.readerScenery(
+                        accent.darkBrand, strength = .26f, placement = ScenePlacement.Playback, visible = !headerVisible,
+                    ).heightIn(min = 44.dp).padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                 ) {
                     if (status == SpeechStatus.PLAYING) {
                         AnimatedAudioWave(
                             playing = true,
-                            color = colors.primary,
+                            color = accent.lightBrand,
                             modifier = Modifier.size(width = 16.dp, height = 16.dp),
                         )
                     } else {
@@ -2197,7 +2220,7 @@ class ReaderActivity : FragmentActivity() {
                             painterResource(R.drawable.speaker),
                             null,
                             Modifier.size(20.dp),
-                            tint = colors.onSurface,
+                            tint = ComposeColor.White,
                         )
                     }
                     if (countdown != null) {
@@ -2205,12 +2228,12 @@ class ReaderActivity : FragmentActivity() {
                             painterResource(R.drawable.sleep_timer),
                             null,
                             Modifier.size(15.dp),
-                            tint = colors.primary,
+                            tint = accent.lightBrand,
                         )
                         Text(
                             countdown,
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = colors.primary,
+                            color = ComposeColor.White,
                             maxLines = 1,
                         )
                     } else if (timer == SleepTimer.CHAPTER) {
@@ -2218,163 +2241,185 @@ class ReaderActivity : FragmentActivity() {
                             painterResource(R.drawable.sleep_timer),
                             null,
                             Modifier.size(15.dp),
-                            tint = colors.primary,
+                            tint = accent.lightBrand,
                         )
                     }
+                    ReaderSky(Modifier.size(22.dp).offset(y = (-6).dp), visible = !headerVisible)
                     Icon(
                         if (menuOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         null,
                         Modifier.size(18.dp),
-                        tint = colors.onSurfaceVariant,
+                        tint = ComposeColor.White,
                     )
                 }
             }
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                modifier = Modifier.width(248.dp),
+                modifier = Modifier.width(248.dp).readerScenery(
+                    accent.darkBrand, strength = .32f, placement = ScenePlacement.Playback,
+                ),
                 shape = RoundedCornerShape(16.dp),
-                containerColor = colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.34f)),
+                containerColor = accent.darkBrand,
+                border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = .46f)),
             ) {
-                if (choosingSpeed) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 0.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = { choosingSpeed = false },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls", Modifier.size(19.dp))
-                        }
-                        Text("Speed", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
-                    }
-                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                    SpeedOptions(
-                        selected, status,
-                        onCustom = {
-                            menuOpen = false
-                            choosingSpeed = false
-                            choosingCustomSpeed = true
-                        },
-                    ) { menuOpen = false }
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                CompositionLocalProvider(LocalContentColor provides ComposeColor.White) {
+                    if (choosingSpeed) {
                         Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 0.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(
-                                enabled = canNavigate,
-                                onClick = {
-                                    clearBrowseDeferral()
-                                    forceSpeechAlign = true
-                                    ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE)
-                                },
-                            ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
-                            FilledIconButton(
-                                enabled = canNavigate,
-                                onClick = {
-                                    togglePlayback(selected, status)
-                                    menuOpen = false
-                                },
-                                modifier = Modifier.size(44.dp).semantics { contentDescription = playbackLabel(status) },
-                                shape = CircleShape,
-                            ) { PlaybackIcon(status) }
-                            IconButton(
-                                enabled = canNavigate,
-                                onClick = {
-                                    clearBrowseDeferral()
-                                    forceSpeechAlign = true
-                                    ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE)
-                                },
-                            ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
-                            FilledTonalIconButton(
-                                onClick = {
-                                    menuOpen = false
-                                    stopNarration(selected)
-                                    updateFullScreen(false)
-                                },
+                                onClick = { choosingSpeed = false },
                                 modifier = Modifier.size(40.dp),
-                                shape = CircleShape,
-                            ) { Icon(painterResource(R.drawable.stop), stringResource(R.string.stop_narration), Modifier.size(18.dp)) }
-                        }
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(
-                                onClick = { choosingSpeed = true },
-                                modifier = Modifier.heightIn(min = 38.dp).semantics { contentDescription = "Speech speed" },
-                                shape = chipShape,
-                                border = BorderStroke(1.dp, colors.outlineVariant),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = colors.surfaceContainer,
-                                    contentColor = colors.onSurface,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Text(speedLabel(speechSpeed), style = MaterialTheme.typography.labelLarge)
-                                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to playback controls", Modifier.size(19.dp))
                             }
-                            SleepTimerButton(selected, canNavigate) {
-                                menuOpen = false
-                                choosingTimer = true
-                            }
-                            OutlinedButton(
-                                enabled = status != SpeechStatus.LOADING,
-                                onClick = {
-                                    menuOpen = false
-                                    voiceDialogSource = VoiceDialogSource.PLAYBACK
-                                },
-                                modifier = Modifier.heightIn(min = 38.dp),
-                                shape = chipShape,
-                                border = BorderStroke(1.dp, colors.outlineVariant),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = colors.surfaceContainer,
-                                    contentColor = colors.onSurface,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
-                            IconButton(
-                                onClick = {
-                                    menuOpen = false
-                                    updateFullScreen(false)
-                                },
-                                modifier = Modifier.size(38.dp),
-                            ) { Icon(painterResource(R.drawable.close), "Exit full screen", Modifier.size(18.dp)) }
+                            Text("Speed", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = ComposeColor.White)
+                            ReaderSky(Modifier.padding(end = 8.dp).size(36.dp))
                         }
-                        if (timer != SleepTimer.OFF) {
-                            Surface(
-                                onClick = {
+                        HorizontalDivider(color = accent.lightBrand.copy(alpha = .3f))
+                        SpeedOptions(
+                            selected, status,
+                            onCustom = {
+                                menuOpen = false
+                                choosingSpeed = false
+                                choosingCustomSpeed = true
+                            },
+                        ) { menuOpen = false }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    enabled = canNavigate,
+                                    onClick = {
+                                        clearBrowseDeferral()
+                                        forceSpeechAlign = true
+                                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.PREVIOUS_SENTENCE)
+                                    },
+                                ) { Icon(painterResource(R.drawable.sentence_chevron_back), stringResource(R.string.previous_sentence)) }
+                                FilledIconButton(
+                                    enabled = canNavigate,
+                                    onClick = {
+                                        togglePlayback(selected, status)
+                                        menuOpen = false
+                                    },
+                                    modifier = Modifier.size(44.dp).semantics { contentDescription = playbackLabel(status) },
+                                    shape = CircleShape,
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = accent.lightBrand,
+                                        contentColor = accent.darkBrand,
+                                        disabledContainerColor = ComposeColor.White.copy(alpha = .12f),
+                                        disabledContentColor = ComposeColor.White.copy(alpha = .48f),
+                                    ),
+                                ) { PlaybackIcon(status) }
+                                // Keep Next in the transport group. The sky sits above its trailing
+                                // edge and doesn't take a full button slot between Next and Stop.
+                                Box(Modifier.width(56.dp), contentAlignment = Alignment.CenterStart) {
+                                    IconButton(
+                                        enabled = canNavigate,
+                                        onClick = {
+                                            clearBrowseDeferral()
+                                            forceSpeechAlign = true
+                                            ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.NEXT_SENTENCE)
+                                        },
+                                    ) { Icon(painterResource(R.drawable.sentence_chevron_forward), stringResource(R.string.next_sentence)) }
+                                    ReaderSky(
+                                        Modifier.align(Alignment.CenterEnd).size(38.dp).offset(x = 7.dp, y = (-20).dp),
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        menuOpen = false
+                                        stopNarration(selected)
+                                        updateFullScreen(false)
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = ComposeColor.White.copy(alpha = .16f).compositeOver(accent.darkBrand),
+                                        contentColor = ComposeColor.White,
+                                    ),
+                                ) { Icon(painterResource(R.drawable.stop), stringResource(R.string.stop_narration), Modifier.size(18.dp)) }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = { choosingSpeed = true },
+                                    modifier = Modifier.heightIn(min = 38.dp).semantics { contentDescription = "Speech speed" },
+                                    shape = chipShape,
+                                    border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = .4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = ComposeColor.Black.copy(alpha = .18f),
+                                        contentColor = ComposeColor.White,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text(speedLabel(speechSpeed), style = MaterialTheme.typography.labelLarge)
+                                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp))
+                                }
+                                SleepTimerButton(selected, canNavigate, activeTint = accent.lightBrand) {
                                     menuOpen = false
                                     choosingTimer = true
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = colors.primaryContainer,
-                                contentColor = colors.onPrimaryContainer,
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                }
+                                OutlinedButton(
+                                    enabled = status != SpeechStatus.LOADING,
+                                    onClick = {
+                                        menuOpen = false
+                                        voiceDialogSource = VoiceDialogSource.PLAYBACK
+                                    },
+                                    modifier = Modifier.heightIn(min = 38.dp),
+                                    shape = chipShape,
+                                    border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = .4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = ComposeColor.Black.copy(alpha = .18f),
+                                        contentColor = ComposeColor.White,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) { Text("Voice", style = MaterialTheme.typography.labelLarge) }
+                                IconButton(
+                                    onClick = {
+                                        menuOpen = false
+                                        updateFullScreen(false)
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) { Icon(painterResource(R.drawable.close), "Exit full screen", Modifier.size(18.dp)) }
+                            }
+                            if (timer != SleepTimer.OFF) {
+                                Surface(
+                                    onClick = {
+                                        menuOpen = false
+                                        choosingTimer = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ComposeColor.Black.copy(alpha = .22f),
+                                    contentColor = ComposeColor.White,
                                 ) {
-                                    Icon(painterResource(R.drawable.sleep_timer), null, Modifier.size(16.dp), tint = colors.onPrimaryContainer)
-                                    Text(
-                                        if (countdown != null) "Sleep timer · $countdown" else "Sleep timer · ${timer.label}",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = colors.onPrimaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(painterResource(R.drawable.sleep_timer), null, Modifier.size(16.dp), tint = ComposeColor.White)
+                                        Text(
+                                            if (countdown != null) "Sleep timer · $countdown" else "Sleep timer · ${timer.label}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = ComposeColor.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2418,7 +2463,12 @@ class ReaderActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun SleepTimerButton(selected: Book, enabled: Boolean, onOpen: (() -> Unit)? = null) {
+    private fun SleepTimerButton(
+        selected: Book,
+        enabled: Boolean,
+        activeTint: ComposeColor = MaterialTheme.colorScheme.primary,
+        onOpen: (() -> Unit)? = null,
+    ) {
         val timerState by remember(selected.id) { ReadAloudService.state.map {
             if (it.bookId == selected.id) it.sleepTimer to it.sleepTimerDeadlineMs else SleepTimer.OFF to null
         }.distinctUntilChanged() }.collectAsState(initial = SleepTimer.OFF to null)
@@ -2439,7 +2489,7 @@ class ReaderActivity : FragmentActivity() {
                 Modifier.size(20.dp),
                 tint = when {
                     !enabled -> LocalContentColor.current
-                    timer != SleepTimer.OFF -> MaterialTheme.colorScheme.primary
+                    timer != SleepTimer.OFF -> activeTint
                     else -> LocalContentColor.current
                 },
             )
@@ -3052,7 +3102,12 @@ class ReaderActivity : FragmentActivity() {
         val displayPercent = ((displayFraction ?: 0.0) * 100).roundToInt().coerceIn(0, 100)
         val stateLabel = if (remainingLabel != null) "$displayPercent% read, $remainingLabel" else "$displayPercent% read"
 
-        Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().readerScenery(
+                colors.readerBarSurface, strength = .23f, ink = colors.primary,
+                placement = ScenePlacement.Footer, visible = headerVisible,
+            ),
+        ) {
             HorizontalDivider(thickness = 1.dp, color = colors.outline.copy(alpha = 0.34f))
             if (displayFraction != null) {
                 ReaderProgressScrubber(
@@ -3107,7 +3162,9 @@ class ReaderActivity : FragmentActivity() {
                         if (fragment != null) fragment.go(link) else epubScroll?.go(link)
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                ReaderIllustration(
+                    Modifier.weight(1f).height(34.dp), visible = headerVisible, showSky = true,
+                )
                 if (ready) {
                     AppearanceButton(
                         appearance,
@@ -3121,14 +3178,14 @@ class ReaderActivity : FragmentActivity() {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             "${(it * 100).roundToInt()}% read",
-                            color = colors.onSurfaceVariant,
+                            color = colors.readerBarLabel,
                             style = MaterialTheme.typography.labelMedium,
                         )
                         if (remainingLabel != null) {
                             Text(
                                 remainingLabel,
                                 modifier = Modifier.semantics { contentDescription = "Estimated time remaining: $remainingLabel" },
-                                color = colors.onSurfaceVariant,
+                                color = colors.readerBarLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                             )

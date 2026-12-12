@@ -304,10 +304,15 @@ private val bookTypography = Typography(
 
 @Composable
 internal fun BookreaderTheme(appearance: Appearance, content: @Composable () -> Unit) {
-    val colors = animateColorScheme(appearance.colors(LocalConfiguration.current))
+    val configuration = LocalConfiguration.current
+    val colors = appearance.colors(configuration)
     MaterialTheme(colorScheme = colors, typography = bookTypography) {
         CompositionLocalProvider(
-            LocalContentColor provides colors.onBackground, LocalAccent provides appearance.accent, content = content,
+            LocalContentColor provides colors.onBackground,
+            LocalDarkAppearance provides appearance.theme.isDark(configuration),
+            LocalAccent provides appearance.accent,
+            LocalSecondaryAccent provides appearance.secondary,
+            content = content,
         )
     }
 }
@@ -1138,7 +1143,7 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val page = choice.pageTheme(LocalConfiguration.current, fixedLayout = !usePageTone)
     val frameShape = RoundedCornerShape(10.dp)
-    val breath = rememberBreathPhase(3_000)
+    val breath by rememberBreathPhase(3_000)
     val tint = choice.secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f).compositeOver(Color(page.backgroundColor))
     val mood = choice.accent.mood()
 
@@ -1162,12 +1167,7 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    BookIcons.accentEmblem(choice.accent),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = mood.shimmerFoil,
-                )
+                LauncherPreview(choice.launcherIcon, Modifier.size(40.dp))
                 Column {
                     Text(
                         "${choice.accent.label} · ${mood.tagline}",

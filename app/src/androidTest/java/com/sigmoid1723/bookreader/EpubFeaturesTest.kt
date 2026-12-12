@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
-import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -663,8 +662,8 @@ class EpubFeaturesTest {
                     navigator = reader.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
                     val chrome = views(reader.window.decorView).filterIsInstance<ComposeView>()
                         .filter { it.isShown }.mapNotNull { (it.background as? ColorDrawable)?.color }.toList()
-                    val expected = dark.colors(reader.resources.configuration).surfaceContainerHigh.toArgb()
-                    assertTrue("Charcoal dark mode should use a raised tone for both reader bars",
+                    val expected = dark.colors(reader.resources.configuration).readerBarSurface.toArgb()
+                    assertTrue("Charcoal dark mode should tint both reader bars",
                         chrome.count { it == expected } == 2)
                     assertEquals(Theme.DARK, navigator.settings.value.theme)
                     assertEquals(1.25, navigator.settings.value.fontSize, .001)
@@ -690,10 +689,12 @@ class EpubFeaturesTest {
                 tap("Apply")
                 await("EPUB navigator did not apply Light") { navigator.settings.value.theme == Theme.LIGHT }
                 val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
-                val launchers = app.packageManager.queryIntentActivities(launcherIntent, 0)
-                assertEquals(MainActivity::class.java.name, launchers.single().activityInfo.name)
-                val icon = launchers.single().loadIcon(app.packageManager) as AdaptiveIconDrawable
-                assertEquals(app.getColor(R.color.launcher_pine), (icon.background as ColorDrawable).color)
+                val expectedIcon = plum.launcherIcon
+                await("Launcher did not follow the primary color") {
+                    val activity = app.packageManager.queryIntentActivities(launcherIntent, 0).singleOrNull()?.activityInfo
+                    activity?.targetActivity == LauncherActivity::class.java.name &&
+                        activity.name == expectedIcon.component(app).className && activity.icon == expectedIcon.resource
+                }
                 expectPassage()
                 device.pressBack()
                 expectLibraryColor(plum)

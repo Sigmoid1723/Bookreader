@@ -9,12 +9,45 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Minimal bespoke vector emblems — used sparingly for theme identity
  * (Continue Reading badge, clothbound covers, and Primary color swatches).
  */
 internal object BookIcons {
+
+    private fun star(accent: Accent, filled: Boolean): ImageVector {
+        val (points, inset) = when (accent) {
+            Accent.GREEN -> 5 to 4.8f
+            Accent.TEAL -> 6 to 5.3f
+            Accent.BLUE -> 4 to 3.6f
+            Accent.PURPLE -> 8 to 6.2f
+            Accent.CRIMSON -> 8 to 4.8f
+            Accent.SEPIA -> 4 to 5.4f
+            Accent.OLIVE -> 5 to 6.2f
+            Accent.CHARCOAL -> 6 to 4.2f
+        }
+        return icon("Favorite${accent.name}$filled") {
+            val outline: PathBuilder.() -> Unit = {
+                moveTo(12f, 2f)
+                for (i in 1 until 2 * points) {
+                    val angle = PI * i / points
+                    val radius = if (i % 2 == 0) 10f else inset
+                    lineTo(12f + radius * sin(angle).toFloat(), 12f - radius * cos(angle).toFloat())
+                }
+                close()
+            }
+            if (filled) fill(block = outline) else stroke(1.6f, outline)
+        }
+    }
+
+    private val stars by lazy { Accent.entries.associateWith { star(it, false) to star(it, true) } }
+
+    fun favorite(accent: Accent, filled: Boolean): ImageVector =
+        stars.getValue(accent).let { if (filled) it.second else it.first }
 
     private fun icon(
         name: String,

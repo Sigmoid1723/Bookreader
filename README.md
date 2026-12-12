@@ -115,7 +115,7 @@ Items are ordered from quickest to longest by estimated implementation effort.
 ### Completed feature pass
 
 1. [x] **Library removal and multi-select.** Remove one or more books from the shelf and preserve the files and saved positions. All seven library and reader checks passed on an Android 15 emulator and a physical OPPO CPH2423 running Android 15. They cover bulk removal, file preservation, re-import with saved progress, migration, and EPUB/PDF imports and reading.
-2. [x] **App logo.** The adaptive launcher icon shows an open book with a gold page on a pine-green background and includes a monochrome layer for themed icons. The original green icon and library launch were verified on the OPPO CPH2423.
+2. [x] **App logo.** Each primary color has its own book illustration and favorite star. Preview the icon in **Appearance** and tap **Apply** to update the launcher and recent apps. Select **Light** for ink on pale paper with a sun or **Dark** for ivory pages with a crescent. **System** follows the phone on Android 8 and later. Android 13 and later can tint the artwork when themed icons are enabled. Some launchers cache icons or move shortcuts when the artwork changes. Android settings may still show the default Pine icon.
 3. [x] **Stars and sorting.** Star books to keep them at the top of the shelf. The library defaults to **Last read** within each group and remembers any other sort you choose.
 4. [x] **One-tap full screen.** Enter and leave immersive reading in EPUB and PDF.
 5. [x] **App-wide appearance.** Choose System default, Light, or Dark from the library or reader. Primary colors include Sepia and apply to in-app accents.

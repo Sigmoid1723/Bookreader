@@ -1,17 +1,15 @@
 package com.sigmoid1723.bookreader
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -76,12 +75,21 @@ internal fun BookmarksDialog(
     val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
     var activeTab by remember(supportsHighlights) { mutableStateOf(BookmarksTab.BOOKMARKS) }
     var notesOnly by remember { mutableStateOf(false) }
-    val hasNotes = remember(highlights) { highlights.any { it.note.isNotBlank() } }
+    val bookmarkScroll = rememberLazyListState()
+    val highlightScroll = rememberLazyListState()
+    val noteCount = remember(highlights) { highlights.count { it.note.isNotBlank() } }
+    val hasNotes = noteCount > 0
     if (!hasNotes && notesOnly) notesOnly = false
     val visibleHighlights = remember(highlights, notesOnly) {
         if (notesOnly) highlights.filter { it.note.isNotBlank() } else highlights
     }
     val canExport = bookmarks.isNotEmpty() || highlights.isNotEmpty()
+    val contentHeight = when {
+        bookmarks.size > 4 || highlights.size > 1 -> 368.dp
+        bookmarks.size > 2 || highlights.isNotEmpty() -> 264.dp
+        bookmarks.isEmpty() -> 224.dp
+        else -> 156.dp
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -128,7 +136,7 @@ internal fun BookmarksDialog(
                 }
                 if (supportsHighlights) {
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                        SlidingSegmentedTabs(
+                        SegmentedTabs(
                             items = listOf(
                                 SegmentedTabItem("Bookmarks", bookmarks.size.takeIf { it > 0 }),
                                 SegmentedTabItem("Highlights", highlights.size.takeIf { it > 0 }),
@@ -141,15 +149,12 @@ internal fun BookmarksDialog(
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
 
                 Column(
-                    Modifier.weight(1f, fill = false).padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.weight(1f, fill = false).heightIn(max = contentHeight).padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AnimatedContent(
-                        targetState = if (!supportsHighlights) BookmarksTab.BOOKMARKS else activeTab,
-                        transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
-                        label = "bookmarksTabContent",
-                    ) { tab ->
-                        if (tab == BookmarksTab.BOOKMARKS) {
+                    // Keep the tabs anchored while switching, with only the active list composed.
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                        if (activeTab == BookmarksTab.BOOKMARKS) {
                             if (bookmarks.isEmpty()) {
                                 Surface(
                                     Modifier.fillMaxWidth(),
@@ -158,7 +163,7 @@ internal fun BookmarksDialog(
                                     border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
                                 ) {
                                     Column(
-                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
@@ -183,7 +188,7 @@ internal fun BookmarksDialog(
                                 }
                             } else {
                                 LazyColumn(
-                                    Modifier.heightIn(max = 320.dp),
+                                    state = bookmarkScroll,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     items(bookmarks, key = { it.id }) { bookmark ->
@@ -242,7 +247,7 @@ internal fun BookmarksDialog(
                                         FilterChip(
                                             selected = notesOnly,
                                             onClick = { notesOnly = true },
-                                            label = { Text("With notes (${highlights.count { it.note.isNotBlank() }})") },
+                                            label = { Text("With notes ($noteCount)") },
                                         )
                                     }
                                 }
@@ -262,7 +267,7 @@ internal fun BookmarksDialog(
                                     }
                                 } else {
                                     LazyColumn(
-                                        Modifier.heightIn(max = 360.dp),
+                                        state = highlightScroll,
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         items(visibleHighlights, key = { it.id }) { item ->
@@ -296,8 +301,13 @@ internal fun BookmarksDialog(
                 ) {
                     TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) { Text("Close") }
                     if (!supportsHighlights || activeTab == BookmarksTab.BOOKMARKS) {
-                        TactilePrimaryButton(onClick = onSave, enabled = !saving) {
-                            Text("Save this spot")
+                        ScenicActionCard(
+                            label = "Save this spot",
+                            onClick = onSave,
+                            modifier = Modifier.weight(1f),
+                            busy = saving,
+                        ) {
+                            Icon(painterResource(R.drawable.bookmark_outline), null, Modifier.size(18.dp))
                         }
                     }
                 }

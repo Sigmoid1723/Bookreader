@@ -1,0 +1,18 @@
+<resources>
+    <color name="icon_pine">@color/icon_pine_dark</color>
+    <item type="drawable" name="launcher_pine">@drawable/launcher_pine_dark</item>
+    <color name="icon_teal">@color/icon_teal_dark</color>
+    <item type="drawable" name="launcher_teal">@drawable/launcher_teal_dark</item>
+    <color name="icon_indigo">@color/icon_indigo_dark</color>
+    <item type="drawable" name="launcher_indigo">@drawable/launcher_indigo_dark</item>
+    <color name="icon_plum">@color/icon_plum_dark</color>
+    <item type="drawable" name="launcher_plum">@drawable/launcher_plum_dark</item>
+    <color name="icon_crimson">@color/icon_crimson_dark</color>
+    <item type="drawable" name="launcher_crimson">@drawable/launcher_crimson_dark</item>
+    <color name="icon_walnut">@color/icon_walnut_dark</color>
+    <item type="drawable" name="launcher_walnut">@drawable/launcher_walnut_dark</item>
+    <color name="icon_olive">@color/icon_olive_dark</color>
+    <item type="drawable" name="launcher_olive">@drawable/launcher_olive_dark</item>
+    <color name="icon_slate">@color/icon_slate_dark</color>
+    <item type="drawable" name="launcher_slate">@drawable/launcher_slate_dark</item>
+</resources>

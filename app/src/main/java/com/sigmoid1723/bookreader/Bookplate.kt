@@ -1,6 +1,10 @@
 package com.sigmoid1723.bookreader
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -21,6 +26,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -82,7 +89,7 @@ internal fun Landscape(modifier: Modifier, ink: Color, paper: Color, foil: Color
 internal fun ShelfCover(
     book: Book,
     modifier: Modifier = Modifier,
-    heroEdition: Boolean = false,
+    heroInteraction: InteractionSource? = null,
 ) {
     val app = LocalContext.current.applicationContext as BookreaderApp
     val covers = app.library.covers
@@ -92,7 +99,7 @@ internal fun ShelfCover(
         }.value
     }
     Box(modifier) {
-        if (heroEdition) {
+        if (heroInteraction != null) {
             // Crisp flat paper page-edge stack peeking on the right side
             Box(
                 Modifier
@@ -103,10 +110,21 @@ internal fun ShelfCover(
                     .border(0.75.dp, Color.Black.copy(alpha = 0.18f), CoverShape),
             )
         }
-        val coverModifier = if (heroEdition) {
+        val coverModifier = if (heroInteraction != null) {
+            val pressed by heroInteraction.collectIsPressedAsState()
+            val angle by animateFloatAsState(
+                if (rememberMotionEnabled() && pressed) -16f else 0f,
+                animationSpec = spring(dampingRatio = .8f, stiffness = 550f),
+                label = "coverHinge",
+            )
             Modifier
                 .fillMaxSize()
                 .padding(end = 4.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, .5f)
+                    cameraDistance = 320.dp.toPx()
+                    rotationY = angle
+                }
                 .shadow(elevation = 7.dp, shape = CoverShape, ambientColor = Color.Black.copy(alpha = 0.45f))
                 .clip(CoverShape)
         } else {

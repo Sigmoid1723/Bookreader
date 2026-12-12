@@ -49,6 +49,14 @@ class BookmarksTest {
             original.copy(pdfMode = ReadingMode.PAGED).save(app)
             open(book).use {
                 showBookmarks()
+                val tabs = control(By.text("Highlights")).visibleBounds
+                repeat(2) {
+                    control(By.text("Highlights")).click()
+                    control(By.textStartsWith("No highlights yet"))
+                    control(By.text("Bookmarks")).click()
+                    control(By.text("Page 1"))
+                    assertEquals(tabs, control(By.text("Highlights")).visibleBounds)
+                }
                 control(By.text("Page 1")).click()
                 control(By.text("1 / 3"))
                 showBookmarks()

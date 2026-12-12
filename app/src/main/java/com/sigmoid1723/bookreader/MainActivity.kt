@@ -15,18 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
@@ -40,7 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -65,7 +55,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
@@ -75,7 +64,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -583,6 +571,7 @@ class MainActivity : ComponentActivity() {
     private fun applyAppearance(choice: Appearance) {
         appearance = choice
         choice.applyWindowAppearance(window)
+        applyBookIcon(choice)
     }
 
     private fun readerIntent(book: Book) =
@@ -837,17 +826,11 @@ private fun LibraryScreen(
                             border = BorderStroke(1.dp, if (searching) colors.primary.copy(alpha = 0.6f) else colors.outlineVariant),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                AnimatedContent(
-                                    targetState = searching,
-                                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                                    label = "searchIcon",
-                                ) { isSearching ->
-                                    Icon(
-                                        if (isSearching) Icons.Filled.Close else Icons.Filled.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
+                                Icon(
+                                    if (searching) Icons.Filled.Close else Icons.Filled.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp),
+                                )
                             }
                         }
                     }
@@ -906,11 +889,7 @@ private fun LibraryScreen(
                     SelectionCountBadge(model)
                 }
             }
-            AnimatedVisibility(
-                visible = searching,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(160)),
-            ) {
+            if (searching) {
                 val focus = remember { FocusRequester() }
                 OutlinedTextField(
                     query, { query = it },
@@ -959,7 +938,7 @@ private fun LibraryScreen(
                             )
                         }
                     } else {
-                        SlidingSegmentedTabs(
+                        SegmentedTabs(
                             items = tabs,
                             selectedIndex = activeTab,
                             onSelect = { model.showRecent = (it == 1) },
@@ -1003,45 +982,23 @@ private fun LibraryScreen(
                         } else {
                             Column(Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }) {
                                 if (!showRecent) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        TextButton(
-                                            onClick = {
-                                                focusManager.clearFocus()
-                                                showManageShelves = true
-                                            },
-                                            enabled = !model.importing,
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 36.dp),
-                                        ) {
-                                            Text(
-                                                if (shelves.isEmpty()) "Shelves" else "Shelves (${shelves.size})",
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            SortMenu(model.sort) {
-                                                focusManager.clearFocus()
-                                                model.chooseSort(it)
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    focusManager.clearFocus()
-                                                    model.enterSelection()
-                                                },
-                                                enabled = !model.importing,
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                                modifier = Modifier.heightIn(min = 36.dp),
-                                            ) {
-                                                Text("Select", style = MaterialTheme.typography.labelLarge)
-                                            }
-                                        }
-                                    }
+                                    ShelfActions(
+                                        shelfCount = shelves.size,
+                                        sort = model.sort,
+                                        enabled = !model.importing,
+                                        onShelves = {
+                                            focusManager.clearFocus()
+                                            showManageShelves = true
+                                        },
+                                        onSort = {
+                                            focusManager.clearFocus()
+                                            model.chooseSort(it)
+                                        },
+                                        onSelect = {
+                                            focusManager.clearFocus()
+                                            model.enterSelection()
+                                        },
+                                    )
                                     if (shelves.isNotEmpty()) {
                                         Row(
                                             Modifier.fillMaxWidth()
@@ -1195,16 +1152,7 @@ private fun LibraryScreen(
                 }
             }
             if (!selectionMode && !showRecent && sectionBooks.isNotEmpty()) {
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-                TactilePrimaryButton(
-                    onClick = onImport,
-                    enabled = !model.importing,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (model.importing) "Importing…" else "Import book", style = MaterialTheme.typography.labelLarge)
-                }
+                ImportBookCard(model.importing, onImport, Modifier.padding(vertical = 8.dp))
             } else if (selectionMode) {
                 SelectionBottomBar(
                     showRecent = showRecent,
@@ -1218,6 +1166,17 @@ private fun LibraryScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ImportBookCard(importing: Boolean, onImport: () -> Unit, modifier: Modifier) {
+    ScenicActionCard(
+        label = if (importing) "Importing…" else "Import book",
+        onClick = onImport,
+        modifier = modifier,
+        busy = importing,
+        prominent = true,
+    )
 }
 
 @Composable
@@ -1279,37 +1238,44 @@ private fun SelectionBottomBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val hasSelection by remember(model) { derivedStateOf { model.selectedCount > 0 } }
-    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-            onClick = { model.exitSelection() },
-            enabled = !model.removing,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) {
-            Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (!showRecent) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 4.dp,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
-                onClick = onAssignShelves,
-                enabled = hasSelection && !model.removing,
+                onClick = { model.exitSelection() },
+                enabled = !model.removing,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, colors.outlineVariant),
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) {
-                Text("Shelves", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-        TactilePrimaryButton(
-            onClick = onRequestRemove,
-            enabled = hasSelection && !model.removing,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) {
-            Text(if (model.removing) "Removing…" else "Remove", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!showRecent) {
+                OutlinedButton(
+                    onClick = onAssignShelves,
+                    enabled = hasSelection && !model.removing,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text("Shelves", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            TactilePrimaryButton(
+                onClick = onRequestRemove,
+                enabled = hasSelection && !model.removing,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                Text(if (model.removing) "Removing…" else "Remove", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -1526,36 +1492,17 @@ private fun BookShelfRow(
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val starScale by animateFloatAsState(
-                    targetValue = if (book.starred) 1.12f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium,
-                    ),
-                    label = "starScale",
-                )
                 IconToggleButton(
                     checked = book.starred,
                     enabled = !importing,
                     onCheckedChange = { onToggleStar(book.id, it) },
                 ) {
-                    if (book.starred) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = "Unstar ${book.title}",
-                            tint = colors.primary,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = starScale
-                                scaleY = starScale
-                            },
-                        )
-                    } else {
-                        Icon(
-                            painterResource(R.drawable.star_outline),
-                            contentDescription = "Star ${book.title}",
-                            tint = colors.onSurfaceVariant,
-                        )
-                    }
+                    Icon(
+                        imageVector = BookIcons.favorite(LocalAccent.current, book.starred),
+                        contentDescription = if (book.starred) "Unstar ${book.title}" else "Star ${book.title}",
+                        tint = if (book.starred) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
                 }
                 Box {
                     IconButton(
@@ -1691,19 +1638,12 @@ private fun ReadingPanel(
                         color = colors.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(14.dp))
+                    ImportBookCard(importing, onImport, Modifier.padding(bottom = 8.dp))
                     FlowRow(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TactilePrimaryButton(
-                            onClick = onImport,
-                            enabled = !importing,
-                        ) {
-                            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (importing) "Importing…" else "Import book")
-                        }
                         onOpenSample?.let {
                             val sampleInteraction = remember { MutableInteractionSource() }
                             OutlinedButton(
@@ -1765,7 +1705,7 @@ private fun ReadingPanel(
             shadowElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp)
+                .padding(bottom = 2.dp)
                 .tactileScale(heroInteraction, pressedScale = 0.98f),
         ) {
             Box(Modifier.fillMaxWidth().then(action)) {
@@ -1880,7 +1820,7 @@ private fun ReadingPanel(
                         }
                     }
                     Spacer(Modifier.width(14.dp))
-                    ShelfCover(book, Modifier.size(60.dp, 82.dp), heroEdition = true)
+                    ShelfCover(book, Modifier.size(60.dp, 82.dp), heroInteraction = heroInteraction)
                 }
             }
         }
@@ -1916,17 +1856,17 @@ private fun LibraryFilterPill(
     val shape = RoundedCornerShape(8.dp)
     val bgColor by animateColorAsState(
         targetValue = if (selected) colors.surfaceContainerLowest else colors.surfaceContainerLow,
-        animationSpec = if (motion) tween(150) else tween(0),
+        animationSpec = if (motion) tween(65) else tween(0),
         label = "pillBg",
     )
     val borderColor by animateColorAsState(
         targetValue = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.8f),
-        animationSpec = if (motion) tween(150) else tween(0),
+        animationSpec = if (motion) tween(65) else tween(0),
         label = "pillBorder",
     )
     val textColor by animateColorAsState(
         targetValue = if (selected) colors.onSurface else colors.onSurfaceVariant,
-        animationSpec = if (motion) tween(150) else tween(0),
+        animationSpec = if (motion) tween(65) else tween(0),
         label = "pillText",
     )
     Surface(
@@ -1946,7 +1886,7 @@ private fun LibraryFilterPill(
             },
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1969,18 +1909,67 @@ private fun LibraryFilterPill(
 }
 
 @Composable
-private fun SortMenu(sort: LibrarySort, onChoose: (LibrarySort) -> Unit) {
+private fun ShelfActions(
+    shelfCount: Int,
+    sort: LibrarySort,
+    enabled: Boolean,
+    onShelves: () -> Unit,
+    onSort: (LibrarySort) -> Unit,
+    onSelect: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(9.dp)
+    // The shorter visual rail sits inside a full-height touch row.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().height(34.dp)
+                .background(colors.surfaceContainer, shape)
+                .border(.75.dp, colors.outlineVariant.copy(alpha = .7f), shape),
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ShelfAction(if (shelfCount == 0) "Shelves" else "Shelves ($shelfCount)", enabled, onShelves)
+            VerticalDivider(Modifier.height(14.dp), color = colors.outlineVariant)
+            Box(Modifier.weight(1f)) {
+                SortMenu(sort, enabled, onSort)
+            }
+            VerticalDivider(Modifier.height(14.dp), color = colors.outlineVariant)
+            ShelfAction("Select", enabled, onSelect)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ShelfAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun SortMenu(sort: LibrarySort, enabled: Boolean, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val rotation by animateFloatAsState(
+        if (expanded) 180f else 0f,
+        animationSpec = tween(if (rememberMotionEnabled()) 85 else 0),
+        label = "sortChevron",
+    )
     Box {
         TextButton(
             onClick = { expanded = true },
+            enabled = enabled,
             shape = RoundedCornerShape(8.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.heightIn(min = 36.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text("Sort", style = MaterialTheme.typography.labelLarge)
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp).graphicsLayer { rotationZ = rotation })
         }
         DropdownMenu(
             expanded = expanded,

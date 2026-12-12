@@ -1,9 +1,11 @@
 package com.sigmoid1723.bookreader
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 
 internal enum class Accent(val label: String, val darkBrand: Color, val lightBrand: Color) {
@@ -63,9 +65,19 @@ internal enum class Accent(val label: String, val darkBrand: Color, val lightBra
     }
 }
 
+// Use the same tint on the Compose controls and the window insets around them.
+internal val ColorScheme.readerBarSurface: Color
+    get() = primary.copy(alpha = .16f).compositeOver(surfaceContainerLow)
+
+// Keep the small progress and time labels legible over the tinted scenery.
+internal val ColorScheme.readerBarLabel: Color
+    get() = onSurface.copy(alpha = .86f).compositeOver(readerBarSurface)
+
 internal const val SPEECH_HIGHLIGHT_ALPHA = 76
 
+internal val LocalDarkAppearance = staticCompositionLocalOf { false }
 internal val LocalAccent = staticCompositionLocalOf { Accent.GREEN }
+internal val LocalSecondaryAccent = staticCompositionLocalOf { Accent.PURPLE }
 
 private val Paper = Color(0xFFFAFBFD)
 private val Ink = Color(0xFF0F1419)

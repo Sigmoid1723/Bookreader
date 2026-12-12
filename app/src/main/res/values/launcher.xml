@@ -1,0 +1,42 @@
+<resources>
+    <color name="icon_pine_light">#E1ECE4</color>
+    <color name="icon_pine">@color/icon_pine_light</color>
+    <item type="drawable" name="launcher_pine">@drawable/launcher_pine_light</item>
+    <color name="icon_pine_dark">#0D2C28</color>
+    <item type="mipmap" name="ic_launcher_light">@mipmap/ic_launcher</item>
+    <color name="icon_teal_light">#DCEBF0</color>
+    <color name="icon_teal">@color/icon_teal_light</color>
+    <item type="drawable" name="launcher_teal">@drawable/launcher_teal_light</item>
+    <color name="icon_teal_dark">#0C2836</color>
+    <item type="mipmap" name="ic_launcher_teal_light">@mipmap/ic_launcher_teal</item>
+    <color name="icon_indigo_light">#E3E7F5</color>
+    <color name="icon_indigo">@color/icon_indigo_light</color>
+    <item type="drawable" name="launcher_indigo">@drawable/launcher_indigo_light</item>
+    <color name="icon_indigo_dark">#131E3B</color>
+    <item type="mipmap" name="ic_launcher_indigo_light">@mipmap/ic_launcher_indigo</item>
+    <color name="icon_plum_light">#EFE3EF</color>
+    <color name="icon_plum">@color/icon_plum_light</color>
+    <item type="drawable" name="launcher_plum">@drawable/launcher_plum_light</item>
+    <color name="icon_plum_dark">#2D1C34</color>
+    <item type="mipmap" name="ic_launcher_plum_light">@mipmap/ic_launcher_plum</item>
+    <color name="icon_crimson_light">#F5E2E2</color>
+    <color name="icon_crimson">@color/icon_crimson_light</color>
+    <item type="drawable" name="launcher_crimson">@drawable/launcher_crimson_light</item>
+    <color name="icon_crimson_dark">#37151E</color>
+    <item type="mipmap" name="ic_launcher_crimson_light">@mipmap/ic_launcher_crimson</item>
+    <color name="icon_walnut_light">#F2E7D8</color>
+    <color name="icon_walnut">@color/icon_walnut_light</color>
+    <item type="drawable" name="launcher_walnut">@drawable/launcher_walnut_light</item>
+    <color name="icon_walnut_dark">#2B1D16</color>
+    <item type="mipmap" name="ic_launcher_walnut_light">@mipmap/ic_launcher_walnut</item>
+    <color name="icon_olive_light">#EBEBD7</color>
+    <color name="icon_olive">@color/icon_olive_light</color>
+    <item type="drawable" name="launcher_olive">@drawable/launcher_olive_light</item>
+    <color name="icon_olive_dark">#242A12</color>
+    <item type="mipmap" name="ic_launcher_olive_light">@mipmap/ic_launcher_olive</item>
+    <color name="icon_slate_light">#E6E9EC</color>
+    <color name="icon_slate">@color/icon_slate_light</color>
+    <item type="drawable" name="launcher_slate">@drawable/launcher_slate_light</item>
+    <color name="icon_slate_dark">#151D28</color>
+    <item type="mipmap" name="ic_launcher_slate_light">@mipmap/ic_launcher_slate</item>
+</resources>

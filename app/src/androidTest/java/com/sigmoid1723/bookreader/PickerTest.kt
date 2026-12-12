@@ -52,7 +52,7 @@ class PickerTest {
                 assertTrue(field.setText("3"))
                 text("Go").click()
                 text("3 / 3")
-                val percentage = UiSelector().packageName(instrumentation.targetContext.packageName).text("100%")
+                val percentage = UiSelector().packageName(instrumentation.targetContext.packageName).text("100% read")
                 assertTrue(device.findObject(percentage).waitForExists(10_000))
                 assertFalse(device.findObject(UiSelector().text("Previous")).exists())
                 assertFalse(device.findObject(UiSelector().text("Next")).exists())
