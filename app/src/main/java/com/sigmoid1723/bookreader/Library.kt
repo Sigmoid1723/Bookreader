@@ -412,9 +412,7 @@ class Library(
         shelfMutex.withLock {
             val existing = books.find(id) ?: return@withLock null
             books.updateMetadata(id, cleanTitle, cleanAuthor)
-            if (existing.format == "TXT") {
-                File(context.cacheDir, "txt-$id.epub").delete()
-            }
+            invalidatePublication(existing)
             existing.copy(title = cleanTitle, author = cleanAuthor)
         }
     }
@@ -470,16 +468,27 @@ class Library(
     }
 
     suspend fun open(book: Book, forSpeech: Boolean = false): Publication =
-        open(if (book.format == "TXT") textPublication(book, file(book)) else file(book), forSpeech)
+        open(publicationFile(book), forSpeech)
 
-    private fun textPublication(book: Book, source: File): File {
-        val cache = File(context.cacheDir, "txt-${book.id}.epub")
-        if (cache.isFile) return cache
-        val temp = File.createTempFile("txt-", ".tmp", context.cacheDir)
+    private fun cacheFile(book: Book) = File(context.cacheDir, "${book.format.lowercase()}-${book.id}.epub")
+
+    internal fun invalidatePublication(book: Book) {
+        if (book.format in BookFormats.converted) cacheFile(book).delete()
+    }
+
+    internal fun publicationFile(book: Book): File {
+        if (book.format !in BookFormats.converted) return file(book)
+        val cache = cacheFile(book)
+        if (!cache.isFile) preparePublication(book, file(book), readMetadata = false)
+        return cache
+    }
+
+    private fun preparePublication(book: Book, source: File, readMetadata: Boolean): Book {
+        val temp = File.createTempFile("publication-", ".tmp", context.cacheDir)
         try {
-            PlainText.writePublication(source, temp, book)
-            if (!temp.renameTo(cache)) throw IOException("The plain-text book could not be prepared.")
-            return cache
+            val prepared = TextPublication.write(source, temp, book, readMetadata)
+            if (!temp.renameTo(cacheFile(book))) throw IOException("The book could not be prepared.")
+            return prepared
         } finally {
             temp.delete()
         }
@@ -487,7 +496,7 @@ class Library(
 
     @OptIn(ExperimentalReadiumApi::class)
     suspend fun open(file: File, forSpeech: Boolean = false): Publication {
-        val asset = assets.retrieve(file).getOrElse { throw IOException("Choose a readable EPUB or PDF file.") }
+        val asset = assets.retrieve(file).getOrElse { throw IOException("Choose an EPUB, PDF, TXT, Markdown, HTML, DOCX, ODT, or FB2 file.") }
         val publication = opener.open(asset, allowUserInteraction = false, onCreatePublication = {
             if (forSpeech) servicesBuilder.contentServiceFactory = SpeechPassage::content
             container = CustomFontContainer(container, context.applicationContext)
@@ -497,7 +506,7 @@ class Library(
         }
         if (publication.isRestricted || format(publication) == null || publication.readingOrder.isEmpty()) {
             publication.close()
-            throw IOException("Choose a DRM-free EPUB or PDF with readable pages.")
+            throw IOException("Choose a DRM-free book with readable pages.")
         }
         return publication
     }
@@ -529,12 +538,11 @@ class Library(
 
                 val name = displayName(uri)
                 val title = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Untitled"
-                val book = if (name?.endsWith(".txt", ignoreCase = true) == true ||
-                    resolver.getType(uri)?.substringBefore(';')?.equals("text/plain", ignoreCase = true) == true) {
-                    val txtEntry = existing?.takeIf { it.format == "TXT" }
-                        ?: Book(id, title, "", "TXT", System.currentTimeMillis())
-                    if (existing != null) File(context.cacheDir, "txt-$id.epub").delete()
-                    txtEntry.also { textPublication(it, temp) }
+                // A metadata-only restore must keep the original format, even after a rename.
+                val type = existing?.format ?: BookFormats.detect(name, resolver.getType(uri))
+                val book = if (type != null && type in BookFormats.converted) {
+                    val entry = existing ?: Book(id, title, "", type, System.currentTimeMillis())
+                    preparePublication(entry, temp, readMetadata = existing == null)
                 } else {
                     val publication = open(temp)
                     try {

@@ -214,6 +214,30 @@ class PickerTest {
         }
     }
 
+    @Test fun openWithMarkdownShowsChaptersAndReadableText() {
+        val app = instrumentation.targetContext.applicationContext as BookreaderApp
+        val title = "Travel notes ${System.nanoTime()}"
+        val bytes = "# $title\n\nAt the **station**.\n\n## Departure\n\nThe train leaves.".toByteArray()
+        val id = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val source = createDownload("$title.md", "text/markdown", bytes)
+        try {
+            ActivityScenario.launch<MainActivity>(viewBook(source, "text/markdown")).use {
+                text("At the station.")
+                val book = requireNotNull(runBlocking { app.library.books.find(id) })
+                assertEquals("MD", book.format)
+                assertEquals(title, book.title)
+                assertFalse(book.imported)
+                revealSilentReaderControls()
+                text("Chapters").click()
+                text("Departure").click()
+                text("The train leaves.")
+            }
+        } finally {
+            app.contentResolver.delete(source, null, null)
+            runBlocking { app.library.removeFromShelf(setOf(id)) }
+        }
+    }
+
     @Test fun openWithEpubOpensReader() {
         val source = createDownload("View-${System.nanoTime()}.epub", "application/epub+zip",
             assetBytes("field-notes.epub"))

@@ -12,13 +12,14 @@
 Offline DRM-free EPUB, PDF & TXT reader with background read-aloud and OCR.
 
 ## Full Description (under 4,000 chars)
-Bookreader is a calm, private, 100% offline Android reader for your DRM-free EPUB, PDF, and plain-text (TXT) books—with background read-aloud narration and on-device OCR for scanned PDFs.
+Bookreader is a calm, private, 100% offline Android reader for your DRM-free books and documents—with background read-aloud narration and on-device OCR for scanned PDFs.
 
 Built with zero internet permission, no accounts, no ads, and no tracking. Your library stays entirely on your device.
 
 READ YOUR BOOKS OFFLINE
 • Supports reflowable and fixed-layout EPUB, text and scanned PDFs, and UTF-8 / UTF-16 TXT files
-• Import one or many books at once from your device or cloud document providers, or open EPUB/PDF files directly from Android file managers
+• Read text and headings from Markdown, HTML, DOCX, ODT, and FictionBook (FB2) files offline
+• Import one or many books at once from your device or cloud document providers, or open supported files directly from Android file managers
 • Automatic cover previews on the shelf, stars, sorting (Last read, Recently added, Title, Author, Most read), and library search
 • Try the bundled offline sample book (The Lion and the Mouse) right away on an empty shelf
 
@@ -27,7 +28,7 @@ LISTEN WITH BACKGROUND READ-ALOUD
 • Tap any word on the page to start listening from its sentence, with live sentence highlighting that follows across pages
 • Floating playback dock with pause/resume, previous/next sentence controls, and 0.5× to 2× speed
 • Browse, search, and preview installed offline voices and save a voice per book
-• Sleep timer (15, 30, or 60 minutes, plus End of chapter for EPUBs)
+• Sleep timer (15, 30, or 60 minutes, plus End of chapter for books with a table of contents)
 • Automatically pauses for incoming phone calls and resumes afterward
 • Full lock-screen and media notification controls, with a one-tap Close app action
 
@@ -35,11 +36,11 @@ SCANNED PDF OCR (ON-DEVICE)
 • Automatically recognizes Latin-script text on scanned PDF pages offline so you can listen, tap sentences, and highlight passages without uploading anything
 
 COMFORTABLE READING CONTROLS
-• Paged or Continuous scroll modes for EPUB, TXT, and PDF
+• Paged or Continuous scroll modes for all formats
 • System, Light, and Dark modes plus 5 customizable Primary and Secondary color accents (Pine, Indigo, Plum, Walnut, Slate)
 • Publisher default, bundled offline Noto Serif, and Noto Sans fonts, with 75%–200% font scaling
 • Independent "Invert page colors" switch for PDF dark reading
-• Offline Find in book search across EPUB, TXT, and selectable PDFs
+• Offline Find in book search across text formats and selectable PDFs
 • Multiple saved bookmarks per book that stay anchored across font-size and layout changes
 
 ## Store Assets Checklist
@@ -60,4 +61,4 @@ COMFORTABLE READING CONTROLS
 - **Target Audience:**
   - Select appropriate age groups (e.g., 13+ or General Audience if you don't want Google Play Families Policy extra review requirements).
 - **Foreground Service Permission Declaration (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`):**
-  - Justification: Bookreader runs a Media3 foreground playback service to narrate EPUB, PDF, and TXT books aloud via Android's Text-to-Speech engine while the screen is off or the user switches apps, displaying persistent playback controls (play/pause, sentence navigation, close) in the Android media notification.
+  - Justification: Bookreader runs a Media3 foreground playback service to narrate books and documents aloud via Android's Text-to-Speech engine while the screen is off or the user switches apps, displaying persistent playback controls (play/pause, sentence navigation, close) in the Android media notification.

@@ -419,7 +419,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val fader = SleepTimerVolumeFader(streamVolumeControlFactory(this), scope)
             activeFader?.restoreImmediately()
             activeFader = fader
-            val chapters = if (book.format == "EPUB") SpeechChapters(publication) else null
+            val chapters = if (book.format != "PDF" && book.format != "TXT") SpeechChapters(publication) else null
             var checkpoint = if (savedOffset > 0) startPassage else null
             var checkpointOffset = savedOffset
             var frozenCheckpoint: Pair<Locator, Int>? = null

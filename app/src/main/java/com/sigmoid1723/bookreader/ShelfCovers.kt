@@ -73,10 +73,9 @@ internal class ShelfCovers(private val context: Context, private val library: Li
         if (!source.isFile || unavailable.get(book.id) == true) return@withLock null
         val cover = try {
             when (book.format) {
-                "EPUB" -> epubCover(book, source)
                 "PDF" -> pdfCover(source)
                 "TXT" -> textCover(source)
-                else -> null
+                else -> epubCover(book, library.publicationFile(book))
             }
         } catch (e: CancellationException) {
             throw e

@@ -78,7 +78,7 @@ internal fun CustomAssetsDialog(
                 customFonts = CustomFonts.list(context)
                 if (installed.isNotEmpty()) {
                     statusMessage = if (installed.size == 1) {
-                        "Installed “${installed.first().name}”. Choose it under Appearance → Font in any EPUB or TXT book."
+                        "Installed “${installed.first().name}”. Choose it under Appearance → Font in any reflowable book."
                     } else {
                         "Installed ${installed.size} custom fonts."
                     }

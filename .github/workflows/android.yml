@@ -17,7 +17,7 @@ jobs:
           - api: 35
             test-args: ""
           - api: 26
-            test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.DocumentImportTest,com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -30,7 +30,10 @@ jobs:
       - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: matrix.api == 35
+        # An exhausted artifact quota must not prevent the instrumentation suite from running.
+        continue-on-error: true
         with:
+          retention-days: 3
           name: bookreader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Fetch offline speech engine for emulator tests
@@ -63,6 +66,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          disk-size: 3G
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true

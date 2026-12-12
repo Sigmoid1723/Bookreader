@@ -111,7 +111,6 @@ internal object LibraryBackup {
 
     private val VALID_BOOK_ID = Regex("^[a-zA-Z0-9_-]{1,128}$")
     private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
-    private val VALID_FORMATS = setOf("EPUB", "PDF", "TXT")
     private val FILE_DATE_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(ZoneId.systemDefault())
     private val DISPLAY_DATE_FORMATTER: DateTimeFormatter =
@@ -478,8 +477,8 @@ internal object LibraryBackup {
                         } else {
                             library.books.updateBook(merged)
                         }
-                        if (item.format == "TXT" && (existing == null || existing.title != item.title || existing.author != item.author)) {
-                            File(context.cacheDir, "txt-${item.id}.epub").delete()
+                        if (existing == null || existing.title != item.title || existing.author != item.author || existing.format != item.format) {
+                            library.invalidatePublication(merged)
                         }
                         restoredBookIds += item.id
                         if (hasLocalFile) booksOnShelf += 1 else booksWaitingForFiles += 1
@@ -672,7 +671,7 @@ internal object LibraryBackup {
         if (result.booksWaitingForFiles > 0) {
             if (isNotEmpty()) append("\n\n")
             val waiting = plural(result.booksWaitingForFiles, "book", "books")
-            append("Saved progress and notes for $waiting not yet on this device. Import the matching EPUB, PDF, or TXT files to add them to your shelf with everything restored.")
+            append("Saved progress and notes for $waiting not yet on this device. Import the matching book files to add them to your shelf with everything restored.")
         }
     }
 
@@ -744,7 +743,7 @@ internal object LibraryBackup {
             val obj = booksArr.optJSONObject(i) ?: continue
             val id = obj.optString("id", "").trim()
             val format = obj.optString("format", "").trim().uppercase(Locale.US)
-            if (id == SAMPLE_BOOK_ID || !VALID_BOOK_ID.matches(id) || format !in VALID_FORMATS) continue
+            if (id == SAMPLE_BOOK_ID || !VALID_BOOK_ID.matches(id) || format !in BookFormats.supported) continue
             if (!seenBookIds.add(id)) continue
             val title = obj.optString("title", "").trim().ifEmpty { "Untitled" }
             val author = obj.optString("author", "").trim()

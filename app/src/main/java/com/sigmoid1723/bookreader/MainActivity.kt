@@ -491,7 +491,7 @@ class MainActivity : ComponentActivity() {
                         it.save(this@MainActivity)
                         applyAppearance(it)
                     }, onImport = {
-                        picker.launch(arrayOf("application/epub+zip", "application/pdf", "text/plain"))
+                        picker.launch(BookFormats.pickerTypes)
                     }, onExportBackup = { includeFiles ->
                         val suggested = LibraryBackup.suggestedFileName()
                         val override = LibraryBackup.exportDestinationOverride
@@ -554,7 +554,7 @@ class MainActivity : ComponentActivity() {
         if (uri?.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank()) {
             model.import(listOf(uri), fromFile = true)
         } else {
-            model.error = LibraryError("Could not open book", "Open a PDF or EPUB from your file manager.")
+            model.error = LibraryError("Could not open book", "Open a supported book from your file manager.")
         }
     }
 
@@ -1632,7 +1632,7 @@ private fun ReadingPanel(
                         color = colors.onSurface,
                     )
                     Text(
-                        "Read EPUB, PDF and TXT books offline.",
+                        "Read EPUB, PDF, TXT, Markdown, HTML, DOCX, ODT and FB2 offline.",
                         Modifier.padding(top = 4.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
