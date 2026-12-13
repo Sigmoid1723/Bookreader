@@ -79,6 +79,8 @@ Bookreader supports Android 7.0 (API 24) and later. Use JDK 17 and Android SDK 3
 
 Run `./gradlew :app:assembleRelease :app:bundleRelease` to build the standalone APK and Play app bundle for `arm64-v8a` and `armeabi-v7a`. Use the debug APK for x86 and x86_64 emulator testing.
 
+For smaller manual installs, run `./gradlew -PsplitApks=true :app:assembleRelease`. The release folder contains an APK for each ARM architecture and a universal APK. Install just the one matching the device, or use the universal APK if unsure. Each contains the offline OCR, PDF, comic, and voice engines. Google Play handles architecture selection automatically when distributing the app bundle.
+
 Run `./gradlew :app:lintDebug` for static analysis. Run `./gradlew :app:connectedDebugAndroidTest` with an unlocked device or emulator and an installed English voice for the playback test. GitHub Actions runs the full suite on Android 15 (API 35) and the document import, PDF speech, and call interruption tests on Android 8.0 (API 26). Both emulators use eSpeak NG. The Android workflow also publishes the APK as the `bookreader-debug` artifact.
 
 ## Feature tracker

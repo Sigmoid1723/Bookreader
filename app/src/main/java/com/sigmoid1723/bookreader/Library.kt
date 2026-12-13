@@ -341,14 +341,17 @@ class Library(
     internal val database: LibraryDatabase? = null,
 ) {
     private val directory = File(context.filesDir, "books")
-    internal val covers = ShelfCovers(context, this)
-    private val http = DefaultHttpClient()
-    private val assets = AssetRetriever(context.contentResolver, http)
-    private val opener = PublicationOpener(
-        publicationParser = DefaultPublicationParser(
-            context, httpClient = http, assetRetriever = assets, pdfFactory = PdfiumDocumentFactory(context)
+    internal val covers by lazy { ShelfCovers(context, this) }
+    // A cached shelf needs neither Readium's parsers nor the PDF engine.
+    private val http by lazy { DefaultHttpClient() }
+    private val assets by lazy { AssetRetriever(context.contentResolver, http) }
+    private val opener by lazy {
+        PublicationOpener(
+            publicationParser = DefaultPublicationParser(
+                context, httpClient = http, assetRetriever = assets, pdfFactory = PdfiumDocumentFactory(context)
+            )
         )
-    )
+    }
     private val shelfMutex = Mutex()
     // Imported files are content-addressed and immutable, so their byte lengths stay constant.
     private val fileSizes = ConcurrentHashMap<String, Long>()
@@ -381,8 +384,8 @@ class Library(
 
     internal suspend fun openSample(): Book = withContext(Dispatchers.IO) {
         shelfMutex.withLock {
-            val book = books.find(SAMPLE_BOOK_ID)
-                ?: Book(SAMPLE_BOOK_ID, "The Lion and the Mouse", "Aesop", "EPUB", 0, imported = false)
+            val existing = books.find(SAMPLE_BOOK_ID)
+            val book = existing ?: Book(SAMPLE_BOOK_ID, "The Lion and the Mouse", "Aesop", "EPUB", 0, imported = false)
             val destination = file(book)
             if (!destination.isFile) {
                 directory.mkdirs()
@@ -396,7 +399,7 @@ class Library(
                     temp.delete()
                 }
             }
-            books.insert(book)
+            if (existing == null) books.insert(book)
             book
         }
     }

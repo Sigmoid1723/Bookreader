@@ -35,7 +35,7 @@ internal fun FragmentManager.disablePagedOverscroll(navigator: EpubNavigatorFrag
 }
 
 @OptIn(ExperimentalReadiumApi::class)
-internal suspend fun EpubNavigatorFragment.readingProgress(publication: Publication, locator: Locator): Double? {
+internal suspend fun EpubNavigatorFragment.readingProgress(publication: Publication, locator: Locator, navigation: BookNavigation): Double? {
     val progression = locator.locations.totalProgression
     val readingOrder = publication.readingOrder
     val href = locator.href.removeFragment()
@@ -43,7 +43,7 @@ internal suspend fun EpubNavigatorFragment.readingProgress(publication: Publicat
         // In a two-page spread, Readium's locator can point to either side.
         val pager = view?.findViewById<ViewPager>(org.readium.r2.navigator.R.id.resourcePager)
         if (pager != null && pager.currentItem == (pager.adapter?.count ?: 0) - 1) return 1.0
-        val index = readingOrder.indexOfFirst { it.url().removeFragment().isEquivalent(href) }
+        val index = navigation.indexOf(href)
         return if (index >= 0) (index + 1.0) / readingOrder.size else progression
     }
     if (readingOrder.lastOrNull()?.url()?.removeFragment()?.isEquivalent(href) != true) return progression

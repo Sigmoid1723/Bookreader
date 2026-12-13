@@ -36,6 +36,7 @@ import org.readium.r2.shared.util.http.HttpHeaders
 internal class EpubScrollView(
     context: Context,
     private val publication: Publication,
+    private val navigation: BookNavigation,
     initial: Locator?,
     private val speechScript: String,
     appearance: Appearance,
@@ -60,6 +61,7 @@ internal class EpubScrollView(
     private var channel: WebMessagePort? = null
     private var pendingDestination = destination(initialPage, initial)
     private var pageStyle = pageStyle(appearance)
+    private var listening = false
     private var pendingSpeech: Any = JSONObject.NULL
     private var pendingHighlights: JSONArray = JSONArray()
     private val document = """<!doctype html>
@@ -108,6 +110,7 @@ internal class EpubScrollView(
                     .put("fixed", fixedLayout)
                     .put("style", pageStyle)
                     .put("destination", pendingDestination)
+                    .put("listening", listening)
                     .put("speech", pendingSpeech)
                     .put("highlights", pendingHighlights)
                 postWebMessage(WebMessage(config.toString(), arrayOf(ports[1])), Uri.parse(ORIGIN))
@@ -204,6 +207,11 @@ internal class EpubScrollView(
         send("speech", pendingSpeech)
     }
 
+    fun setListening(active: Boolean) {
+        listening = active
+        send("listening", active)
+    }
+
     fun cancelAutoScroll() {
         send("cancelScroll", JSONObject.NULL)
     }
@@ -274,8 +282,8 @@ internal class EpubScrollView(
                     message.optLong("highlightId", -1L).takeIf { it > 0L }
                 } else null
                 onTap(
-                    locatorAt(page)?.let { locator ->
-                        sentenceAtHit(publication, locator, message.optJSONObject("hit"))
+                    message.optJSONObject("hit")?.let { hit ->
+                        locatorAt(page)?.let { sentenceAtHit(publication, it, hit) }
                     },
                     highlightId,
                 )
@@ -309,8 +317,7 @@ internal class EpubScrollView(
         }
     }
 
-    private fun indexOf(href: Url?): Int =
-        if (href == null) -1 else spine.indexOfFirst { it.url().removeFragment().isEquivalent(href.removeFragment()) }
+    private fun indexOf(href: Url?): Int = navigation.indexOf(href)
 
     private fun locatorAt(index: Int): Locator? =
         spine.getOrNull(index)?.let(publication::locatorFromLink)?.let { locator ->

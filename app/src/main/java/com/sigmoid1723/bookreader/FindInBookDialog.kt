@@ -49,7 +49,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 
 @Composable
@@ -70,9 +71,11 @@ internal fun FindInBookControls(
     val matches = remember(query) { mutableStateListOf<BookSearchMatch>() }
     var searching by remember(query) { mutableStateOf(true) }
     var failed by remember(query) { mutableStateOf(false) }
+    val submit = remember(query) { CompletableDeferred<Unit>() }
     LaunchedEffect(query) {
         if (query.isEmpty()) return@LaunchedEffect
-        delay(300)
+        // Debounce typing, but let the keyboard Search action run immediately.
+        withTimeoutOrNull(180) { submit.await() }
         try {
             search(query).collect { matches.addAll(it) }
         } catch (cancelled: CancellationException) {
@@ -140,7 +143,7 @@ internal fun FindInBookControls(
                     label = { Text("Search text") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    keyboardActions = KeyboardActions(onSearch = { submit.complete(Unit); keyboard?.hide() }),
                 )
                 LaunchedEffect(focus) { if (index < 0) focus.requestFocus() }
                 if (query.isNotEmpty()) {

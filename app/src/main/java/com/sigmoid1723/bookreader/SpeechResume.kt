@@ -76,12 +76,13 @@ internal object SpeechResume {
         current: Locator?,
         fixedLayout: Boolean,
         pdfPages: Int,
+        navigation: BookNavigation? = null,
     ): String {
         if (pdfPages > 0) {
             return pdfPage(saved)?.let { "Page $it" }.orEmpty()
         }
         val opened = publication ?: return ""
-        val title = chapterTitleForLocator(opened, saved, fixedLayout)
+        val title = chapterTitleForLocator(navigation ?: BookNavigation(opened), saved, fixedLayout)
         if (isSameResource(saved, current) && !fixedLayout) {
             val pct = (saved.locations.totalProgression ?: saved.locations.progression)
                 ?.let { (it.coerceIn(0.0, 1.0) * 100).roundToInt() }

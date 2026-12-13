@@ -75,11 +75,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +95,7 @@ import java.io.IOException
 data class LibraryError(val title: String, val message: String)
 
 class LibraryModel(app: Application) : AndroidViewModel(app) {
-    private val library = (app as BookreaderApp).library
+    private val library get() = getApplication<BookreaderApp>().library
     private val preferences = app.getSharedPreferences("library", Context.MODE_PRIVATE)
     var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
         ?: LibrarySort.LAST_READ)
@@ -150,9 +157,14 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     internal var restoredAppearance by mutableStateOf<Appearance?>(null)
     private var importJob: Job? = null
 
-    fun observeBooks() = library.books.observeBooks(sort)
-    fun observeShelves() = library.books.observeShelves()
-    fun observeBookShelves() = library.books.observeBookShelves()
+    // Let Compose draw while Room constructs its database and creates the first queries.
+    private fun <T> observe(query: BookDao.() -> Flow<T>) = flow<T> {
+        emitAll(library.books.query())
+    }.flowOn(Dispatchers.IO)
+
+    fun observeBooks(order: LibrarySort = sort) = observe { this.observeBooks(order) }
+    fun observeShelves() = observe { this.observeShelves() }
+    fun observeBookShelves() = observe { this.observeBookShelves() }
 
     fun chooseSort(order: LibrarySort) {
         sort = order
@@ -271,7 +283,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                 val failures = mutableListOf<String>()
                 for ((index, uri) in uris.withIndex()) {
                     try {
-                        val book = library.import(uri, imported = !fromFile)
+                        val book = withContext(Dispatchers.IO) { library.import(uri, imported = !fromFile) }
                         if (singleFile) openedBook = book
                     } catch (e: CancellationException) {
                         throw e
@@ -441,9 +453,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         applyAppearance(Appearance.load(this))
         setContent {
-            val books by remember(model.sort) { model.observeBooks() }.collectAsState(initial = null)
-            val shelves by remember { model.observeShelves() }.collectAsState(initial = emptyList())
-            val bookShelves by remember { model.observeBookShelves() }.collectAsState(initial = emptyList())
+            val books by remember(model.sort) { model.observeBooks() }.collectAsStateWithLifecycle(initialValue = null)
+            val shelves by remember { model.observeShelves() }.collectAsStateWithLifecycle(initialValue = emptyList())
+            val bookShelves by remember { model.observeBookShelves() }.collectAsStateWithLifecycle(initialValue = emptyList())
             LaunchedEffect(shelves, model.selectedShelfId) {
                 val activeId = model.selectedShelfId
                 if (activeId != null && shelves.none { it.id == activeId }) {
@@ -526,10 +538,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+            // Visible covers load on demand. Backfill the rest only while the shelf is in use.
             val shelf = books.orEmpty()
-            LaunchedEffect(shelf.map { it.id }.toSet()) {
-                val covers = (application as BookreaderApp).library.covers
-                for (book in shelf) covers.cache(book)
+            if (shelf.isNotEmpty() && !model.importing && !model.openingFromFile) {
+                LaunchedEffect(shelf) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        (application as BookreaderApp).library.covers.cacheMissing(shelf)
+                    }
+                }
             }
         }
     }
@@ -560,7 +576,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyAppearance(Appearance.load(this))
+        val current = Appearance.load(this)
+        if (appearance != current) applyAppearance(current)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -687,7 +704,8 @@ private fun LibraryScreen(
     val effectiveFilter = if (showRecent) LibraryFilter.ALL else model.activeFilter
     val visibleBooks = remember(sectionBooks, query, effectiveFilter, activeShelf, bookShelvesMap) {
         val trimmed = query.trim()
-        sectionBooks.filter { book ->
+        if (trimmed.isEmpty() && activeShelf == null && effectiveFilter == LibraryFilter.ALL) sectionBooks
+        else sectionBooks.filter { book ->
             (activeShelf == null || activeShelf.id in bookShelvesMap[book.id].orEmpty()) &&
                 effectiveFilter.matches(book) &&
                 (trimmed.isEmpty() || book.title.contains(trimmed, ignoreCase = true) || book.author.contains(trimmed, ignoreCase = true))
@@ -1197,17 +1215,12 @@ private fun SelectionCountBadge(model: LibraryModel) {
 
 @Composable
 private fun SelectAllHeaderRow(visibleBooks: List<Book>, model: LibraryModel, height: Dp, scope: String?) {
-    val allSelected by remember(visibleBooks, model) {
+    val deselectAll by remember(visibleBooks, model) {
         derivedStateOf {
-            visibleBooks.isNotEmpty() && visibleBooks.all { model.isSelected(it.id) }
+            visibleBooks.isNotEmpty() && model.selectedCount >= visibleBooks.size &&
+                visibleBooks.all { model.isSelected(it.id) }
         }
     }
-    val hasUnselected by remember(visibleBooks, model) {
-        derivedStateOf {
-            visibleBooks.any { !model.isSelected(it.id) }
-        }
-    }
-    val deselectAll = allSelected && model.selectedCount > 0
     Row(
         Modifier.fillMaxWidth().heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically,
@@ -1223,7 +1236,7 @@ private fun SelectAllHeaderRow(visibleBooks: List<Book>, model: LibraryModel, he
             onClick = {
                 if (deselectAll) model.deselectAll() else model.selectAll(visibleBooks)
             },
-            enabled = !model.importing && !model.removing && (hasUnselected || deselectAll),
+            enabled = !model.importing && !model.removing && visibleBooks.isNotEmpty(),
             shape = RoundedCornerShape(8.dp),
         ) { Text(if (deselectAll) "Deselect All" else "Select All") }
     }

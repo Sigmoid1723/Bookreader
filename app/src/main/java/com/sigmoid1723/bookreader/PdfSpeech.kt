@@ -46,7 +46,7 @@ internal object PdfSpeech {
         pageCache.get(key)?.let { return it }
         val extracted = document(context, file).use { pdf ->
             checkPermissions(pdf)
-            pageText(file, pdf, page - 1, collectBounds = true)
+            pageText(context, file, pdf, page - 1, collectBounds = true)
         }
         pageCache.put(key, extracted)
         return extracted
@@ -100,10 +100,10 @@ internal object PdfSpeech {
         }
     }
 
-    private fun pageText(file: File, pdf: PDDocument, index: Int, collectBounds: Boolean): PdfPageText {
+    private fun pageText(context: Context, file: File, pdf: PDDocument, index: Int, collectBounds: Boolean): PdfPageText {
         val embedded = PdfPageTextStripper(collectBounds).extract(pdf, index)
         return if (embedded.paragraphs.isEmpty() && pdf.getPage(index).hasContents()) {
-            PdfOcr.layout(file, pdf, index)
+            PdfOcr.layout(context, file, pdf, index)
         } else embedded
     }
 
@@ -128,7 +128,7 @@ internal object PdfSpeech {
             val metadata = Metadata(identifier = book.id, localizedTitle = LocalizedString(book.title),
                 languages = listOfNotNull(pdf.documentCatalog.language),
                 authors = listOfNotNull(book.author.takeIf(String::isNotBlank)?.let { Contributor(LocalizedString(it)) }))
-            return Publication(Manifest(metadata = metadata, readingOrder = links), Pages(file, pdf, links),
+            return Publication(Manifest(metadata = metadata, readingOrder = links), Pages(context.applicationContext, file, pdf, links),
                 Publication.ServicesBuilder(content = SpeechPassage::content))
         } catch (failure: Throwable) {
             pdf.close()
@@ -136,7 +136,12 @@ internal object PdfSpeech {
         }
     }
 
-    private class Pages(private val file: File, private val pdf: PDDocument, links: List<Link>) : Container<Resource> {
+    private class Pages(
+        private val context: Context,
+        private val file: File,
+        private val pdf: PDDocument,
+        links: List<Link>,
+    ) : Container<Resource> {
         private val indices = links.mapIndexed { index, link -> link.url() to index }.toMap()
         override val entries get() = indices.keys
         private var closed = false
@@ -150,7 +155,7 @@ internal object PdfSpeech {
                             if (closed) throw IOException("PDF is closed.")
                             // Reuse the reader's layout where possible. Background playback needs only text.
                             pageCache.get(cacheKey(file, index + 1))?.paragraphs
-                                ?: pageText(file, pdf, index, collectBounds = false).paragraphs
+                                ?: pageText(context, file, pdf, index, collectBounds = false).paragraphs
                         }
                         Try.success(buildString {
                             append("<html><body>")

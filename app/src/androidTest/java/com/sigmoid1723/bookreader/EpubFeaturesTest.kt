@@ -1482,13 +1482,21 @@ class EpubFeaturesTest {
                     val previousSentence = control(By.desc("Previous sentence")).visibleCenter
                     val nextSentence = control(By.desc("Next sentence")).visibleCenter
                     val resume = control(By.desc("Resume")).visibleCenter
-                    assertTrue(previousSentence.y < nextSentence.y && nextSentence.y < resume.y)
-                    assertEquals(anchor.x.toDouble(), previousSentence.x.toDouble(), 2.0)
+                    val stop = control(By.desc(app.getString(R.string.stop_narration))).visibleCenter
+                    assertTrue(previousSentence.x < resume.x && resume.x < nextSentence.x && nextSentence.x < stop.x)
+                    for (point in listOf(previousSentence, nextSentence, stop)) {
+                        assertEquals(resume.y.toDouble(), point.y.toDouble(), 2.0)
+                    }
+                    // The wider dropdown opens below the top corner and above the bottom one.
+                    val below = anchor.y < device.displayHeight / 2
+                    assertEquals(below, resume.y > anchor.y)
                     control(By.desc("Speech speed")).click()
                     val speed = control(By.text("0.5×"))
-                    assertEquals(anchor.x.toDouble(), speed.visibleCenter.x.toDouble(), 2.0)
+                    assertEquals(below, speed.visibleCenter.y > anchor.y)
+                    assertTrue(speed.visibleCenter.x < control(By.text("1×")).visibleCenter.x)
                     speed.click()
                     assertTrue(device.wait(Until.gone(By.text("0.5×")), 5_000))
+                    assertEquals(anchor, control(button).visibleCenter)
                 }
                 control(button).visibleCenter
             }

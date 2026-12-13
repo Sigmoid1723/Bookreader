@@ -2,6 +2,7 @@
     const pages = [];
     let channel;
     let speech;
+    let listening;
     let search = {};
     let userHighlights = {};
     let fixed;
@@ -197,6 +198,7 @@
     }
 
     function renderSpeech(page, force = false) {
+        if (!page.frame) return;
         const details = !search.active && page.index === speech?.page ? speech : null;
         const key = details && JSON.stringify([details.selector, details.quote, details.before, details.color]);
         if (!force && page.speechKey === key) return;
@@ -221,6 +223,7 @@
         const bodyIndex = page.tools.indexBody();
         if (!bodyIndex) return;
         const scale = fixed ? width / page.width : 1;
+        const boxes = document.createDocumentFragment();
         for (const item of list) {
             const rects = page.tools.highlightRects(item, bodyIndex);
             for (const rect of rects) {
@@ -233,7 +236,7 @@
                     background: item.color,
                     borderBottom: item.hasNote ? "2px solid " + item.borderColor : "",
                 });
-                page.userHighlightsLayer.append(box);
+                boxes.append(box);
                 page.highlightHits.push({
                     id: item.id,
                     left: rect.left,
@@ -243,6 +246,7 @@
                 });
             }
         }
+        page.userHighlightsLayer.append(boxes);
     }
 
     function setUserHighlights(list) {
@@ -470,7 +474,7 @@
                     );
                     send("tap", {
                         page: page.index,
-                        hit: page.tools.hit(event.clientX, event.clientY),
+                        hit: listening ? page.tools.hit(event.clientX, event.clientY) : null,
                         highlightId: hitHighlight ? hitHighlight.id : null,
                     });
                 }
@@ -482,7 +486,18 @@
             schedule();
         });
         size(page);
-        page.section.prepend(frame);
+        // Only the nearby pages need overlay nodes. Keep distant sections as spacers.
+        const userHighlightsLayer = document.createElement("div");
+        userHighlightsLayer.className = "user-highlights";
+        userHighlightsLayer.setAttribute("aria-hidden", "true");
+        const highlight = document.createElement("div");
+        highlight.className = "speech";
+        highlight.setAttribute("aria-hidden", "true");
+        const searchHighlight = highlight.cloneNode();
+        searchHighlight.className = "search-match";
+        searchHighlight.style.setProperty("--speech-color", "rgba(255,179,0,.53)");
+        page.section.append(frame, userHighlightsLayer, highlight, searchHighlight);
+        Object.assign(page, {userHighlightsLayer, highlight, searchHighlight});
     }
 
     function render() {
@@ -504,10 +519,9 @@
             page.frame.remove();
             page.frame = null;
             page.tools = null;
-            page.userHighlightsLayer.textContent = "";
-            page.highlightHits = [];
-            page.highlight.textContent = "";
-            page.searchHighlight.textContent = "";
+            page.section.textContent = "";
+            page.userHighlightsLayer = page.highlight = page.searchHighlight = null;
+            page.highlightHits = null;
             loaded.delete(page);
         }
         if (scrollY !== jumpY) jumpY = undefined;
@@ -541,6 +555,7 @@
         const config = JSON.parse(event.data);
         width = document.documentElement.clientWidth;
         speech = config.speech;
+        listening = config.listening;
         setUserHighlights(config.highlights);
         fixed = config.fixed;
         style = config.style;
@@ -570,29 +585,22 @@
                 page.frame?.contentDocument?.getSelection?.()?.removeAllRanges();
             }
         };
+        const sections = document.createDocumentFragment();
+        const initialHeight = fixed ? 1100 : innerHeight;
         for (const [index, entry] of config.pages.entries()) {
             const section = document.createElement("section");
-            const userHighlightsLayer = document.createElement("div");
-            userHighlightsLayer.className = "user-highlights";
-            userHighlightsLayer.setAttribute("aria-hidden", "true");
-            const highlight = document.createElement("div");
-            highlight.className = "speech";
-            highlight.setAttribute("aria-hidden", "true");
-            const searchHighlight = highlight.cloneNode();
-            searchHighlight.className = "search-match";
-            searchHighlight.style.setProperty("--speech-color", "rgba(255,179,0,.53)");
-            section.append(userHighlightsLayer, highlight, searchHighlight);
             const page = {
-                ...entry, index, section, userHighlightsLayer, highlightHits: [],
-                highlight, searchHighlight, width: fixed ? 800 : width, height: fixed ? 1100 : innerHeight,
+                ...entry, index, section, width: fixed ? 800 : width, height: initialHeight,
             };
             size(page);
             pages.push(page);
-            document.body.append(section);
+            sections.append(section);
         }
+        document.body.append(sections);
         channel.onmessage = event => {
             const {type, value} = JSON.parse(event.data);
             if (type === "go") go(value);
+            if (type === "listening") listening = value;
             if (type === "highlights") {
                 setUserHighlights(value);
                 for (const page of loaded) renderUserHighlights(page);

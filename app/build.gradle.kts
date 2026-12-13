@@ -7,6 +7,8 @@ plugins {
     id("com.google.devtools.ksp") version "2.1.21-2.0.1"
 }
 
+val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
+val splitApks = providers.gradleProperty("splitApks").orNull == "true"
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -37,12 +39,20 @@ android {
             }
         }
     }
+    splits.abi {
+        isEnable = splitApks
+        if (splitApks) {
+            reset()
+            include(*releaseAbis.toTypedArray())
+            isUniversalApk = true
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             // Keep both ARM ABIs for release and leave x86 available in debug for emulator tests.
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            if (!splitApks) ndk { abiFilters += releaseAbis }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -51,6 +61,10 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+    }
+    androidResources {
+        // Comics use the fixed-layout EPUB navigator, never Readium's DiViNa player.
+        ignoreAssetsPatterns += "divina"
     }
     packaging {
         resources {
@@ -78,6 +92,10 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
+        // AGP disallows ndk.abiFilters with APK splits. Keep the universal APK ARM-only too.
+        if (splitApks) variant.packaging.jniLibs.excludes.addAll("**/x86/**", "**/x86_64/**")
+    }
+    onVariants { variant ->
         // Shrink the standalone APK. Play's ABI splits can load native code directly from disk.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
         variant.packaging.jniLibs.useLegacyPackagingFromBundle.set(false)
@@ -90,6 +108,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.3.2")
     implementation("androidx.fragment:fragment-ktx:1.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
     ksp("androidx.room:room-compiler:2.7.1")

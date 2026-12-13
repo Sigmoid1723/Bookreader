@@ -30,6 +30,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,9 +64,23 @@ internal class ShelfCovers(private val context: Context, private val library: Li
         (readCached(cached) ?: generate(book, cached))?.also { memory.put(book.id, it) }
     }
 
-    suspend fun cache(book: Book) = withContext(Dispatchers.IO) {
+    private val backfill = Mutex()
+    private val checked = HashSet<String>()
+
+    suspend fun cacheMissing(books: List<Book>) = withContext(Dispatchers.IO) {
+        backfill.withLock {
+            for (book in books) {
+                currentCoroutineContext().ensureActive()
+                if (book.id !in checked && cache(book)) checked.add(book.id)
+            }
+        }
+    }
+
+    suspend fun cache(book: Book): Boolean = withContext(Dispatchers.IO) {
         val cached = File(directory, "${book.id}.png")
-        if (!cached.isFile) generate(book, cached)?.recycle()
+        if (cached.isFile) return@withContext true
+        generate(book, cached)?.recycle()
+        cached.isFile
     }
 
     private suspend fun generate(book: Book, cached: File): Bitmap? = generation.withLock {
@@ -115,9 +131,9 @@ internal class ShelfCovers(private val context: Context, private val library: Li
         try {
             ZipFile(source).use { zip ->
                 val cover = publication.linkWithRel("cover")
-                val entries = (publication.readingOrder + publication.resources)
-                    .mapNotNull { link -> epubPath(link)?.let { it to link } }.toMap()
                 if (cover?.mediaType?.isBitmap == true) readEmbeddedBitmap(cover, zip)?.let { return it }
+                val entries = (publication.readingOrder.asSequence() + publication.resources.asSequence())
+                    .mapNotNull { link -> epubPath(link)?.let { it to link } }.toMap()
                 val fixed = publication.metadata.presentation.layout == EpubLayout.FIXED
                 if (cover?.mediaType?.let { it.isHtml || it.matches("image/svg+xml") } == true) {
                     renderEpubPage(cover, zip, entries, fixed)?.let { return it }

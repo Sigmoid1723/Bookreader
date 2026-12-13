@@ -26,6 +26,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.Url
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -180,7 +181,7 @@ internal object ReaderScrubberMath {
     @OptIn(ExperimentalReadiumApi::class)
     fun completedUnitsForLocation(
         bookLength: BookReadingLength?,
-        publication: Publication?,
+        navigation: BookNavigation?,
         location: Locator?,
         readingProgress: Double?,
         pdfPage: Int,
@@ -191,10 +192,8 @@ internal object ReaderScrubberMath {
             return bookLength.prefixUnits[(pdfPage - 1).coerceIn(0, bookLength.sectionUnits.size)]
         }
         if ((readingProgress ?: 0.0) >= 0.999) return bookLength.totalUnits
-        if (publication != null && location != null) {
-            val idx = publication.readingOrder.indexOfFirst {
-                it.url().removeFragment().isEquivalent(location.href.removeFragment())
-            }
+        if (navigation != null && location != null) {
+            val idx = navigation.indexOf(location.href)
             if (idx in bookLength.sectionUnits.indices) {
                 return bookLength.completedUnits(idx, location.locations.progression ?: 0.0)
             }
@@ -217,22 +216,33 @@ internal object ReaderScrubberMath {
     }
 }
 
-internal fun flattenTocLinks(publication: Publication): List<Link> = buildList {
-    fun append(links: List<Link>) {
-        for (link in links) {
-            add(link)
-            append(link.children)
-        }
+/** Built once off the UI thread. Normalized URL equality matches Readium's isEquivalent. */
+@OptIn(ExperimentalReadiumApi::class)
+internal class BookNavigation(publication: Publication) {
+    val spine = publication.readingOrder
+    private val positions = buildMap {
+        spine.forEachIndexed { index, link -> putIfAbsent(link.url().removeFragment().normalize(), index) }
     }
-    append(publication.tableOfContents.ifEmpty { publication.readingOrder })
+    val chapters = buildList<Pair<Link, Int>> {
+        fun append(links: List<Link>, depth: Int) {
+            for (link in links) {
+                add(link to depth)
+                append(link.children, depth + 1)
+            }
+        }
+        append(publication.tableOfContents.ifEmpty { spine }, 0)
+    }
+    private val chaptersByUrl = chapters.indices.groupBy { chapters[it].first.url().removeFragment().normalize() }
+
+    fun indexOf(href: Url?): Int = href?.let { positions[it.removeFragment().normalize()] } ?: -1
+
+    fun matchingChapters(href: Url?): List<Int> =
+        href?.let { chaptersByUrl[it.removeFragment().normalize()] }.orEmpty()
 }
 
 @OptIn(ExperimentalReadiumApi::class)
-internal fun chapterTitleForLocator(publication: Publication, locator: Locator, fixedLayout: Boolean): String {
-    val entries = flattenTocLinks(publication)
-    val matching = entries.filter { link ->
-        link.url().removeFragment().isEquivalent(locator.href.removeFragment())
-    }
+internal fun chapterTitleForLocator(navigation: BookNavigation, locator: Locator, fixedLayout: Boolean): String {
+    val matching = navigation.matchingChapters(locator.href).map { navigation.chapters[it].first }
     val fragments = locator.locations.fragments
     val fragmentMatch = matching.firstOrNull { link ->
         val fragment = link.url().toString().substringAfter('#', "")
@@ -242,16 +252,14 @@ internal fun chapterTitleForLocator(publication: Publication, locator: Locator, 
         ?: matching.firstOrNull { !it.title.isNullOrBlank() }?.title
     if (!tocTitle.isNullOrBlank()) return tocTitle
     locator.title?.takeIf { it.isNotBlank() }?.let { return it }
-    val spineIndex = publication.readingOrder.indexOfFirst {
-        it.url().removeFragment().isEquivalent(locator.href.removeFragment())
-    }
+    val spineIndex = navigation.indexOf(locator.href)
     if (spineIndex >= 0) return if (fixedLayout) "Page ${spineIndex + 1}" else "Section ${spineIndex + 1}"
     return "${((locator.locations.totalProgression ?: 0.0) * 100).roundToInt()}%"
 }
 
 @OptIn(ExperimentalReadiumApi::class)
 internal fun previewLabelForFraction(
-    publication: Publication?,
+    navigation: BookNavigation?,
     fraction: Double,
     pdfPages: Int,
     continuous: Boolean,
@@ -261,7 +269,7 @@ internal fun previewLabelForFraction(
     if (pdfPages > 0) {
         return "Page ${ReaderScrubberMath.pdfPageForSlider(fraction.toFloat(), pdfPages)} of $pdfPages"
     }
-    val spine = publication?.readingOrder?.takeIf { it.isNotEmpty() } ?: return null
+    val spine = navigation?.spine?.takeIf { it.isNotEmpty() } ?: return null
     if (fixedLayout) {
         val pageIndex = ReaderScrubberMath.fixedPageIndexForSlider(fraction.toFloat(), spine.size)
         return "Page ${pageIndex + 1} of ${spine.size}"
@@ -270,15 +278,13 @@ internal fun previewLabelForFraction(
         continuous -> ReaderScrubberMath.continuousSectionForFraction(fraction, spine.size).first
         bookLength != null && bookLength.totalUnits > 0.0 -> {
             val targetUnit = fraction.coerceIn(0.0, 1.0) * bookLength.totalUnits
-            val found = bookLength.sectionUnits.indices.firstOrNull { bookLength.prefixUnits[it + 1] >= targetUnit }
-            (found ?: spine.lastIndex).coerceIn(0, spine.lastIndex)
+            bookLength.sectionForUnits(targetUnit).coerceAtMost(spine.lastIndex)
         }
         else -> (fraction.coerceIn(0.0, 1.0) * spine.size).toInt().coerceIn(0, spine.lastIndex)
     }
-    val sectionUrl = spine[sectionIndex].url().removeFragment()
-    val tocTitle = flattenTocLinks(publication).firstOrNull { link ->
-        link.url().removeFragment().isEquivalent(sectionUrl) && !link.title.isNullOrBlank()
-    }?.title
+    val tocTitle = navigation.matchingChapters(spine[sectionIndex].url()).firstNotNullOfOrNull {
+        navigation.chapters[it].first.title?.takeIf(String::isNotBlank)
+    }
     return tocTitle ?: spine[sectionIndex].title?.takeIf { it.isNotBlank() } ?: "Section ${sectionIndex + 1}"
 }
 
@@ -292,8 +298,7 @@ internal fun fallbackReflowableLocator(
     val clamped = fraction.coerceIn(0.0, 1.0)
     val (index, sectionProg) = if (bookLength != null && bookLength.totalUnits > 0.0) {
         val targetUnit = clamped * bookLength.totalUnits
-        val idx = (bookLength.sectionUnits.indices.firstOrNull { bookLength.prefixUnits[it + 1] >= targetUnit }
-            ?: spine.lastIndex).coerceIn(0, spine.lastIndex)
+        val idx = bookLength.sectionForUnits(targetUnit).coerceAtMost(spine.lastIndex)
         val len = bookLength.sectionUnits[idx]
         val prog = if (clamped >= 0.999 && idx == spine.lastIndex) 1.0
         else if (len > 0.0) ((targetUnit - bookLength.prefixUnits[idx]) / len).coerceIn(0.0, 0.999)

@@ -20,6 +20,8 @@
     </queries>
     <application android:name=".BookreaderApp" android:label="Bookreader"
         android:icon="@mipmap/ic_launcher" android:theme="@style/ReaderTheme">
+        <!-- PdfOcr initializes ML Kit on the first scan, off the launch path. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider" tools:node="remove" />
         <service android:name=".ReadAloudService" android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>

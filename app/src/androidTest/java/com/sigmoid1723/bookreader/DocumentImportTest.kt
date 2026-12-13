@@ -11,6 +11,7 @@ import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -282,6 +283,50 @@ class DocumentImportTest {
             } finally {
                 publication.close()
             }
+        }
+    }
+
+    @Test fun comicPagesStayByteExactAcrossTheMemoryThreshold() = runBlocking {
+        val png = ZipFile(fixture("pages.cbz")).use { archive ->
+            archive.getInputStream(archive.getEntry("issue/2.png")).use { it.readBytes() }
+        }
+        val pages = listOf(png, png.copyOf(1024 * 1024), png.copyOf(1024 * 1024 + 1), png)
+        val source = File(root, "mixed.cbz")
+        ZipOutputStream(source.outputStream()).use { zip ->
+            pages.forEachIndexed { index, bytes ->
+                zip.putNextEntry(ZipEntry("$index.png"))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        val book = library.import(Uri.fromFile(source))
+        ZipFile(library.publicationFile(book)).use { zip ->
+            pages.forEachIndexed { index, expected ->
+                val entry = zip.getEntry("image$index.png")
+                assertEquals(ZipEntry.STORED, entry.method)
+                assertArrayEquals(expected, zip.getInputStream(entry).use { it.readBytes() })
+            }
+        }
+        assertFalse(root.listFiles().orEmpty().any { it.extension == "tmp" })
+    }
+
+    @Test fun simultaneousDurationRequestsShareOneEstimateAndRecoverFromBadCache() = runBlocking {
+        val source = File(root, "estimate.txt").apply { writeText("On the coast. ${System.nanoTime()}") }
+        val book = library.import(Uri.fromFile(source))
+        val saved = File(root, "length-v1-TXT-${book.id}").apply { writeBytes(ByteArray(12)) }
+        val opened = library.open(book)
+        try {
+            val first = async { ListeningEstimate.measure(context, library, book, opened) }
+            val second = async { ListeningEstimate.measure(context, library, book, opened) }
+            val measured = requireNotNull(first.await())
+            assertSame(measured, second.await())
+            assertTrue(measured.totalUnits > 0)
+            java.io.DataInputStream(saved.inputStream()).use { input ->
+                assertEquals(1, input.readInt())
+                assertEquals(measured.totalUnits, input.readDouble(), 0.0)
+            }
+        } finally {
+            opened.close()
         }
     }
 

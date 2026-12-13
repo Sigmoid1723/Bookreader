@@ -305,11 +305,14 @@ private val bookTypography = Typography(
 @Composable
 internal fun BookreaderTheme(appearance: Appearance, content: @Composable () -> Unit) {
     val configuration = LocalConfiguration.current
-    val colors = appearance.colors(configuration)
+    val dark = appearance.theme.isDark(configuration)
+    val colors = remember(appearance.accent, appearance.secondary, dark) {
+        appearance.accent.colors(dark, appearance.secondary)
+    }
     MaterialTheme(colorScheme = colors, typography = bookTypography) {
         CompositionLocalProvider(
             LocalContentColor provides colors.onBackground,
-            LocalDarkAppearance provides appearance.theme.isDark(configuration),
+            LocalDarkAppearance provides dark,
             LocalAccent provides appearance.accent,
             LocalSecondaryAccent provides appearance.secondary,
             content = content,
@@ -1158,6 +1161,7 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
             AnimatedThemeScene(
                 accent = choice.accent,
                 secondary = choice.secondary,
+                layout = CardLayout.Preview,
                 modifier = Modifier.fillMaxSize(),
             )
             Row(

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -77,7 +78,7 @@ internal fun Accent.mood(): AccentPaletteMood = when (this) {
         shimmerFoil = Color(0xFFFFD1A8),
     )
     Accent.SEPIA -> AccentPaletteMood(
-        tagline = "Gilded folio",
+        tagline = "Golden dunes",
         deepShadow = Color(0xFF332114),
         matteSurface = Color(0xFF513623),
         shimmerFoil = Color(0xFFF7D9A8),
@@ -149,24 +150,26 @@ internal fun AnimatedThemeScene(
     accent: Accent,
     secondary: Accent,
     modifier: Modifier = Modifier,
-    framed: Boolean = true,
+    layout: CardLayout = CardLayout.Shelf,
 ) {
     val dark = LocalDarkAppearance.current
     val phase by rememberAmbientPhase(14_000)
-    val breath by rememberBreathPhase(5_000)
     val mood = accent.mood()
     val foil = lerp(mood.shimmerFoil, secondary.lightBrand, 0.45f)
+    val art = rememberCardArt(accent, foil, layout)
+    val framed = layout != CardLayout.Action
 
     Canvas(modifier.clipToBounds()) {
-        val angle = phase * (2f * PI.toFloat())
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f || (!framed && w < h * .75f)) return@Canvas
 
+        val angle = phase * (2f * PI.toFloat())
+        val breath = .5f - .5f * cos(2f * angle)
         // Solid architectural matte background
         drawRect(color = mood.matteSurface)
 
-        drawScenery(accent, angle, breath, accent.lightBrand, mood.deepShadow, foil, dark, ScenePlacement.Card)
+        drawScenery(accent, angle, breath, accent.lightBrand, mood.deepShadow, foil, dark, ScenePlacement.Card, art)
 
         if (!framed) return@Canvas
 
@@ -207,10 +210,11 @@ internal fun Modifier.readerScenery(
     val scrim = if (placement == ScenePlacement.Playback) remember {
         Brush.verticalGradient(listOf(Color.Black.copy(alpha = .05f), Color.Black.copy(alpha = .15f)))
     } else null
+    val scratch = remember { Path() }
     return drawBehind {
         val angle = phase * (2f * PI.toFloat())
         clipRect {
-            drawScenery(accent, angle, .5f - .5f * cos(2f * angle), line, shade, foil, dark, placement)
+            drawScenery(accent, angle, .5f - .5f * cos(2f * angle), line, shade, foil, dark, placement, scratch = scratch)
             // Shade the landscape only. Foreground controls retain their full contrast.
             if (scrim != null) drawRect(scrim)
         }
@@ -270,7 +274,7 @@ internal fun ReaderSky(
 
 private fun DrawScope.drawScenery(
     accent: Accent, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-    dark: Boolean, placement: ScenePlacement,
+    dark: Boolean, placement: ScenePlacement, art: CardArt? = null, scratch: Path? = null,
 ) {
     val w = size.width
     val h = size.height
@@ -278,9 +282,20 @@ private fun DrawScope.drawScenery(
     val anchor = when (placement) {
         ScenePlacement.Playback -> Offset(w * .5f, minOf(h * .33f, 28.dp.toPx()))
         ScenePlacement.Compact -> Offset(w - 12.dp.toPx(), 8.dp.toPx())
-        ScenePlacement.Header -> Offset(w * .53f, 12.dp.toPx())
-        ScenePlacement.Footer -> Offset(w * .43f, h * .63f)
-        ScenePlacement.Card -> Offset(w * .75f, h * .28f)
+        ScenePlacement.Header -> Offset(if (layoutDirection == LayoutDirection.Rtl) w * .44f else w * .56f, 16.dp.toPx())
+        ScenePlacement.Footer -> {
+            val x = if (layoutDirection == LayoutDirection.Rtl) w * .44f else w * .56f
+            Offset(x, minOf(h * .30f, 26.dp.toPx()))
+        }
+        ScenePlacement.Card -> {
+            val x = when (art?.layout) {
+                CardLayout.Preview -> w - .4f * minOf(h, w * .18f)
+                CardLayout.Action -> w * .81f
+                else -> w * .75f
+            }
+            val mirror = art != null && art.layout != CardLayout.Action && layoutDirection == LayoutDirection.Rtl
+            Offset(if (mirror) w - x else x, h * .28f)
+        }
     }
     val radius = when (placement) {
         ScenePlacement.Playback -> minOf(h * .16f, 14.dp.toPx())
@@ -303,17 +318,16 @@ private fun DrawScope.drawScenery(
         )
     }
 
-    when (accent) {
-        Accent.GREEN -> drawPineScene(w, h, angle, breath, ink, shadow, foil)
-        Accent.TEAL -> drawCoastalScene(w, h, angle, breath, ink, shadow, foil, center.x)
-        Accent.BLUE -> drawCelestialScene(w, h, angle, breath, ink, shadow, foil)
-        Accent.PURPLE -> drawBlossomScene(w, h, angle, breath, ink, shadow, foil)
-        Accent.CRIMSON -> drawLanternScene(w, h, breath, ink, shadow, foil, center)
-        Accent.SEPIA -> drawFolioScene(w, h, angle, breath, ink, shadow, foil)
-        Accent.OLIVE -> drawGroveScene(w, h, angle, breath, ink, shadow, foil)
-        Accent.CHARCOAL -> drawAlpineScene(w, h, angle, breath, ink, shadow, foil)
+    if (art != null) {
+        art.draw(this, angle, breath)
+    } else if (scratch != null) {
+        drawSurfaceMotif(accent, angle, breath, ink, shadow, foil, placement, scratch)
     }
-    if (placement == ScenePlacement.Card) drawSkyMark(center, radius, dark, foil.copy(alpha = .92f))
+    if (placement == ScenePlacement.Card) {
+        drawSkyMark(center, radius, dark, foil.copy(alpha = .92f))
+    } else if (placement == ScenePlacement.Footer) {
+        drawSkyMark(center, radius * .78f, dark, foil.copy(alpha = .85f))
+    }
 }
 
 /**
@@ -328,21 +342,24 @@ internal fun AnimatedHeroBackdrop(
 ) {
     val dark = LocalDarkAppearance.current
     val phase by rememberAmbientPhase(13_000)
-    val breath by rememberBreathPhase(4_800)
     val mood = accent.mood()
     val foil = lerp(mood.shimmerFoil, secondary.lightBrand, 0.50f)
+    val art = rememberCardArt(accent, foil, CardLayout.Hero)
+    val panel = remember { Path() }
 
     Canvas(modifier.clipToBounds()) {
-        val angle = phase * (2f * PI.toFloat())
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
+        val angle = phase * (2f * PI.toFloat())
+        val breath = .5f - .5f * cos(2f * angle)
         // Solid matte dark surface
         drawRect(color = accent.darkBrand)
 
         // Clean architectural diagonal corner panel (flat matte contrast block, no gradient)
-        val panel = Path().apply {
+        panel.apply {
+            reset()
             moveTo(w * 0.58f, 0f)
             lineTo(w, 0f)
             lineTo(w, h)
@@ -359,18 +376,7 @@ internal fun AnimatedHeroBackdrop(
             strokeWidth = 1f,
         )
 
-        // Theme-specific minimal animated vector line-art on the right side
-        val motifTint = accent.lightBrand.copy(alpha = 0.17f)
-        when (accent) {
-            Accent.GREEN -> drawSubtleRidges(w, h, angle, motifTint, count = 4)
-            Accent.TEAL -> drawSubtleWaves(w, h, angle, motifTint)
-            Accent.BLUE -> drawSubtleConstellation(w, h, angle, breath, motifTint, foil.copy(alpha = 0.34f))
-            Accent.PURPLE -> drawSubtlePetals(w, h, angle, motifTint, foil.copy(alpha = 0.24f))
-            Accent.CRIMSON -> drawSubtleSunArcs(w, h, breath, motifTint, foil.copy(alpha = 0.22f))
-            Accent.SEPIA -> drawSubtleCompassRings(w, h, angle, motifTint, foil.copy(alpha = 0.22f))
-            Accent.OLIVE -> drawSubtleRidges(w, h, angle, motifTint, count = 3)
-            Accent.CHARCOAL -> drawSubtleAlpineLines(w, h, breath, motifTint, foil.copy(alpha = 0.24f))
-        }
+        art?.draw(this, angle, breath)
 
         // Echo the launcher sky just above the cover, clear of the title and progress.
         val sky = Offset(w - 57.dp.toPx() + 5.dp.toPx() * cos(angle), h / 2f - 52.dp.toPx())
@@ -513,311 +519,3 @@ internal fun AnimatedAudioWave(
     }
 }
 
-// --- Flat-Matte Scenic World Renderers (Zero Gradients) ---
-
-private fun DrawScope.drawPineScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    for (ridge in 0..4) {
-        val base = h * (0.58f + ridge * 0.09f)
-        val drift = sin(angle + ridge * 0.8f) * w * 0.014f
-        val path = Path().apply {
-            moveTo(-w * 0.05f, h)
-            lineTo(-w * 0.05f, base)
-            cubicTo(w * 0.22f + drift, base - h * 0.22f, w * 0.45f, base + h * 0.06f, w * 0.68f - drift, base - h * 0.08f)
-            cubicTo(w * 0.84f, base - h * 0.16f, w * 0.94f, base - h * 0.12f, w * 1.05f, base - h * 0.04f)
-            lineTo(w * 1.05f, h)
-            close()
-        }
-        drawPath(path, lerp(shadow, ink, (4 - ridge) * 0.07f).copy(alpha = 0.62f + ridge * 0.07f))
-        drawPath(path, ink.copy(alpha = 0.24f), style = Stroke(1.2f))
-    }
-
-    val sway = sin(angle) * w * 0.007f
-    for ((xFrac, topFrac, tiers) in listOf(Triple(0.11f, 0.34f, 4), Triple(0.21f, 0.18f, 5), Triple(0.32f, 0.30f, 4))) {
-        val cx = w * xFrac
-        val base = h * 0.86f
-        val crown = h * topFrac
-        drawLine(ink.copy(alpha = 0.72f), Offset(cx + sway, crown), Offset(cx, base), strokeWidth = 2f)
-        for (i in 1..tiers) {
-            val t = i / (tiers + 1f)
-            val y = crown + (base - crown) * t
-            val reach = w * 0.014f * i
-            val sx = cx + sway * (1f - t)
-            val tree = Path().apply {
-                moveTo(sx, y - h * 0.09f)
-                lineTo(sx + reach, y + h * 0.04f)
-                lineTo(sx - reach, y + h * 0.04f)
-                close()
-            }
-            drawPath(tree, ink.copy(alpha = 0.68f))
-        }
-    }
-
-    for (i in 0..4) {
-        val fx = w * (0.20f + i * 0.14f) + cos(angle + i * 1.3f) * w * 0.02f
-        val fy = h * (0.25f + (i % 3) * 0.15f) + sin(angle + i) * h * 0.04f
-        val alpha = 0.30f + 0.45f * ((sin(angle * 2f + i * 1.7f) + 1f) * 0.5f)
-        drawCircle(foil.copy(alpha = alpha), radius = 2.0f + breath, center = Offset(fx, fy))
-    }
-}
-
-private fun DrawScope.drawCoastalScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color, reflectionX: Float,
-) {
-    for (i in 0..3) {
-        val ry = h * (0.52f + i * 0.07f)
-        val half = w * (0.09f - i * 0.015f) * (0.9f + 0.15f * breath)
-        drawLine(foil.copy(alpha = 0.34f - i * 0.06f), Offset(reflectionX - half, ry), Offset(reflectionX + half, ry), 2f, StrokeCap.Round)
-    }
-    for (layer in 0..3) {
-        val baseY = h * (0.56f + layer * 0.10f)
-        val wave = Path().apply {
-            moveTo(0f, h)
-            lineTo(0f, baseY)
-            val segs = 4
-            val segW = w / segs
-            for (s in 0 until segs) {
-                val x0 = s * segW
-                val x1 = (s + 1) * segW
-                val amp = h * (0.055f - layer * 0.006f)
-                val shift = sin(angle + layer * 1.1f + s * 1.6f) * amp
-                cubicTo(x0 + segW * 0.33f, baseY - shift, x0 + segW * 0.66f, baseY + shift, x1, baseY)
-            }
-            lineTo(w, h)
-            close()
-        }
-        drawPath(wave, lerp(shadow, ink, 0.08f + layer * 0.06f).copy(alpha = 0.68f))
-        drawPath(wave, ink.copy(alpha = 0.32f), style = Stroke(1.4f))
-    }
-}
-
-private fun DrawScope.drawCelestialScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    val pts = listOf(
-        Offset(w * 0.14f, h * 0.32f),
-        Offset(w * 0.25f, h * 0.22f),
-        Offset(w * 0.38f, h * 0.36f),
-        Offset(w * 0.50f, h * 0.24f),
-        Offset(w * 0.60f, h * 0.42f),
-    )
-    for (i in 0 until pts.lastIndex) drawLine(ink.copy(alpha = 0.24f), pts[i], pts[i + 1], 1.1f)
-    pts.forEachIndexed { idx, p ->
-        val twinkle = 0.45f + 0.55f * ((sin(angle * 2f + idx * 1.5f) + 1f) * 0.5f)
-        drawCircle(foil.copy(alpha = twinkle), radius = 2.4f + breath, center = p)
-    }
-
-    val hill = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.76f)
-        quadraticTo(w * 0.35f, h * 0.60f, w * 0.68f, h * 0.74f)
-        quadraticTo(w * 0.86f, h * 0.80f, w, h * 0.68f)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(hill, shadow.copy(alpha = 0.82f))
-    drawPath(hill, ink.copy(alpha = 0.30f), style = Stroke(1.3f))
-}
-
-private fun DrawScope.drawBlossomScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    val branch = Path().apply {
-        moveTo(-w * 0.02f, h * 0.18f)
-        cubicTo(w * 0.18f, h * 0.36f, w * 0.34f, h * 0.26f, w * 0.52f, h * 0.44f)
-    }
-    drawPath(branch, ink.copy(alpha = 0.52f), style = Stroke(2f, cap = StrokeCap.Round))
-    for (i in 0..5) {
-        val px = w * (0.14f + i * 0.13f) + sin(angle + i * 1.1f) * w * 0.025f
-        val py = h * (0.26f + (i % 3) * 0.18f) + cos(angle + i * 0.9f) * h * 0.05f
-        drawOval(
-            color = lerp(ink, foil, 0.5f).copy(alpha = 0.48f + 0.22f * breath),
-            topLeft = Offset(px, py),
-            size = Size(8f, 4.5f),
-        )
-    }
-    drawSubtleRidges(w, h, angle, ink.copy(alpha = 0.32f), count = 3)
-}
-
-private fun DrawScope.drawLanternScene(
-    w: Float, h: Float, breath: Float, ink: Color, shadow: Color, foil: Color, center: Offset,
-) {
-    for (r in 1..3) {
-        drawCircle(
-            foil.copy(alpha = (0.22f - r * 0.05f) * (0.85f + 0.25f * breath)),
-            radius = h * (0.16f + r * 0.09f),
-            center = center,
-            style = Stroke(1.3f),
-        )
-    }
-    for (i in 0..2) {
-        val y = h * (0.64f + i * 0.11f)
-        val arch = Path().apply {
-            moveTo(0f, h)
-            lineTo(0f, y)
-            quadraticTo(w * (0.28f + i * 0.12f), y - h * 0.22f, w * (0.58f + i * 0.08f), y + h * 0.04f)
-            quadraticTo(w * 0.82f, y + h * 0.12f, w, y - h * 0.06f)
-            lineTo(w, h)
-            close()
-        }
-        drawPath(arch, lerp(shadow, ink, i * 0.07f).copy(alpha = 0.75f))
-        drawPath(arch, foil.copy(alpha = 0.26f), style = Stroke(1.3f))
-    }
-}
-
-private fun DrawScope.drawFolioScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    val cx = w * 0.3f
-    val cy = h * 0.46f
-    for (r in listOf(0.18f, 0.29f, 0.40f)) {
-        drawCircle(foil.copy(alpha = 0.24f), h * r, Offset(cx, cy), style = Stroke(1.2f))
-    }
-    val needleLen = h * 0.24f
-    val rot = sin(angle) * .35f
-    drawLine(
-        foil.copy(alpha = 0.75f),
-        Offset(cx - cos(rot) * needleLen, cy - sin(rot) * needleLen),
-        Offset(cx + cos(rot) * needleLen, cy + sin(rot) * needleLen),
-        1.8f,
-        StrokeCap.Round,
-    )
-    drawCircle(foil.copy(alpha = 0.9f), 3.5f + breath, Offset(cx, cy))
-    drawSubtleRidges(w, h, angle, foil.copy(alpha = 0.28f), count = 4)
-}
-
-private fun DrawScope.drawGroveScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    for (i in 0..3) {
-        val y = h * (0.58f + i * 0.10f)
-        val p = Path().apply {
-            moveTo(0f, h)
-            lineTo(0f, y)
-            cubicTo(w * 0.3f, y - h * 0.14f, w * 0.65f, y + h * 0.08f, w, y - h * 0.06f)
-            lineTo(w, h)
-            close()
-        }
-        drawPath(p, lerp(shadow, ink, 0.07f + i * 0.04f).copy(alpha = 0.72f))
-        drawPath(p, foil.copy(alpha = 0.24f), style = Stroke(1.2f))
-    }
-    for (i in 0..4) {
-        val lx = w * (0.14f + i * 0.14f) + sin(angle + i) * w * 0.02f
-        val ly = h * (0.28f + (i % 2) * 0.16f) + cos(angle + i) * h * 0.04f
-        drawOval(foil.copy(alpha = 0.42f + 0.22f * breath), Offset(lx, ly), Size(9f, 4.5f))
-    }
-}
-
-private fun DrawScope.drawAlpineScene(
-    w: Float, h: Float, angle: Float, breath: Float, ink: Color, shadow: Color, foil: Color,
-) {
-    // Crisp flat architectural horizon lines (no gradient)
-    val ridgeLine = Path().apply {
-        moveTo(0f, h * 0.34f)
-        cubicTo(
-            w * 0.32f, h * (0.16f + 0.05f * sin(angle)),
-            w * 0.65f, h * (0.40f - 0.05f * cos(angle)),
-            w, h * 0.24f,
-        )
-    }
-    drawPath(ridgeLine, color = foil.copy(alpha = 0.28f + 0.12f * breath), style = Stroke(width = 1.6f, cap = StrokeCap.Round))
-
-    val peaks = listOf(
-        Triple(0.18f, 0.42f, 0.30f),
-        Triple(0.46f, 0.28f, 0.38f),
-        Triple(0.76f, 0.38f, 0.34f),
-    )
-    for ((cx, topY, halfW) in peaks) {
-        val mountain = Path().apply {
-            moveTo(w * (cx - halfW), h)
-            lineTo(w * cx, h * topY)
-            lineTo(w * (cx + halfW), h)
-            close()
-        }
-        drawPath(mountain, shadow.copy(alpha = 0.84f))
-        drawPath(mountain, ink.copy(alpha = 0.38f), style = Stroke(1.4f))
-    }
-}
-
-// --- Subtle Hero Card Vector Line-Art Helpers ---
-
-private fun DrawScope.drawSubtleRidges(w: Float, h: Float, angle: Float, color: Color, count: Int) {
-    for (i in 0 until count) {
-        val y = h * (0.58f + i * 0.11f)
-        val drift = sin(angle + i * 0.9f) * w * 0.02f
-        val p = Path().apply {
-            moveTo(-w * 0.05f, y)
-            cubicTo(w * 0.28f + drift, y - h * 0.20f, w * 0.62f, y + h * 0.14f, w * 1.05f, y - h * 0.12f)
-        }
-        drawPath(p, color, style = Stroke(1.4f))
-    }
-}
-
-private fun DrawScope.drawSubtleWaves(w: Float, h: Float, angle: Float, color: Color) {
-    for (i in 0..2) {
-        val y = h * (0.64f + i * 0.12f)
-        val p = Path().apply {
-            moveTo(0f, y)
-            cubicTo(w * 0.33f, y - h * 0.12f * sin(angle + i), w * 0.66f, y + h * 0.12f * cos(angle + i), w, y)
-        }
-        drawPath(p, color, style = Stroke(1.6f, cap = StrokeCap.Round))
-    }
-}
-
-private fun DrawScope.drawSubtleConstellation(
-    w: Float, h: Float, angle: Float, breath: Float, lineColor: Color, starColor: Color,
-) {
-    val pts = listOf(
-        Offset(w * 0.54f, h * 0.22f),
-        Offset(w * 0.66f, h * 0.14f),
-        Offset(w * 0.74f, h * 0.34f),
-        Offset(w * 0.88f, h * 0.22f),
-    )
-    for (i in 0 until pts.lastIndex) drawLine(lineColor, pts[i], pts[i + 1], 1.1f)
-    pts.forEachIndexed { i, p ->
-        val a = 0.4f + 0.6f * ((sin(angle * 2f + i) + 1f) * 0.5f)
-        drawCircle(starColor.copy(alpha = starColor.alpha * a), 2.2f + breath, p)
-    }
-}
-
-private fun DrawScope.drawSubtlePetals(w: Float, h: Float, angle: Float, color: Color, foil: Color) {
-    for (i in 0..4) {
-        val x = w * (0.48f + i * 0.10f) + sin(angle + i) * 7f
-        val y = h * (0.20f + (i % 3) * 0.24f) + cos(angle + i) * 5f
-        drawOval(if (i % 2 == 0) foil else color, Offset(x, y), Size(9f, 5f))
-    }
-}
-
-private fun DrawScope.drawSubtleSunArcs(w: Float, h: Float, breath: Float, color: Color, foil: Color) {
-    val center = Offset(w * 0.82f, h * 0.50f)
-    for (i in 1..3) {
-        drawCircle(
-            if (i == 1) foil else color,
-            radius = h * (0.28f + i * 0.16f + breath * 0.03f),
-            center = center,
-            style = Stroke(1.2f),
-        )
-    }
-}
-
-private fun DrawScope.drawSubtleCompassRings(w: Float, h: Float, angle: Float, color: Color, foil: Color) {
-    val center = Offset(w * 0.78f, h * 0.52f)
-    drawCircle(color, h * 0.36f, center, style = Stroke(1.1f))
-    drawCircle(foil, h * 0.54f, center, style = Stroke(1.0f))
-    val len = h * 0.44f
-    val a = angle * 0.3f
-    drawLine(foil, Offset(center.x - cos(a) * len, center.y - sin(a) * len), Offset(center.x + cos(a) * len, center.y + sin(a) * len), 1.0f)
-}
-
-private fun DrawScope.drawSubtleAlpineLines(w: Float, h: Float, breath: Float, color: Color, foil: Color) {
-    val p = Path().apply {
-        moveTo(w * 0.45f, h)
-        lineTo(w * 0.66f, h * (0.34f - 0.02f * breath))
-        lineTo(w * 0.82f, h * 0.68f)
-        lineTo(w * 0.94f, h * 0.44f)
-        lineTo(w * 1.05f, h)
-    }
-    drawPath(p, color, style = Stroke(1.5f, join = StrokeJoin.Round))
-    drawLine(foil, Offset(w * 0.48f, h * 0.24f), Offset(w * 0.94f, h * 0.16f), 1.3f, StrokeCap.Round)
-}

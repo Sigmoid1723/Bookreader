@@ -1,11 +1,14 @@
 package com.sigmoid1723.bookreader
 
+import android.content.Context
 import android.graphics.RectF
 import android.util.LruCache
 import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.MlKit
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.rendering.ImageType
@@ -18,19 +21,23 @@ internal object PdfOcr {
     // Imported file paths are content-addressed. Share recent results between narration and the reader.
     private val pages = LruCache<Pair<File, Int>, PdfPageText>(8)
     // Reuse one on-device recognizer across pages instead of reloading the native pipeline per page.
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private var recognizer: TextRecognizer? = null
 
     // Runs on the IO dispatcher. Serialize recognition to keep only one OCR bitmap in memory.
     @Synchronized
-    fun layout(file: File, pdf: PDDocument, index: Int): PdfPageText {
+    fun layout(context: Context, file: File, pdf: PDDocument, index: Int): PdfPageText {
         val key = file to index
         pages.get(key)?.let { return it }
+        val client = recognizer ?: run {
+            MlKit.initialize(context.applicationContext)
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also { recognizer = it }
+        }
         val box = pdf.getPage(index).cropBox
         val scale = minOf(2.5f, 2048f / maxOf(box.width, box.height))
         val renderer = PDFRenderer(pdf).apply { isSubsamplingAllowed = true }
         val bitmap = renderer.renderImage(index, scale, ImageType.RGB)
         try {
-            val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
+            val result = Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
             return pageText(result, bitmap.width, bitmap.height, pdf.documentCatalog.language)
                 .also { pages.put(key, it) }
         } catch (e: ExecutionException) {

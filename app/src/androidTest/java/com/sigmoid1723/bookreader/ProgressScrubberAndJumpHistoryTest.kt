@@ -29,6 +29,15 @@ class ProgressScrubberAndJumpHistoryTest {
     private val device = UiDevice.getInstance(instrumentation)
 
     @Test
+    fun sectionSearchPreservesTheFirstMatchingBoundary() {
+        val length = BookReadingLength(doubleArrayOf(0.0, 4.0, 0.0, 6.0, 0.0))
+        for (target in listOf(0.0, 1.0, 4.0, 4.01, 9.0, 10.0)) {
+            val expected = length.sectionUnits.indices.first { length.prefixUnits[it + 1] >= target }
+            assertEquals(expected, length.sectionForUnits(target))
+        }
+    }
+
+    @Test
     fun scrubberMathAndJumpHistoryLogicCoverEdges() {
         val history = JumpHistory()
         assertFalse(history.canReturn)

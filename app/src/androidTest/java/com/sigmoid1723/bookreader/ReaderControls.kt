@@ -21,7 +21,7 @@ private fun openAppearanceDialog(device: UiDevice) {
     }
 }
 
-internal fun findInAppearance(device: UiDevice, label: String): androidx.test.uiautomator.UiObject2 {
+internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolean = false): androidx.test.uiautomator.UiObject2 {
     val target = By.text(label)
     if (!device.hasObject(target)) {
         val scroller = requireNotNull(
@@ -30,17 +30,15 @@ internal fun findInAppearance(device: UiDevice, label: String): androidx.test.ui
         ) { "Missing scrollable Appearance container" }
         val bounds = scroller.visibleBounds
         val cx = bounds.centerX()
-        val lowY = bounds.top + (bounds.height() * 0.72f).toInt()
-        val highY = bounds.top + (bounds.height() * 0.36f).toInt()
-        repeat(8) {
-            if (device.hasObject(target)) return@repeat
-            device.drag(cx, lowY, cx, highY, 30)
-            device.waitForIdle(2_000)
-        }
-        repeat(8) {
-            if (device.hasObject(target)) return@repeat
-            device.drag(cx, highY, cx, lowY, 30)
-            device.waitForIdle(2_000)
+        // Use shorter steps for individual font rows and longer ones to get past the font list.
+        val lowY = bounds.top + (bounds.height() * (if (longSwipe) 0.82f else 0.72f)).toInt()
+        val highY = bounds.top + (bounds.height() * (if (longSwipe) 0.22f else 0.36f)).toInt()
+        for ((from, to) in listOf(lowY to highY, highY to lowY)) {
+            repeat(12) {
+                device.drag(cx, from, cx, to, 30)
+                device.waitForIdle(2_000)
+                device.findObject(target)?.let { return it }
+            }
         }
     }
     return requireNotNull(device.wait(Until.findObject(target), 15_000)) { "Missing $label" }
@@ -66,7 +64,7 @@ internal fun selectTypography(
 ) {
     openAppearanceDialog(device)
     font?.let { findInAppearance(device, it.label).click() }
-    lineSpacing?.let { findInAppearance(device, it.label).click() }
-    pageMargins?.let { findInAppearance(device, it.label).click() }
+    lineSpacing?.let { findInAppearance(device, it.label, longSwipe = true).click() }
+    pageMargins?.let { findInAppearance(device, it.label, longSwipe = true).click() }
     requireNotNull(device.wait(Until.findObject(By.text("Apply")), 15_000)).click()
 }

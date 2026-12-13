@@ -34,32 +34,15 @@ import androidx.compose.ui.window.PopupProperties
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
-import org.readium.r2.shared.publication.Publication
-import org.readium.r2.shared.util.Url
 
 @OptIn(ExperimentalReadiumApi::class)
 @Composable
-internal fun ChaptersButton(publication: Publication, location: Locator?, onGo: (Link) -> Unit) {
-    val entries = remember(publication) {
-        buildList<Pair<Link, Int>> {
-            fun append(links: List<Link>, depth: Int) {
-                for (link in links) {
-                    add(link to depth)
-                    append(link.children, depth + 1)
-                }
-            }
-            append(publication.tableOfContents.ifEmpty { publication.readingOrder }, 0)
-        }
-    }
+internal fun ChaptersButton(navigation: BookNavigation, location: Locator?, onGo: (Link) -> Unit) {
+    val entries = navigation.chapters
     if (entries.isEmpty()) return
 
-    var lastChosen by remember(publication) { mutableIntStateOf(-1) }
-    val matching = remember(entries, location?.href) {
-        entries.indices.filter { index ->
-            val destination = Url(entries[index].first.url().toString().substringBefore('#'))
-            location?.href?.isEquivalent(destination) == true
-        }
-    }
+    var lastChosen by remember(navigation) { mutableIntStateOf(-1) }
+    val matching = remember(navigation, location?.href) { navigation.matchingChapters(location?.href) }
     LaunchedEffect(location?.href) {
         if (lastChosen !in matching) lastChosen = -1
     }

@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import me.zhanghai.android.libarchive.Archive
@@ -52,7 +53,9 @@ internal object ComicArchive {
         val bytes = ByteArray(buffer.capacity())
         var count = 0
         var total = 0L
-        zip.setLevel(0)
+        // Reuse one bounded buffer across pages. Spill only oversized artwork to disk.
+        val page = ByteArray(1024 * 1024)
+        val checksum = CRC32()
         while (true) {
             val entry = Archive.readNextHeader(archive)
             if (entry == 0L) break
@@ -65,37 +68,58 @@ internal object ComicArchive {
             if (images.size >= 3000 || ArchiveEntry.size(entry) > MAX_PAGE) throw IOException("Comic exceeds page limits.")
 
             var size = 0L
-            scratch.outputStream().use { output ->
+            checksum.reset()
+            var overflow: java.io.OutputStream? = null
+            try {
                 while (true) {
                     buffer.clear()
                     Archive.readData(archive, buffer)
                     val length = buffer.position()
                     if (length == 0) break
-                    size += length
                     total += length
-                    if (size > MAX_PAGE || total > MAX_TOTAL) throw IOException("This comic is too large.")
+                    if (size + length > MAX_PAGE || total > MAX_TOTAL) throw IOException("This comic is too large.")
                     buffer.flip()
-                    buffer.get(bytes, 0, length)
-                    output.write(bytes, 0, length)
+                    if (size + length <= page.size) {
+                        buffer.get(page, size.toInt(), length)
+                        checksum.update(page, size.toInt(), length)
+                    } else {
+                        if (overflow == null) {
+                            overflow = scratch.outputStream()
+                            overflow.write(page, 0, size.toInt())
+                        }
+                        buffer.get(bytes, 0, length)
+                        checksum.update(bytes, 0, length)
+                        overflow.write(bytes, 0, length)
+                    }
+                    size += length
                 }
+            } finally {
+                overflow?.close()
             }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(scratch.path, bounds)
+            if (size <= page.size) BitmapFactory.decodeByteArray(page, 0, size.toInt(), bounds)
+            else BitmapFactory.decodeFile(scratch.path, bounds)
             val mime = bounds.outMimeType ?: throw IOException("Could not read an image in this comic.")
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth.toLong() * bounds.outHeight > 40_000_000 ||
                 mime !in setOf("image/jpeg", "image/png", "image/gif", "image/webp")) {
                 throw IOException("Unsupported image or page dimensions in this comic.")
             }
             val path = "image${images.size}.${mime.substringAfter('/')}"
-            zip.putNextEntry(ZipEntry(path))
-            scratch.inputStream().use { it.copyTo(zip, 65536) }
+            // JPEG/PNG/WebP/GIF are already compressed. A stored entry also avoids inflating on each read.
+            zip.putNextEntry(ZipEntry(path).also { image ->
+                image.method = ZipEntry.STORED
+                image.size = size
+                image.compressedSize = size
+                image.crc = checksum.value
+            })
+            if (size <= page.size) zip.write(page, 0, size.toInt())
+            else scratch.inputStream().use { it.copyTo(zip, 65536) }
             zip.closeEntry()
             // Order numbered folders and pages naturally (2 before 10), regardless of archive order.
             val order = digits.replace(name.lowercase()) { it.value.trimStart('0').padStart(12, '0') }
             images.add(Image(order, path, mime, bounds.outWidth, bounds.outHeight))
         }
         if (images.isEmpty()) throw IOException("This comic has no JPEG, PNG, WebP or GIF pages.")
-        zip.setLevel(-1)
         return images.sortedBy { it.order }
     }
 }

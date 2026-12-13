@@ -2,7 +2,14 @@ package com.sigmoid1723.bookreader
 
 import android.content.Context
 import android.util.LruCache
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -16,6 +23,17 @@ internal class BookReadingLength(val sectionUnits: DoubleArray) {
         for (i in sectionUnits.indices) this[i + 1] = this[i] + sectionUnits[i]
     }
     val totalUnits: Double get() = prefixUnits.last()
+
+    // Find the first section ending at or after the target, including empty sections at boundaries.
+    fun sectionForUnits(target: Double): Int {
+        var low = 0
+        var high = sectionUnits.lastIndex
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (prefixUnits[mid + 1] >= target) high = mid else low = mid + 1
+        }
+        return low
+    }
 
     fun completedUnits(sectionIndex: Int, sectionProgression: Double, extraUnits: Double = 0.0): Double {
         if (sectionIndex !in sectionUnits.indices) return 0.0
@@ -64,6 +82,7 @@ internal class SpeechRateTracker(
 internal object ListeningEstimate {
     const val DEFAULT_UNITS_PER_SECOND = 15.5
     private val cache = LruCache<String, BookReadingLength>(32)
+    private val measurements = Array(32) { Mutex() }
     private val inlineTags = setOf(
         "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font",
         "i", "ins", "kbd", "mark", "q", "ruby", "rt", "rp", "s", "samp", "small", "span",
@@ -71,19 +90,78 @@ internal object ListeningEstimate {
     )
     private val skippedTags = setOf("head", "script", "style", "title", "svg", "noscript")
 
+    // The reader and narration service can request the same full-book scan concurrently.
+    private suspend fun measureOnce(
+        context: Context,
+        book: Book,
+        sections: Int?,
+        scan: suspend () -> DoubleArray?,
+    ): BookReadingLength? {
+        val key = "${book.format}-${book.id}"
+        cache.get(key)?.let { return it }
+        return measurements[key.hashCode() and (measurements.size - 1)].withLock {
+            cache.get(key)?.let { return@withLock it }
+            withContext(Dispatchers.IO) {
+                val file = File(context.cacheDir, "length-v1-$key")
+                val saved = readLengths(file, sections)
+                val lengths = saved ?: scan() ?: return@withContext null
+                currentCoroutineContext().ensureActive()
+                if (saved == null) writeLengths(file, lengths)
+                BookReadingLength(lengths).also { cache.put(key, it) }
+            }
+        }
+    }
+
+    // Imports are content-addressed. Store only the number and length of sections, never text.
+    private fun readLengths(file: File, sections: Int?): DoubleArray? {
+        val size = file.length()
+        if (size !in 12L..MAX_CACHE_BYTES || (size - 4) % 8L != 0L) return null
+        val count = ((size - 4) / 8).toInt()
+        if (sections != null && count != sections) return null
+        return try {
+            DataInputStream(file.inputStream().buffered()).use { input ->
+                if (input.readInt() != count) return null
+                DoubleArray(count) {
+                    input.readDouble().takeIf { it.isFinite() && it >= 0.0 } ?: return null
+                }
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private const val MAX_CACHE_BYTES = 1024L * 1024
+
+    private fun writeLengths(file: File, lengths: DoubleArray) {
+        if (4 + lengths.size * 8L > MAX_CACHE_BYTES) return
+        try {
+            val temp = File.createTempFile("length-", ".tmp", file.parentFile)
+            try {
+                DataOutputStream(temp.outputStream().buffered()).use { out ->
+                    out.writeInt(lengths.size)
+                    for (value in lengths) out.writeDouble(value)
+                }
+                temp.renameTo(file)
+            } finally {
+                temp.delete()
+            }
+        } catch (_: IOException) {
+            // The in-memory estimate is still usable when the cache is full.
+        }
+    }
+
     suspend fun measurePdf(
         context: Context,
         library: Library,
         book: Book,
-    ): BookReadingLength? {
-        synchronized(cache) { cache.get(book.id) }?.let { return it }
-        val measured = withContext(Dispatchers.IO) {
-            val lengths = runCatching { PdfSpeech.embeddedPageLengths(context, library.file(book)) }.getOrNull()
-                ?: return@withContext null
-            BookReadingLength(lengths)
-        } ?: return null
-        synchronized(cache) { cache.put(book.id, measured) }
-        return measured
+    ): BookReadingLength? = measureOnce(context, book, sections = null) {
+        try {
+            PdfSpeech.embeddedPageLengths(context, library.file(book))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun measure(
@@ -93,18 +171,19 @@ internal object ListeningEstimate {
         publication: Publication,
     ): BookReadingLength? {
         if (book.format == "PDF") return measurePdf(context, library, book)
-        synchronized(cache) { cache.get(book.id) }?.let { return it }
-        val measured = withContext(Dispatchers.IO) {
-            val lengths = DoubleArray(publication.readingOrder.size) { index ->
+        val spine = publication.readingOrder
+        return measureOnce(context, book, spine.size) {
+            DoubleArray(spine.size) { index ->
                 currentCoroutineContext().ensureActive()
-                val link = publication.readingOrder[index]
-                val bytes = publication.get(link)?.read()?.getOrNull() ?: return@DoubleArray 0.0
-                countHtmlUnits(bytes.decodeToString())
+                val resource = publication.get(spine[index]) ?: return@DoubleArray 0.0
+                try {
+                    val bytes = resource.read().getOrNull() ?: return@DoubleArray 0.0
+                    countHtmlUnits(bytes.decodeToString())
+                } finally {
+                    resource.close()
+                }
             }
-            BookReadingLength(lengths)
-        } ?: return null
-        synchronized(cache) { cache.put(book.id, measured) }
-        return measured
+        }
     }
 
     fun countTextUnits(text: CharSequence): Double {

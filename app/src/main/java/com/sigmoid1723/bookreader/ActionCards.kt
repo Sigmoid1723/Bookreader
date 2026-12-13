@@ -87,7 +87,7 @@ internal fun ScenicActionCard(
                     secondary = LocalSecondaryAccent.current,
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .graphicsLayer { scaleX = if (rtl) -1f else 1f }.clip(SceneEdge),
-                    framed = false,
+                    layout = CardLayout.Action,
                 )
             }
         }
