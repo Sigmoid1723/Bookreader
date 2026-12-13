@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertTrue
@@ -21,8 +22,10 @@ private fun openAppearanceDialog(device: UiDevice) {
     }
 }
 
-internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolean = false): androidx.test.uiautomator.UiObject2 {
-    val target = By.text(label)
+internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolean = false): androidx.test.uiautomator.UiObject2 =
+    findInAppearance(device, By.text(label), longSwipe)
+
+internal fun findInAppearance(device: UiDevice, target: BySelector, longSwipe: Boolean = false): androidx.test.uiautomator.UiObject2 {
     if (!device.hasObject(target)) {
         val scroller = requireNotNull(
             device.wait(Until.findObject(By.scrollable(true).hasDescendant(By.text("Theme"))), 5_000)
@@ -41,7 +44,7 @@ internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolea
             }
         }
     }
-    return requireNotNull(device.wait(Until.findObject(target), 15_000)) { "Missing $label" }
+    return requireNotNull(device.wait(Until.findObject(target), 15_000)) { "Missing $target" }
 }
 
 internal fun selectReadingFont(device: UiDevice, font: ReadingFont) {
@@ -52,7 +55,7 @@ internal fun selectReadingFont(device: UiDevice, font: ReadingFont) {
 
 internal fun selectPageTone(device: UiDevice, tone: PageTone) {
     openAppearanceDialog(device)
-    findInAppearance(device, tone.label).click()
+    findInAppearance(device, By.desc("Page tone: ${tone.label}")).click()
     requireNotNull(device.wait(Until.findObject(By.text("Apply")), 15_000)).click()
 }
 

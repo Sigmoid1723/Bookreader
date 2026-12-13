@@ -131,14 +131,25 @@ internal enum class PageTone(
     val label: String,
     val description: String,
 ) {
-    MATCH_APP("Match app", "Follows app theme"),
-    SEPIA("Warm paper", "Sepia reading page"),
+    LIGHT("Light", "Paper"),
+    DARK("Dark", "Night"),
+    SEPIA("Warm", "Sepia");
+
+    companion object {
+        fun fromPreference(saved: String?, fallbackTheme: DisplayMode = DisplayMode.LIGHT): PageTone = when (saved) {
+            LIGHT.name -> LIGHT
+            DARK.name -> DARK
+            SEPIA.name, "WARM" -> SEPIA
+            "MATCH_APP" -> if (fallbackTheme == DisplayMode.DARK) DARK else LIGHT
+            else -> LIGHT
+        }
+    }
 }
 
 @OptIn(ExperimentalReadiumApi::class)
 internal data class Appearance(
     val percent: Int = 100,
-    val theme: DisplayMode = DisplayMode.SYSTEM,
+    val theme: DisplayMode = DisplayMode.LIGHT,
     val invertPdfColors: Boolean = false,
     val textMode: ReadingMode = ReadingMode.PAGED,
     val pdfMode: ReadingMode = ReadingMode.CONTINUOUS,
@@ -148,13 +159,14 @@ internal data class Appearance(
     val customFontId: String? = null,
     val lineSpacing: LineSpacing = LineSpacing.DEFAULT,
     val pageMargins: PageMargins = PageMargins.STANDARD,
-    val pageTone: PageTone = PageTone.MATCH_APP,
+    val pageTone: PageTone = PageTone.LIGHT,
 ) {
     fun activeCustomFont(context: Context): CustomFont? = CustomFonts.findValid(context, customFontId)
 
     fun pageTheme(configuration: Configuration, fixedLayout: Boolean = false): Theme = when {
-        !fixedLayout && pageTone == PageTone.SEPIA -> Theme.SEPIA
-        theme.isDark(configuration) -> Theme.DARK
+        fixedLayout -> if (theme.isDark(configuration)) Theme.DARK else Theme.LIGHT
+        pageTone == PageTone.DARK -> Theme.DARK
+        pageTone == PageTone.SEPIA -> Theme.SEPIA
         else -> Theme.LIGHT
     }
 
@@ -210,9 +222,10 @@ internal data class Appearance(
             val savedFont = prefs.getString("font_family", null)
             val savedCustomFontId = prefs.getString("custom_font_id", null)
                 ?.takeIf { CustomFonts.findValid(context, it) != null }
+            val resolvedTheme = DisplayMode.entries.find { it.name == savedTheme } ?: DisplayMode.LIGHT
             return Appearance(
                 percent = prefs.getInt("size", 100).coerceIn(75, 200),
-                theme = DisplayMode.entries.find { it.name == savedTheme } ?: DisplayMode.SYSTEM,
+                theme = resolvedTheme,
                 invertPdfColors = prefs.getBoolean("invert_pdf_colors", false),
                 textMode = ReadingMode.entries.find { it.name == prefs.getString("text_mode", null) }
                     ?: ReadingMode.PAGED,
@@ -227,8 +240,7 @@ internal data class Appearance(
                     ?: LineSpacing.DEFAULT,
                 pageMargins = PageMargins.entries.find { it.name == prefs.getString("page_margins", null) }
                     ?: PageMargins.STANDARD,
-                pageTone = PageTone.entries.find { it.name == prefs.getString("page_tone", null) }
-                    ?: PageTone.MATCH_APP,
+                pageTone = PageTone.fromPreference(prefs.getString("page_tone", null), resolvedTheme),
             )
         }
     }
@@ -350,8 +362,9 @@ internal fun AppearanceButton(
     }
     if (open) {
         val context = LocalContext.current
+        val configuration = LocalConfiguration.current
         val scope = rememberCoroutineScope()
-        val maximumHeight = LocalConfiguration.current.screenHeightDp.dp * .88f
+        val maximumHeight = configuration.screenHeightDp.dp * .88f
         var choice by remember(appearance) { mutableStateOf(appearance) }
         var customFonts by remember { mutableStateOf(CustomFonts.list(context)) }
         var installingFont by remember { mutableStateOf(false) }
@@ -425,8 +438,12 @@ internal fun AppearanceButton(
                                 buildString {
                                     append(choice.theme.label)
                                     append(" · ${choice.accent.label}")
-                                    if (showFontSize && choice.pageTone != PageTone.MATCH_APP) append(" · ${choice.pageTone.label}")
-                                    if (showFontSize) append(" · ${choice.percent}%")
+                                    if (showFontSize) {
+                                        val matchesAppTheme = (choice.pageTone == PageTone.DARK && choice.theme.isDark(configuration)) ||
+                                            (choice.pageTone == PageTone.LIGHT && !choice.theme.isDark(configuration))
+                                        if (!matchesAppTheme) append(" · ${choice.pageTone.label}")
+                                        append(" · ${choice.percent}%")
+                                    }
                                 },
                                 Modifier.clearAndSetSemantics {},
                                 style = MaterialTheme.typography.labelMedium,
@@ -916,9 +933,8 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
         ) {
             for (theme in DisplayMode.entries) {
                 val active = theme == choice.theme
-                val preview = choice.copy(theme = theme, pageTone = PageTone.MATCH_APP)
+                val preview = choice.copy(theme = theme)
                 val swatchColors = preview.colors(configuration)
-                val pageTheme = preview.pageTheme(configuration)
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(shape)
                         .background(if (active) colors.surfaceContainerLowest else colors.surfaceContainerLow)
@@ -929,7 +945,7 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
                 ) {
                     Box(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                            .background(if (appThemeOnly) swatchColors.background else Color(pageTheme.backgroundColor))
+                            .background(swatchColors.background)
                             .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
                             .heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
@@ -939,7 +955,7 @@ private fun ThemePicker(choice: Appearance, appThemeOnly: Boolean, onSelect: (Di
                             Modifier.clearAndSetSemantics {},
                             fontFamily = FontFamily.Serif,
                             fontSize = 19.sp,
-                            color = if (appThemeOnly) swatchColors.onBackground else Color(pageTheme.contentColor),
+                            color = swatchColors.onBackground,
                         )
                         if (active) {
                             Box(
@@ -995,6 +1011,7 @@ private fun PageTonePicker(choice: Appearance, customFonts: List<CustomFont>, on
                             shape,
                         )
                         .selectable(active, role = Role.RadioButton, onClick = { onSelect(tone) })
+                        .semantics { contentDescription = "Page tone: ${tone.label}" }
                         .padding(5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

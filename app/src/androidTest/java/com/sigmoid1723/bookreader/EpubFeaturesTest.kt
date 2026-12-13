@@ -282,6 +282,7 @@ class EpubFeaturesTest {
                 tap("Appearance")
                 control(By.desc("Increase font size")).click()
                 tap("Dark")
+                findInAppearance(device, By.desc("Page tone: Dark")).click()
                 tap("Apply")
                 await("Reader did not apply font and theme") {
                     var applied = false
@@ -298,7 +299,7 @@ class EpubFeaturesTest {
             open(book).use { scene ->
                 visibleContent(scene, berthVisible(anchor))
             }
-            assertEquals(Appearance(125, DisplayMode.DARK), Appearance.load(app))
+            assertEquals(Appearance(125, DisplayMode.DARK, pageTone = PageTone.DARK), Appearance.load(app))
         } finally {
             original.save(app)
         }
@@ -593,7 +594,7 @@ class EpubFeaturesTest {
         return book
     }
 
-    @Test fun legacySepiaThemeBecomesSepiaAccentWithSystemDisplayMode() {
+    @Test fun legacySepiaThemeBecomesSepiaAccentWithLightDisplayMode() {
         val original = Appearance.load(app)
         try {
             Appearance.preferencesStore(app).edit()
@@ -602,7 +603,7 @@ class EpubFeaturesTest {
                 .remove(Appearance.ACCENT_KEY)
                 .commit()
             val migrated = Appearance.load(app)
-            assertEquals(DisplayMode.SYSTEM, migrated.theme)
+            assertEquals(DisplayMode.LIGHT, migrated.theme)
             assertEquals(Accent.SEPIA, migrated.accent)
             assertEquals(150, migrated.percent)
         } finally {
@@ -612,6 +613,7 @@ class EpubFeaturesTest {
 
     @Test fun systemDefaultFollowsAndroidNightModeInAnOpenBook() {
         val original = Appearance.load(app)
+        val systemAppearance = Appearance(theme = DisplayMode.SYSTEM)
         val previousMode = device.executeShellCommand("cmd uimode night").substringAfterLast(':').trim()
         fun setNightMode(mode: String, night: Int) {
             device.executeShellCommand("cmd uimode night $mode")
@@ -619,24 +621,28 @@ class EpubFeaturesTest {
                 (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == night
             }
         }
+        fun expectChrome(scene: ActivityScenario<ReaderActivity>, expectedChrome: Int) {
+            await("Open reader chrome did not follow Android night mode") {
+                var matched = false
+                scene.onActivity { reader ->
+                    val chrome = views(reader.window.decorView).filterIsInstance<ComposeView>()
+                        .filter { it.isShown }.mapNotNull { (it.background as? ColorDrawable)?.color }.toList()
+                    matched = chrome.count { it == expectedChrome } == 2
+                }
+                matched
+            }
+        }
         try {
-            Appearance().save(app)
+            systemAppearance.save(app)
             setNightMode("no", Configuration.UI_MODE_NIGHT_NO)
             open(fixture("harbour.epub")).use { scene ->
                 control(By.clazz(WebView::class.java))
-                lateinit var navigator: EpubNavigatorFragment
-                scene.onActivity { activity ->
-                    navigator = activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().single()
-                    assertEquals(Theme.LIGHT, navigator.settings.value.theme)
-                }
+                revealReaderControls(device)
+                expectChrome(scene, systemAppearance.colors(app.resources.configuration).readerBarSurface.toArgb())
                 setNightMode("yes", Configuration.UI_MODE_NIGHT_YES)
-                await("Open EPUB did not follow Android into dark mode") {
-                    navigator.settings.value.theme == Theme.DARK
-                }
+                expectChrome(scene, systemAppearance.colors(app.resources.configuration).readerBarSurface.toArgb())
                 setNightMode("no", Configuration.UI_MODE_NIGHT_NO)
-                await("Open EPUB did not follow Android back to light mode") {
-                    navigator.settings.value.theme == Theme.LIGHT
-                }
+                expectChrome(scene, systemAppearance.colors(app.resources.configuration).readerBarSurface.toArgb())
             }
         } finally {
             device.executeShellCommand("cmd uimode night $previousMode")
@@ -696,7 +702,7 @@ class EpubFeaturesTest {
                     val expected = dark.colors(reader.resources.configuration).readerBarSurface.toArgb()
                     assertTrue("Charcoal dark mode should tint both reader bars",
                         chrome.count { it == expected } == 2)
-                    assertEquals(Theme.DARK, navigator.settings.value.theme)
+                    assertEquals(Theme.LIGHT, navigator.settings.value.theme)
                     assertEquals(1.25, navigator.settings.value.fontSize, .001)
                 }
                 fun expectPassage() = await("The wharf passage went off screen") {

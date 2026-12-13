@@ -850,9 +850,10 @@ internal object LibraryBackup {
     private fun parsePreferences(obj: JSONObject): BackupPreferences {
         val appObj = obj.optJSONObject("appearance")
         val appearance = appObj?.let { a ->
+            val resolvedTheme = DisplayMode.entries.find { it.name == a.optNullableString("theme") } ?: DisplayMode.LIGHT
             Appearance(
                 percent = a.optInt("size", 100).coerceIn(75, 200),
-                theme = DisplayMode.entries.find { it.name == a.optNullableString("theme") } ?: DisplayMode.SYSTEM,
+                theme = resolvedTheme,
                 invertPdfColors = a.optBoolean("invertPdfColors", false),
                 textMode = ReadingMode.entries.find { it.name == a.optNullableString("textMode") } ?: ReadingMode.PAGED,
                 pdfMode = ReadingMode.entries.find { it.name == a.optNullableString("pdfMode") } ?: ReadingMode.CONTINUOUS,
@@ -864,7 +865,7 @@ internal object LibraryBackup {
                     ?: LineSpacing.DEFAULT,
                 pageMargins = PageMargins.entries.find { it.name == a.optNullableString("pageMargins") }
                     ?: PageMargins.STANDARD,
-                pageTone = PageTone.entries.find { it.name == a.optNullableString("pageTone") } ?: PageTone.MATCH_APP,
+                pageTone = PageTone.fromPreference(a.optNullableString("pageTone"), resolvedTheme),
             )
         }
         val highlightColor = appObj?.optNullableString("highlightColor")?.let { HighlightColor.fromName(it) }

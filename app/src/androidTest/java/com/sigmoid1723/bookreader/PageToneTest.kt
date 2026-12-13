@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.SystemClock
@@ -31,6 +32,38 @@ class PageToneTest {
     private val device = UiDevice.getInstance(instrumentation)
 
     @Test
+    @OptIn(ExperimentalReadiumApi::class)
+    fun freshInstallDefaultsToLightThemeAndLightPageTone() {
+        val original = Appearance.load(app)
+        val prefs = Appearance.preferencesStore(app)
+        val nightConfig = Configuration(app.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        }
+        try {
+            prefs.edit().clear().commit()
+            val fresh = Appearance.load(app)
+            assertEquals(DisplayMode.LIGHT, fresh.theme)
+            assertEquals(PageTone.LIGHT, fresh.pageTone)
+            assertFalse(fresh.theme.isDark(nightConfig))
+            assertEquals(Theme.LIGHT, fresh.pageTheme(nightConfig))
+
+            prefs.edit().putString("theme", "DARK").putString("page_tone", "MATCH_APP").commit()
+            assertEquals(PageTone.DARK, Appearance.load(app).pageTone)
+
+            prefs.edit().putString("theme", "LIGHT").putString("page_tone", "MATCH_APP").commit()
+            assertEquals(PageTone.LIGHT, Appearance.load(app).pageTone)
+
+            prefs.edit().putString("theme", "SYSTEM").putString("page_tone", "MATCH_APP").commit()
+            assertEquals(PageTone.LIGHT, Appearance.load(app).pageTone)
+
+            prefs.edit().putString("page_tone", "SEPIA").commit()
+            assertEquals(PageTone.SEPIA, Appearance.load(app).pageTone)
+        } finally {
+            original.save(app)
+        }
+    }
+
+    @Test
     fun sepiaPageToneAppliesAndPersistsIndependentlyOfAppThemeInBothModes() = withBook("epub", { file ->
         instrumentation.context.assets.open("harbour.epub").use { input ->
             file.outputStream().use { output -> input.copyTo(output) }
@@ -40,7 +73,7 @@ class PageToneTest {
             theme = DisplayMode.DARK,
             accent = Accent.TEAL,
             secondary = Accent.CRIMSON,
-            pageTone = PageTone.MATCH_APP,
+            pageTone = PageTone.DARK,
         )
         val expectedChrome = darkAppearance.colors(app.resources.configuration).readerBarSurface.toArgb()
 
@@ -52,10 +85,18 @@ class PageToneTest {
                 revealReaderControls(device)
                 assertChromeColor(reader, expectedChrome)
 
+                control(By.text("Appearance")).click()
+                control(By.text("Apply"))
+                for (tone in PageTone.entries) {
+                    findInAppearance(device, By.desc("Page tone: ${tone.label}"))
+                }
+                assertFalse(device.hasObject(By.text("Match app")))
+                control(By.text("Cancel")).click()
+
                 selectPageTone(device, PageTone.SEPIA)
                 assertPageBackground(reader, expectedRgb = "rgb(250, 244, 232)")
                 assertChromeColor(reader, expectedChrome)
-                await("Warm paper page tone did not persist independently") {
+                await("Warm page tone did not persist independently") {
                     val saved = Appearance.load(app)
                     saved.pageTone == PageTone.SEPIA &&
                         saved.theme == DisplayMode.DARK &&
@@ -65,10 +106,17 @@ class PageToneTest {
             }
             open(book).use { reader ->
                 assertPageBackground(reader, expectedRgb = "rgb(250, 244, 232)")
-                selectPageTone(device, PageTone.MATCH_APP)
+                selectPageTone(device, PageTone.LIGHT)
+                assertPageBackground(reader, expectedRgb = "rgb(255, 255, 255)")
+                assertChromeColor(reader, expectedChrome)
+                await("Light page tone did not persist independently") {
+                    val saved = Appearance.load(app)
+                    saved.pageTone == PageTone.LIGHT && saved.theme == DisplayMode.DARK
+                }
+                selectPageTone(device, PageTone.DARK)
                 assertPageBackground(reader, expectedRgb = "rgb(0, 0, 0)")
-                await("Match app page tone did not restore") {
-                    Appearance.load(app).pageTone == PageTone.MATCH_APP
+                await("Dark page tone did not restore") {
+                    Appearance.load(app).pageTone == PageTone.DARK
                 }
             }
         }
@@ -164,7 +212,7 @@ class PageToneTest {
                 Appearance(
                     textMode = mode,
                     theme = DisplayMode.LIGHT,
-                    pageTone = PageTone.MATCH_APP,
+                    pageTone = PageTone.LIGHT,
                     secondary = Accent.CRIMSON,
                 ).save(app)
                 prefs.edit().remove(book.id).apply()
@@ -258,7 +306,7 @@ class PageToneTest {
             return boxes.some(el => shown(el.getBoundingClientRect()));
         })()"""
         val visible = AtomicBoolean()
-        await("Speech highlight was not visible after Warm paper switch") {
+        await("Speech highlight was not visible after Warm switch") {
             reader.onActivity { activity ->
                 activity.findViewById<ViewGroup>(android.R.id.content).descendants
                     .filterIsInstance<WebView>()

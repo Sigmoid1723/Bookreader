@@ -191,7 +191,7 @@ class LibraryBackupTest {
                 font = ReadingFont.DEFAULT,
                 lineSpacing = LineSpacing.DEFAULT,
                 pageMargins = PageMargins.STANDARD,
-                pageTone = PageTone.MATCH_APP,
+                pageTone = PageTone.LIGHT,
             ).save(app)
             HighlightColor.savePreferred(app, HighlightColor.YELLOW)
             libraryPrefs.edit().putString("sort", LibrarySort.LAST_READ.name).apply()
