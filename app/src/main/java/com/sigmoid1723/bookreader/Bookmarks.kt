@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -17,14 +18,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,35 +103,43 @@ internal fun BookmarksDialog(
         Surface(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 .heightIn(max = maxHeight).widthIn(max = 440.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = colors.surfaceContainerLow,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-            shadowElevation = 12.dp,
+            border = BorderStroke(
+                1.dp,
+                LocalAccent.current.lightBrand.copy(alpha = if (LocalDarkAppearance.current) 0.28f else 0.42f),
+            ),
+            shadowElevation = 14.dp,
         ) {
             Column {
                 val accent = LocalAccent.current
+                val secondary = LocalSecondaryAccent.current
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth()
+                        .background(accent.darkBrand)
+                        .readerScenery(accent.darkBrand, strength = 0.22f, placement = ScenePlacement.Header)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         if (supportsHighlights) "Bookmarks & notes" else "Bookmarks",
                         Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.onSurface,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    ReaderSky(Modifier.size(20.dp))
                     if (canExport) {
                         OutlinedButton(
                             onClick = onExport,
-                            modifier = Modifier.heightIn(min = 36.dp),
+                            modifier = Modifier.heightIn(min = 34.dp),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = 0.36f)),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.surfaceContainer,
-                                contentColor = colors.onSurface,
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         ) {
@@ -134,8 +147,9 @@ internal fun BookmarksDialog(
                         }
                     }
                 }
+                HorizontalDivider(color = accent.lightBrand.copy(alpha = 0.28f))
                 if (supportsHighlights) {
-                    Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
                         SegmentedTabs(
                             items = listOf(
                                 SegmentedTabItem("Bookmarks", bookmarks.size.takeIf { it > 0 }),
@@ -239,15 +253,15 @@ internal fun BookmarksDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        FilterChip(
+                                        HighlightFilterPill(
+                                            label = "All (${highlights.size})",
                                             selected = !notesOnly,
                                             onClick = { notesOnly = false },
-                                            label = { Text("All (${highlights.size})") },
                                         )
-                                        FilterChip(
+                                        HighlightFilterPill(
+                                            label = "With notes ($noteCount)",
                                             selected = notesOnly,
                                             onClick = { notesOnly = true },
-                                            label = { Text("With notes ($noteCount)") },
                                         )
                                     }
                                 }
@@ -258,12 +272,29 @@ internal fun BookmarksDialog(
                                         color = colors.surfaceContainer,
                                         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
                                     ) {
-                                        Text(
-                                            "No highlights yet. Touch and hold text on a page, then choose Highlight.",
-                                            Modifier.padding(16.dp),
-                                            color = colors.onSurfaceVariant,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
+                                        Column(
+                                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            AnimatedHighlightIllustration(
+                                                accent = accent,
+                                                secondary = secondary,
+                                                modifier = Modifier.size(width = 104.dp, height = 64.dp),
+                                            )
+                                            Text(
+                                                "No highlights yet.",
+                                                color = colors.onSurface,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Text(
+                                                "Touch and hold text on a page, then choose Highlight.",
+                                                color = colors.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
                                     }
                                 } else {
                                     LazyColumn(
@@ -317,6 +348,41 @@ internal fun BookmarksDialog(
 }
 
 @Composable
+private fun HighlightFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = LocalAccent.current
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.tactileScale(interaction, 0.96f)
+            .semantics { this.selected = selected },
+        shape = shape,
+        color = if (selected) accent.darkBrand else colors.surfaceContainer,
+        contentColor = if (selected) Color.White else colors.onSurfaceVariant,
+        border = BorderStroke(
+            1.dp,
+            if (selected) accent.lightBrand.copy(alpha = 0.42f) else colors.outlineVariant,
+        ),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun HighlightListCard(
     highlight: Highlight,
     onOpen: () -> Unit,
@@ -324,74 +390,93 @@ private fun HighlightListCard(
     onDelete: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val dark = LocalDarkAppearance.current
     val color = HighlightColor.fromName(highlight.color)
+    val ink = color.inkColor(dark)
     val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(shape)
-            .background(colors.surfaceContainer)
-            .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), shape),
-    ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(color.swatch))
-        Column(Modifier.weight(1f)) {
-            Column(
-                Modifier.fillMaxWidth().clickable(onClick = onOpen)
-                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (highlight.chapter.isNotBlank()) {
-                    Text(
-                        highlight.chapter,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    highlight.quote,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif),
-                    color = colors.onSurface,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (highlight.note.isNotBlank()) {
-                    Box(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                            .background(colors.surfaceContainerHigh)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                    ) {
+    val hasNote = highlight.note.isNotBlank()
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(shape)
+                .background(colors.surfaceContainer)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), shape),
+        ) {
+            Box(Modifier.width(3.5.dp).fillMaxHeight().background(ink))
+            Column(Modifier.weight(1f)) {
+                Column(
+                    Modifier.fillMaxWidth().clickable(onClick = onOpen)
+                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (highlight.chapter.isNotBlank()) {
                         Text(
-                            highlight.note,
-                            style = MaterialTheme.typography.bodySmall,
+                            highlight.chapter,
+                            style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
-                            maxLines = 4,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Text(
+                        highlight.quote,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif),
+                        color = colors.onSurface,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (hasNote) {
+                        val noteShape = RoundedCornerShape(8.dp)
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(noteShape)
+                                .background(colors.surfaceContainerLow)
+                                .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), noteShape),
+                        ) {
+                            Box(Modifier.width(2.dp).fillMaxHeight().background(ink.copy(alpha = 0.8f)))
+                            Text(
+                                highlight.note,
+                                Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.semantics {
+                            contentDescription = "Edit highlight for ${highlight.quote.take(40)}"
+                        },
+                    ) { Text(if (hasNote) "Edit" else "Add note", style = MaterialTheme.typography.labelLarge) }
+                    TextButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.semantics {
+                            contentDescription = "Remove highlight for ${highlight.quote.take(40)}"
+                        },
+                    ) { Text("Remove", style = MaterialTheme.typography.labelLarge) }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = onEdit,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.semantics {
-                        contentDescription = "Edit highlight for ${highlight.quote.take(40)}"
-                    },
-                ) { Text(if (highlight.note.isBlank()) "Add note" else "Edit", style = MaterialTheme.typography.labelLarge) }
-                TextButton(
-                    onClick = onDelete,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.semantics {
-                        contentDescription = "Remove highlight for ${highlight.quote.take(40)}"
-                    },
-                ) { Text("Remove", style = MaterialTheme.typography.labelLarge) }
-            }
+        }
+        if (hasNote) {
+            Box(
+                Modifier.align(Alignment.TopEnd)
+                    .offset(x = (-1).dp, y = (-2.5).dp)
+                    .size(6.dp)
+                    .graphicsLayer { rotationZ = 45f }
+                    .background(ink, RoundedCornerShape(1.dp))
+                    .border(1.dp, colors.surfaceContainerLow, RoundedCornerShape(1.dp)),
+            )
         }
     }
 }

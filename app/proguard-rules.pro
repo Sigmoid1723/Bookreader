@@ -12,6 +12,7 @@
 # Keep Readium publication/navigator reflection, Parcelables, and JS bridge classes
 -keep class org.readium.r2.navigator.** { *; }
 -keep class org.readium.r2.shared.publication.** { *; }
+-keep class com.sigmoid1723.bookreader.EditorialHighlightStyle { *; }
 
 # Keep PDFBox / BouncyCastle classes referenced reflectively
 -keep class org.bouncycastle.jce.provider.BouncyCastleProvider { *; }

@@ -226,16 +226,23 @@
         const boxes = document.createDocumentFragment();
         for (const item of list) {
             const rects = page.tools.highlightRects(item, bodyIndex);
-            for (const rect of rects) {
+            for (let i = 0; i < rects.length; i++) {
+                const rect = rects[i];
                 const box = document.createElement("div");
+                box.className = "br-hl"
+                    + (i === 0 ? " br-hl-start" : "")
+                    + (i === rects.length - 1 ? " br-hl-end" : "")
+                    + (item.hasNote ? " br-hl-note" : "");
                 Object.assign(box.style, {
                     left: rect.left * scale + "px",
                     top: rect.top * scale + "px",
                     width: rect.width * scale + "px",
                     height: rect.height * scale + "px",
-                    background: item.color,
-                    borderBottom: item.hasNote ? "2px solid " + item.borderColor : "",
                 });
+                box.style.setProperty("--br-ink", item.inkColor);
+                box.style.setProperty("--br-line", item.lineColor);
+                box.style.setProperty("--br-cap", item.capColor);
+                box.style.setProperty("--br-page", item.pageColor);
                 boxes.append(box);
                 page.highlightHits.push({
                     id: item.id,
@@ -496,7 +503,7 @@
         const searchHighlight = highlight.cloneNode();
         searchHighlight.className = "search-match";
         searchHighlight.style.setProperty("--speech-color", "rgba(255,179,0,.53)");
-        page.section.append(frame, userHighlightsLayer, highlight, searchHighlight);
+        page.section.append(frame, highlight, searchHighlight, userHighlightsLayer);
         Object.assign(page, {userHighlightsLayer, highlight, searchHighlight});
     }
 

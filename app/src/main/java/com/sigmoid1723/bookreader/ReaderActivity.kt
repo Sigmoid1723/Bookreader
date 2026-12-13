@@ -24,8 +24,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import android.graphics.Paint
+import android.graphics.Path
 import androidx.lifecycle.repeatOnLifecycle
 import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.html.HtmlDecorationTemplates
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -167,11 +169,27 @@ class ReaderActivity : FragmentActivity() {
     private var pdfSelectionJob: Job? = null
     private val pdfSelectionPaint = Paint()
     private var pdfHighlightsByPage: Map<Int, List<PdfHighlightGeometry>> = emptyMap()
-    private val pdfUserHighlightPaint = Paint()
-    private val pdfNoteUnderlinePaint = Paint().apply {
+    private val pdfHighlightLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        isAntiAlias = true
+        strokeCap = Paint.Cap.ROUND
     }
+    private val pdfHighlightCapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pdfHighlightSpinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pdfNoteSignetFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val pdfNoteSignetStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val pdfHighlightPath = Path()
+    private val pdfHighlightRect = RectF()
     private lateinit var root: FrameLayout
     private lateinit var header: ComposeView
     private lateinit var footer: ComposeView
@@ -491,29 +509,6 @@ class ReaderActivity : FragmentActivity() {
                 .defaultPage((selected.locator?.toIntOrNull() ?: 1) - 1)
                 .nightMode(appearance.invertPdfColors)
                 .onDrawAll { canvas, width, height, index ->
-                    pdfHighlightsByPage[index + 1]?.let { pageHighlights ->
-                        val offset = viewer.highlightOffset(index)
-                        val fillAlpha = if (appearance.invertPdfColors) 108 else 96
-                        pdfNoteUnderlinePaint.strokeWidth = 2f * resources.displayMetrics.density
-                        for (geo in pageHighlights) {
-                            val color = HighlightColor.fromName(geo.highlight.color)
-                            pdfUserHighlightPaint.color = ColorUtils.setAlphaComponent(color.tintColor, fillAlpha)
-                            val hasNote = geo.highlight.note.isNotBlank()
-                            if (hasNote) {
-                                pdfNoteUnderlinePaint.color = ColorUtils.setAlphaComponent(color.tintColor, 225)
-                            }
-                            for (rect in geo.rects) {
-                                val left = offset.x + rect.left * width
-                                val top = offset.y + rect.top * height
-                                val right = offset.x + rect.right * width
-                                val bottom = offset.y + rect.bottom * height
-                                canvas.drawRect(left, top, right, bottom, pdfUserHighlightPaint)
-                                if (hasNote) {
-                                    canvas.drawLine(left, bottom, right, bottom, pdfNoteUnderlinePaint)
-                                }
-                            }
-                        }
-                    }
                     if (index + 1 == searchMatch?.pdfMatch?.page) {
                         val offset = viewer.highlightOffset(index)
                         for (rect in pdfMatchRects) canvas.drawRect(
@@ -527,6 +522,77 @@ class ReaderActivity : FragmentActivity() {
                             offset.x + rect.left * width, offset.y + rect.top * height,
                             offset.x + rect.right * width, offset.y + rect.bottom * height, highlightPaint,
                         )
+                    }
+                    pdfHighlightsByPage[index + 1]?.let { pageHighlights ->
+                        val offset = viewer.highlightOffset(index)
+                        val darkPage = appearance.invertPdfColors
+                        val pageBg = if (darkPage) Color.rgb(18, 18, 18) else Color.WHITE
+                        val density = resources.displayMetrics.density
+                        val padX = 2f * density
+                        val padY = 1f * density
+                        val baseRadius = 4f * density
+                        val signetHalf = 3.2f * density
+                        pdfHighlightLinePaint.strokeWidth = 1.15f * density
+                        pdfHighlightCapPaint.strokeWidth = 1.5f * density
+                        pdfHighlightSpinePaint.strokeWidth = 2.5f * density
+                        pdfNoteSignetStrokePaint.strokeWidth = 1f * density
+                        pdfNoteSignetStrokePaint.color = pageBg
+                        for (geo in pageHighlights) {
+                            val color = HighlightColor.fromName(geo.highlight.color)
+                            val inkArgb = color.inkArgb(darkPage)
+                            pdfHighlightLinePaint.color = color.lineArgb(darkPage)
+                            pdfHighlightCapPaint.color = color.capArgb(darkPage)
+                            pdfHighlightSpinePaint.color = inkArgb
+                            pdfNoteSignetFillPaint.color = inkArgb
+                            val hasNote = geo.highlight.note.isNotBlank()
+                            val lastIdx = geo.rects.lastIndex
+                            for (i in geo.rects.indices) {
+                                val rect = geo.rects[i]
+                                val l = offset.x + rect.left * width - padX
+                                val t = offset.y + rect.top * height - padY
+                                val ri = offset.x + rect.right * width + padX
+                                val b = offset.y + rect.bottom * height + padY
+                                val isStart = i == 0
+                                val isEnd = i == lastIdx
+                                val cr = minOf(baseRadius, (b - t) * 0.45f, (ri - l) * 0.45f)
+                                val topStart = if (isStart) l + cr else l
+                                val topEnd = if (isEnd) ri - cr else ri
+                                if (topEnd > topStart) {
+                                    canvas.drawLine(topStart, t, topEnd, t, pdfHighlightLinePaint)
+                                    canvas.drawLine(topStart, b, topEnd, b, pdfHighlightLinePaint)
+                                }
+                                if (isStart) {
+                                    pdfHighlightPath.reset()
+                                    pdfHighlightPath.moveTo(l + cr, t)
+                                    pdfHighlightRect.set(l, t, l + 2f * cr, t + 2f * cr)
+                                    pdfHighlightPath.arcTo(pdfHighlightRect, -90f, -90f, false)
+                                    pdfHighlightPath.lineTo(l, b - cr)
+                                    pdfHighlightRect.set(l, b - 2f * cr, l + 2f * cr, b)
+                                    pdfHighlightPath.arcTo(pdfHighlightRect, 180f, -90f, false)
+                                    canvas.drawPath(pdfHighlightPath, pdfHighlightSpinePaint)
+                                }
+                                if (isEnd) {
+                                    pdfHighlightPath.reset()
+                                    pdfHighlightPath.moveTo(ri - cr, t)
+                                    pdfHighlightRect.set(ri - 2f * cr, t, ri, t + 2f * cr)
+                                    pdfHighlightPath.arcTo(pdfHighlightRect, -90f, 90f, false)
+                                    pdfHighlightPath.lineTo(ri, b - cr)
+                                    pdfHighlightRect.set(ri - 2f * cr, b - 2f * cr, ri, b)
+                                    pdfHighlightPath.arcTo(pdfHighlightRect, 0f, 90f, false)
+                                    canvas.drawPath(pdfHighlightPath, pdfHighlightCapPaint)
+                                    if (hasNote) {
+                                        pdfHighlightPath.reset()
+                                        pdfHighlightPath.moveTo(ri, t - signetHalf)
+                                        pdfHighlightPath.lineTo(ri + signetHalf, t)
+                                        pdfHighlightPath.lineTo(ri, t + signetHalf)
+                                        pdfHighlightPath.lineTo(ri - signetHalf, t)
+                                        pdfHighlightPath.close()
+                                        canvas.drawPath(pdfHighlightPath, pdfNoteSignetFillPaint)
+                                        canvas.drawPath(pdfHighlightPath, pdfNoteSignetStrokePaint)
+                                    }
+                                }
+                            }
+                        }
                     }
                     pdfSelection?.takeIf { it.page == index + 1 }?.let { activeSelection ->
                         val offset = viewer.highlightOffset(index)
@@ -658,7 +724,12 @@ class ReaderActivity : FragmentActivity() {
             val navigatorInitial = if (exactAnchor == null) initial else exactAnchor.copy(
                 locations = Locator.Locations(progression = exactAnchor.locations.progression), text = Locator.Text(),
             )
-            val navigatorConfig = EpubNavigatorFragment.Configuration(shouldApplyInsetsPadding = false)
+            val navigatorConfig = EpubNavigatorFragment.Configuration(
+                shouldApplyInsetsPadding = false,
+                decorationTemplates = HtmlDecorationTemplates.defaultTemplates().apply {
+                    set(EditorialHighlightStyle::class, editorialHighlightTemplate())
+                },
+            )
             val customFont = appearance.activeCustomFont(this)
             val font = appearance.font
             if (!fixedLayout) {
@@ -1265,8 +1336,7 @@ class ReaderActivity : FragmentActivity() {
         if (fixed) return
         epubScroll?.setAppearance(appearance)
         if (bookHighlights.isNotEmpty()) {
-            val darkPage = appearance.pageTheme(resources.configuration, fixedLayout = false) == Theme.DARK
-            epubScroll?.setHighlights(bookHighlights, darkPage)
+            lifecycleScope.launch { syncHighlightDecorations(bookHighlights) }
         }
         val navigator = epub ?: return
         val preferences = appearance.preferences(resources.configuration, customFont = appearance.activeCustomFont(this))
@@ -1532,8 +1602,9 @@ class ReaderActivity : FragmentActivity() {
 
     private suspend fun syncHighlightDecorations(highlights: List<Highlight>) {
         val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
-        val darkPage = appearance.pageTheme(resources.configuration, fixed) == Theme.DARK
-        epubScroll?.setHighlights(highlights, darkPage)
+        val pageTheme = appearance.pageTheme(resources.configuration, fixed)
+        val darkPage = pageTheme == Theme.DARK
+        epubScroll?.setHighlights(highlights, pageTheme)
         epub?.applyDecorations(
             highlights.mapNotNull { item ->
                 runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull()?.let { loc ->
@@ -1541,7 +1612,13 @@ class ReaderActivity : FragmentActivity() {
                     Decoration(
                         id = "highlight-${item.id}",
                         locator = loc,
-                        style = Decoration.Style.Highlight(color.tintColor),
+                        style = EditorialHighlightStyle(
+                            ink = color.inkArgb(darkPage),
+                            line = color.lineArgb(darkPage),
+                            cap = color.capArgb(darkPage),
+                            pageBackground = pageTheme.backgroundColor,
+                            hasNote = item.note.isNotBlank(),
+                        ),
                         extras = mapOf("highlightId" to item.id),
                     )
                 }

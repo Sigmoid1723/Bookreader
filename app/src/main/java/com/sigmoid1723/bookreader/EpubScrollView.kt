@@ -74,7 +74,42 @@ internal class EpubScrollView(
             .fixed section + section { margin-top: 8px; }
             iframe { position: absolute; top: 0; left: 0; transform-origin: top left; border: 0; }
             .user-highlights, .speech, .search-match { position: absolute; inset: 0; pointer-events: none; }
-            .user-highlights > div { position: absolute; border-radius: 2px; box-sizing: border-box; }
+            .user-highlights > div {
+                position: absolute;
+                box-sizing: content-box;
+                background: transparent;
+                padding: 0 2px;
+                margin: -1px 0 0 -2px;
+                border: 0 solid var(--br-line);
+                border-top-width: 1px;
+                border-bottom-width: 1px;
+                border-radius: 0;
+            }
+            .user-highlights > div.br-hl-start {
+                border-left: 2.5px solid var(--br-ink);
+                margin-left: -4.5px;
+                border-top-left-radius: 4px;
+                border-bottom-left-radius: 4px;
+            }
+            .user-highlights > div.br-hl-end {
+                border-right: 1.5px solid var(--br-cap);
+                border-top-right-radius: 4px;
+                border-bottom-right-radius: 4px;
+            }
+            .user-highlights > div.br-hl-note.br-hl-end::after {
+                content: "";
+                position: absolute;
+                top: -3px;
+                right: -3px;
+                width: 6px;
+                height: 6px;
+                background: var(--br-ink);
+                border: 1px solid var(--br-page);
+                border-radius: 1px;
+                transform: rotate(45deg);
+                box-sizing: border-box;
+                pointer-events: none;
+            }
             .speech > div, .search-match > div { position: absolute; background: var(--speech-color); }
         </style>
         <script defer src="/speech.js"></script><script defer src="/reader.js"></script>
@@ -141,7 +176,9 @@ internal class EpubScrollView(
         send("search", value)
     }
 
-    fun setHighlights(highlights: List<Highlight>, darkPage: Boolean) {
+    fun setHighlights(highlights: List<Highlight>, pageTheme: Theme) {
+        val darkPage = pageTheme == Theme.DARK
+        val pageColor = "#%06x".format(pageTheme.backgroundColor and 0xffffff)
         val array = JSONArray()
         for (item in highlights) {
             val loc = runCatching { Locator.fromJSON(JSONObject(item.locator)) }.getOrNull() ?: continue
@@ -159,8 +196,10 @@ internal class EpubScrollView(
                 .put("quote", loc.text.highlight ?: item.quote)
                 .put("before", loc.text.before.orEmpty())
                 .put("after", loc.text.after.orEmpty())
-                .put("color", color.scrollFillCss(darkPage))
-                .put("borderColor", color.scrollNoteBorderCss())
+                .put("inkColor", color.inkCss(darkPage))
+                .put("lineColor", color.lineCss(darkPage))
+                .put("capColor", color.capCss(darkPage))
+                .put("pageColor", pageColor)
                 .put("hasNote", item.note.isNotBlank())
             array.put(entry)
         }

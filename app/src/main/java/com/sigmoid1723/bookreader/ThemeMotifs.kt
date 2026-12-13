@@ -471,6 +471,107 @@ internal fun AnimatedBookmarkIllustration(
 }
 
 /**
+ * Clean flat-vector open-book silhouette featuring an editorial keyline highlight frame
+ * with a left accent spine and breathing foil diamond note signet. Zero gradients.
+ */
+@Composable
+internal fun AnimatedHighlightIllustration(
+    accent: Accent,
+    secondary: Accent,
+    modifier: Modifier = Modifier,
+) {
+    val breath by rememberBreathPhase(3_400)
+    val mood = accent.mood()
+    val spineColor = lerp(accent.lightBrand, secondary.lightBrand, 0.35f)
+    val foil = mood.shimmerFoil
+
+    Canvas(modifier.clipToBounds()) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Clean concentric precision ring behind the sheet
+        drawCircle(
+            color = spineColor.copy(alpha = 0.14f + 0.08f * breath),
+            radius = minOf(w, h) * 0.44f,
+            center = Offset(w * 0.5f, h * 0.50f),
+            style = Stroke(1f),
+        )
+
+        val pageRectTopLeft = Offset(w * 0.22f, h * 0.18f)
+        val pageSize = Size(w * 0.56f, h * 0.64f)
+        drawRoundRect(
+            color = accent.lightBrand.copy(alpha = 0.12f),
+            topLeft = pageRectTopLeft,
+            size = pageSize,
+            cornerRadius = CornerRadius(6f, 6f),
+        )
+        drawRoundRect(
+            color = accent.lightBrand.copy(alpha = 0.50f),
+            topLeft = pageRectTopLeft,
+            size = pageSize,
+            cornerRadius = CornerRadius(6f, 6f),
+            style = Stroke(1.6f),
+        )
+
+        // Neutral page lines above and below the framed passage
+        val lineXStart = w * 0.30f
+        val lineXEnd = w * 0.70f
+        for (yFrac in floatArrayOf(0.32f, 0.69f)) {
+            drawLine(
+                color = accent.lightBrand.copy(alpha = 0.28f),
+                start = Offset(lineXStart, h * yFrac),
+                end = Offset(if (yFrac > 0.5f) w * 0.58f else lineXEnd, h * yFrac),
+                strokeWidth = 1.8f,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        // Framed editorial highlight passage with bold left spine
+        val frameLeft = w * 0.28f
+        val frameTop = h * 0.42f
+        val frameWidth = w * 0.44f
+        val frameHeight = h * 0.17f
+        val frameRight = frameLeft + frameWidth
+        drawRoundRect(
+            color = spineColor.copy(alpha = 0.48f + 0.18f * breath),
+            topLeft = Offset(frameLeft, frameTop),
+            size = Size(frameWidth, frameHeight),
+            cornerRadius = CornerRadius(4f, 4f),
+            style = Stroke(1.2f),
+        )
+        drawLine(
+            color = spineColor,
+            start = Offset(frameLeft, frameTop + 1.5f),
+            end = Offset(frameLeft, frameTop + frameHeight - 1.5f),
+            strokeWidth = 3f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = accent.lightBrand.copy(alpha = 0.46f),
+            start = Offset(frameLeft + 7f, frameTop + frameHeight / 2f),
+            end = Offset(frameRight - 7f, frameTop + frameHeight / 2f),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round,
+        )
+
+        // Breathing diamond note signet at top-right corner of the frame
+        val signetHalf = (3.4f + 0.8f * breath)
+        val cx = frameRight
+        val cy = frameTop
+        val diamond = Path().apply {
+            moveTo(cx, cy - signetHalf)
+            lineTo(cx + signetHalf, cy)
+            lineTo(cx, cy + signetHalf)
+            lineTo(cx - signetHalf, cy)
+            close()
+        }
+        drawPath(diamond, foil)
+        drawPath(diamond, accent.darkBrand, style = Stroke(1f, join = StrokeJoin.Round))
+    }
+}
+
+/**
  * Live 3-bar audio equalizer wave for Read Aloud playback indicators.
  */
 @Composable

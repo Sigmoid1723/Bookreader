@@ -5,10 +5,13 @@ import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Parcel
+import android.os.Parcelable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -24,11 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +51,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
+import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.html.HtmlDecorationTemplate
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 
@@ -53,20 +60,77 @@ internal enum class HighlightColor(
     val label: String,
     val swatch: Color,
     val tintColor: Int,
+    private val lightInkArgb: Int,
+    private val darkInkArgb: Int,
 ) {
-    YELLOW("Yellow", Color(0xFFF2C94C), AndroidColor.rgb(245, 200, 56)),
-    GREEN("Green", Color(0xFF52C47A), AndroidColor.rgb(76, 190, 114)),
-    BLUE("Blue", Color(0xFF5B9CF6), AndroidColor.rgb(86, 152, 246)),
-    PINK("Pink", Color(0xFFEC729C), AndroidColor.rgb(236, 108, 152)),
-    PURPLE("Purple", Color(0xFFA678F0), AndroidColor.rgb(164, 116, 240));
+    YELLOW(
+        "Yellow",
+        Color(0xFFF2C94C),
+        AndroidColor.rgb(245, 200, 56),
+        AndroidColor.rgb(196, 139, 14),
+        AndroidColor.rgb(242, 201, 76),
+    ),
+    GREEN(
+        "Green",
+        Color(0xFF52C47A),
+        AndroidColor.rgb(76, 190, 114),
+        AndroidColor.rgb(38, 143, 78),
+        AndroidColor.rgb(92, 209, 134),
+    ),
+    BLUE(
+        "Blue",
+        Color(0xFF5B9CF6),
+        AndroidColor.rgb(86, 152, 246),
+        AndroidColor.rgb(44, 111, 212),
+        AndroidColor.rgb(107, 169, 255),
+    ),
+    PINK(
+        "Pink",
+        Color(0xFFEC729C),
+        AndroidColor.rgb(236, 108, 152),
+        AndroidColor.rgb(199, 66, 115),
+        AndroidColor.rgb(243, 131, 171),
+    ),
+    PURPLE(
+        "Purple",
+        Color(0xFFA678F0),
+        AndroidColor.rgb(164, 116, 240),
+        AndroidColor.rgb(121, 74, 214),
+        AndroidColor.rgb(181, 141, 247),
+    );
 
-    fun scrollFillCss(darkPage: Boolean): String {
-        val alpha = if (darkPage) 0.34f else 0.36f
-        return "rgba(${AndroidColor.red(tintColor)}, ${AndroidColor.green(tintColor)}, ${AndroidColor.blue(tintColor)}, $alpha)"
+    fun inkColor(dark: Boolean): Color = Color(inkArgb(dark))
+
+    fun inkArgb(darkPage: Boolean): Int = if (darkPage) darkInkArgb else lightInkArgb
+
+    fun lineArgb(darkPage: Boolean): Int {
+        val base = inkArgb(darkPage)
+        val alpha = if (darkPage) 142 else 118
+        return AndroidColor.argb(alpha, AndroidColor.red(base), AndroidColor.green(base), AndroidColor.blue(base))
     }
 
-    fun scrollNoteBorderCss(): String =
-        "rgba(${AndroidColor.red(tintColor)}, ${AndroidColor.green(tintColor)}, ${AndroidColor.blue(tintColor)}, 0.9)"
+    fun capArgb(darkPage: Boolean): Int {
+        val base = inkArgb(darkPage)
+        val alpha = if (darkPage) 218 else 198
+        return AndroidColor.argb(alpha, AndroidColor.red(base), AndroidColor.green(base), AndroidColor.blue(base))
+    }
+
+    fun inkCss(darkPage: Boolean): String {
+        val base = inkArgb(darkPage)
+        return "rgb(${AndroidColor.red(base)}, ${AndroidColor.green(base)}, ${AndroidColor.blue(base)})"
+    }
+
+    fun lineCss(darkPage: Boolean): String {
+        val base = inkArgb(darkPage)
+        val alpha = if (darkPage) 0.56f else 0.46f
+        return "rgba(${AndroidColor.red(base)}, ${AndroidColor.green(base)}, ${AndroidColor.blue(base)}, $alpha)"
+    }
+
+    fun capCss(darkPage: Boolean): String {
+        val base = inkArgb(darkPage)
+        val alpha = if (darkPage) 0.86f else 0.78f
+        return "rgba(${AndroidColor.red(base)}, ${AndroidColor.green(base)}, ${AndroidColor.blue(base)}, $alpha)"
+    }
 
     companion object {
         private const val PREF_KEY = "highlight_color"
@@ -82,6 +146,121 @@ internal enum class HighlightColor(
         }
     }
 }
+
+internal data class EditorialHighlightStyle(
+    val ink: Int,
+    val line: Int,
+    val cap: Int,
+    val pageBackground: Int,
+    val hasNote: Boolean,
+) : Decoration.Style {
+    override fun writeToParcel(parcel: Parcel, flags: Int) {
+        parcel.writeInt(ink)
+        parcel.writeInt(line)
+        parcel.writeInt(cap)
+        parcel.writeInt(pageBackground)
+        parcel.writeInt(if (hasNote) 1 else 0)
+    }
+
+    override fun describeContents(): Int = 0
+
+    companion object CREATOR : Parcelable.Creator<EditorialHighlightStyle> {
+        override fun createFromParcel(parcel: Parcel): EditorialHighlightStyle = EditorialHighlightStyle(
+            ink = parcel.readInt(),
+            line = parcel.readInt(),
+            cap = parcel.readInt(),
+            pageBackground = parcel.readInt(),
+            hasNote = parcel.readInt() != 0,
+        )
+
+        override fun newArray(size: Int): Array<EditorialHighlightStyle?> = arrayOfNulls(size)
+    }
+}
+
+private fun argbToCssRgba(argb: Int): String {
+    val r = AndroidColor.red(argb)
+    val g = AndroidColor.green(argb)
+    val b = AndroidColor.blue(argb)
+    val a = AndroidColor.alpha(argb) / 255f
+    return if (a >= 0.999f) "rgb($r, $g, $b)" else String.format(Locale.US, "rgba(%d, %d, %d, %.3f)", r, g, b, a)
+}
+
+internal fun editorialHighlightTemplate(): HtmlDecorationTemplate = HtmlDecorationTemplate(
+    layout = HtmlDecorationTemplate.Layout.BOXES,
+    width = HtmlDecorationTemplate.Width.WRAP,
+    element = { decoration ->
+        val style = decoration.style as? EditorialHighlightStyle
+        val noteClass = if (style?.hasNote == true) " br-hl-note" else ""
+        val cssVars = if (style != null) {
+            "--br-ink:${argbToCssRgba(style.ink)};" +
+                "--br-line:${argbToCssRgba(style.line)};" +
+                "--br-cap:${argbToCssRgba(style.cap)};" +
+                "--br-page:${argbToCssRgba(style.pageBackground)};"
+        } else {
+            ""
+        }
+        "<div class=\"br-hl$noteClass\" style=\"$cssVars\"></div>"
+    },
+    stylesheet = """
+        .br-hl {
+            box-sizing: content-box !important;
+            background: transparent !important;
+            padding: 0 2px !important;
+            margin: -1px 0 0 -2px !important;
+            border: 0 solid var(--br-line) !important;
+            border-top-width: 1px !important;
+            border-bottom-width: 1px !important;
+            border-radius: 0 !important;
+        }
+        .br-hl:first-child {
+            border-left: 2.5px solid var(--br-ink) !important;
+            margin-left: -4.5px !important;
+            border-top-left-radius: 4px !important;
+            border-bottom-left-radius: 4px !important;
+        }
+        .br-hl:last-child {
+            border-right: 1.5px solid var(--br-cap) !important;
+            border-top-right-radius: 4px !important;
+            border-bottom-right-radius: 4px !important;
+        }
+        .br-hl.br-hl-note:last-child::after {
+            content: "";
+            position: absolute;
+            top: -3px;
+            right: -3px;
+            width: 6px;
+            height: 6px;
+            background: var(--br-ink);
+            border: 1px solid var(--br-page);
+            border-radius: 1px;
+            transform: rotate(45deg);
+            box-sizing: border-box;
+            pointer-events: none;
+        }
+        [data-writing-mode^="vertical"].br-hl {
+            padding: 2px 0 !important;
+            margin: -2px 0 0 -1px !important;
+            border-top-width: 0 !important;
+            border-bottom-width: 0 !important;
+            border-left-width: 1px !important;
+            border-right-width: 1px !important;
+        }
+        [data-writing-mode^="vertical"].br-hl:first-child {
+            border-top: 2.5px solid var(--br-ink) !important;
+            margin-top: -4.5px !important;
+            margin-left: -1px !important;
+            border-top-left-radius: 4px !important;
+            border-top-right-radius: 4px !important;
+            border-bottom-left-radius: 0 !important;
+        }
+        [data-writing-mode^="vertical"].br-hl:last-child {
+            border-bottom: 1.5px solid var(--br-cap) !important;
+            border-bottom-left-radius: 4px !important;
+            border-bottom-right-radius: 4px !important;
+            border-top-right-radius: 0 !important;
+        }
+    """.trimIndent(),
+)
 
 @Entity(
     tableName = "highlights",
@@ -463,11 +642,14 @@ internal fun HighlightEditorDialog(
     onCopyQuote: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val accent = LocalAccent.current
+    val dark = LocalDarkAppearance.current
     val colors = MaterialTheme.colorScheme
     var selectedColor by remember(state) { mutableStateOf(state.initialColor) }
     var noteText by remember(state) { mutableStateOf(state.initialNote) }
     val isEditing = state.existing != null
     val cardShape = RoundedCornerShape(12.dp)
+    val ink = selectedColor.inkColor(dark)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -476,72 +658,108 @@ internal fun HighlightEditorDialog(
         Surface(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 .widthIn(max = 440.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = colors.surfaceContainerLow,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = if (dark) 0.28f else 0.42f)),
+            shadowElevation = 14.dp,
         ) {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth()
+                        .background(accent.darkBrand)
+                        .readerScenery(accent.darkBrand, strength = 0.24f, placement = ScenePlacement.Header)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         if (isEditing) "Edit highlight" else "Highlight & note",
-                        Modifier.semantics { heading() },
+                        Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.onSurface,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    TextButton(
+                    ReaderSky(Modifier.size(22.dp))
+                    OutlinedButton(
                         onClick = { onCopyQuote(state.quote) },
+                        modifier = Modifier.heightIn(min = 34.dp),
                         shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = 0.36f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White.copy(alpha = 0.14f),
+                            contentColor = Color.White,
+                        ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     ) { Text("Copy quote", style = MaterialTheme.typography.labelLarge) }
                 }
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+                HorizontalDivider(color = accent.lightBrand.copy(alpha = 0.28f))
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(cardShape)
-                            .background(selectedColor.swatch.copy(alpha = 0.16f))
-                            .border(1.dp, selectedColor.swatch.copy(alpha = 0.45f), cardShape),
-                    ) {
-                        Box(
-                            Modifier.width(4.dp).fillMaxHeight().background(selectedColor.swatch),
-                        )
-                        Column(
-                            Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(cardShape)
+                                .background(colors.surfaceContainer)
+                                .border(1.dp, ink.copy(alpha = if (dark) 0.52f else 0.42f), cardShape),
                         ) {
-                            if (state.chapter.isNotBlank()) {
+                            Box(
+                                Modifier.width(3.5.dp).fillMaxHeight().background(ink),
+                            )
+                            Column(
+                                Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (state.chapter.isNotBlank()) {
+                                    Text(
+                                        state.chapter,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
-                                    state.chapter,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
+                                    state.quote,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif),
+                                    color = colors.onSurface,
+                                    maxLines = 4,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Text(
-                                state.quote,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurface,
-                                maxLines = 5,
-                                overflow = TextOverflow.Ellipsis,
+                        }
+                        if (noteText.isNotBlank()) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd)
+                                    .offset(x = (-1).dp, y = (-3).dp)
+                                    .size(7.dp)
+                                    .graphicsLayer { rotationZ = 45f }
+                                    .background(ink, RoundedCornerShape(1.dp))
+                                    .border(1.dp, colors.surfaceContainerLow, RoundedCornerShape(1.dp)),
                             )
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Highlight color",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.onSurfaceVariant,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Highlight color",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Text(
+                                selectedColor.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = ink,
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth().selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -549,29 +767,42 @@ internal fun HighlightEditorDialog(
                         ) {
                             for (option in HighlightColor.entries) {
                                 val active = option == selectedColor
+                                val optionInk = option.inkColor(dark)
+                                val interaction = remember(option) { MutableInteractionSource() }
                                 Box(
-                                    Modifier.size(40.dp).clip(CircleShape)
-                                        .background(option.swatch)
+                                    Modifier.size(40.dp)
+                                        .tactileScale(interaction, 0.92f)
+                                        .clip(CircleShape)
+                                        .background(if (active) colors.surfaceContainerLow else colors.surfaceContainer)
                                         .border(
-                                            width = if (active) 2.5.dp else 1.dp,
-                                            color = if (active) colors.onSurface else colors.outline.copy(alpha = 0.4f),
+                                            width = if (active) 2.dp else 1.dp,
+                                            color = if (active) optionInk else colors.outlineVariant,
                                             shape = CircleShape,
                                         )
                                         .selectable(
                                             selected = active,
+                                            interactionSource = interaction,
+                                            indication = ripple(bounded = true),
                                             role = Role.RadioButton,
                                             onClick = { selectedColor = option },
                                         )
                                         .semantics { contentDescription = "${option.label} highlight" },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (active) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = Color(0xFF101418),
-                                        )
+                                    Box(
+                                        Modifier.size(if (active) 28.dp else 26.dp)
+                                            .clip(CircleShape)
+                                            .background(option.swatch),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (active) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                                tint = Color(0xFF101418),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -582,11 +813,17 @@ internal fun HighlightEditorDialog(
                         value = noteText,
                         onValueChange = { noteText = it },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         label = { Text("Note (optional)") },
                         placeholder = { Text("Write a thought or reminder…") },
                         minLines = 2,
                         maxLines = 6,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = colors.surfaceContainer,
+                            focusedContainerColor = colors.surfaceContainer,
+                            unfocusedBorderColor = colors.outlineVariant,
+                            focusedBorderColor = colors.primary,
+                        ),
                     )
                 }
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
@@ -604,15 +841,14 @@ internal fun HighlightEditorDialog(
                     } else {
                         Spacer(Modifier.width(1.dp))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = onDismiss,
                             shape = RoundedCornerShape(10.dp),
                         ) { Text("Cancel") }
-                        Button(
+                        TactilePrimaryButton(
                             onClick = { onSave(selectedColor, noteText.trim()) },
-                            modifier = Modifier.widthIn(min = 92.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.widthIn(min = 96.dp),
                         ) { Text("Save") }
                     }
                 }
@@ -630,6 +866,8 @@ internal fun ExportNotesDialog(
     onCopyAll: (ExportFormat) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val accent = LocalAccent.current
+    val dark = LocalDarkAppearance.current
     val colors = MaterialTheme.colorScheme
     var selectedFormat by remember { mutableStateOf(ExportFormat.MARKDOWN) }
     val itemShape = RoundedCornerShape(10.dp)
@@ -649,70 +887,102 @@ internal fun ExportNotesDialog(
         }
     }.joinToString(" · ")
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(16.dp),
-        containerColor = colors.surfaceContainerLow,
-        title = { Text("Export notes", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (summary.isNotEmpty()) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 440.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surfaceContainerLow,
+            border = BorderStroke(1.dp, accent.lightBrand.copy(alpha = if (dark) 0.28f else 0.42f)),
+            shadowElevation = 14.dp,
+        ) {
+            Column {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(accent.darkBrand)
+                        .readerScenery(accent.darkBrand, strength = 0.22f, placement = ScenePlacement.Header)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
+                        "Export notes",
+                        Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    ReaderSky(Modifier.size(20.dp))
                 }
-                Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (format in ExportFormat.entries) {
-                        val active = format == selectedFormat
-                        Row(
-                            Modifier.fillMaxWidth().clip(itemShape)
-                                .background(if (active) colors.primaryContainer else colors.surfaceContainer)
-                                .border(
-                                    if (active) 1.5.dp else 1.dp,
-                                    if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.7f),
-                                    itemShape,
-                                )
-                                .selectable(active, role = Role.RadioButton, onClick = { selectedFormat = format })
-                                .semantics { selected = active }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            RadioButton(selected = active, onClick = null)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    format.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (active) colors.onPrimaryContainer else colors.onSurface,
-                                )
-                                Text(
-                                    format.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (active) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
-                                )
+                HorizontalDivider(color = accent.lightBrand.copy(alpha = 0.28f))
+                Column(
+                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (summary.isNotEmpty()) {
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (format in ExportFormat.entries) {
+                            val active = format == selectedFormat
+                            Row(
+                                Modifier.fillMaxWidth().clip(itemShape)
+                                    .background(if (active) colors.primaryContainer else colors.surfaceContainer)
+                                    .border(
+                                        if (active) 1.5.dp else 1.dp,
+                                        if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.7f),
+                                        itemShape,
+                                    )
+                                    .selectable(active, role = Role.RadioButton, onClick = { selectedFormat = format })
+                                    .semantics { selected = active }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                RadioButton(selected = active, onClick = null)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        format.label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                    )
+                                    Text(
+                                        format.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) { Text("Cancel") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { onCopyAll(selectedFormat) },
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("Copy all") }
+                        TactilePrimaryButton(
+                            onClick = { onExportFile(selectedFormat) },
+                        ) { Text("Save file") }
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onCopyAll(selectedFormat) },
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("Copy all") }
-                Button(
-                    onClick = { onExportFile(selectedFormat) },
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("Save file") }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) { Text("Cancel") }
-        },
-    )
+        }
+    }
 }
