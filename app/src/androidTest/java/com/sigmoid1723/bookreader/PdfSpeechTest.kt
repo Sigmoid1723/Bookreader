@@ -3,6 +3,7 @@ package com.sigmoid1723.bookreader
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Point
 import androidx.compose.ui.graphics.toArgb
@@ -428,10 +429,24 @@ class PdfSpeechTest {
                 instrumentation.runOnMainSync { current = media.currentPosition }
                 current > initialPosition && current <= sessionDuration
             }
+            var artwork: ByteArray? = null
             await("Media session did not publish the PDF cover") {
-                var hasArtwork = false
-                instrumentation.runOnMainSync { hasArtwork = media.mediaMetadata.artworkData?.isNotEmpty() == true }
-                hasArtwork
+                instrumentation.runOnMainSync { artwork = media.mediaMetadata.artworkData }
+                artwork != null
+            }
+            val bytes = requireNotNull(artwork)
+            val cover = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+            try {
+                assertEquals(cover.width, cover.height)
+                // The nearly square fixture has white page margins near all four corners.
+                val inset = cover.width / 12
+                for (x in listOf(inset, cover.width - 1 - inset)) {
+                    for (y in listOf(inset, cover.height - 1 - inset)) {
+                        assertEquals("PDF should fill the thumbnail at ($x, $y)", Color.WHITE, cover.getPixel(x, y))
+                    }
+                }
+            } finally {
+                cover.recycle()
             }
             instrumentation.runOnMainSync { media.pause() }
             await("Narration did not pause") {
