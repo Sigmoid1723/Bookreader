@@ -7,10 +7,12 @@ import android.util.LruCache
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.SecurityProvider
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.IOException
 import java.io.StringWriter
+import java.security.Security
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,6 +32,7 @@ import org.readium.r2.shared.util.resource.StringResource
 @OptIn(ExperimentalReadiumApi::class)
 internal object PdfSpeech {
     private val pageCache = LruCache<String, PdfPageText>(8)
+    @Volatile private var securityProviderInitialized = false
 
     private fun cacheKey(file: File, page: Int): String =
         "${file.absolutePath}:${file.lastModified()}:$page"
@@ -66,17 +69,20 @@ internal object PdfSpeech {
     suspend fun embeddedPageLengths(context: Context, file: File): DoubleArray =
         document(context, file).use { pdf ->
             checkPermissions(pdf)
+            val stripper = FastPageTextStripper()
             DoubleArray(pdf.numberOfPages) { index ->
                 currentCoroutineContext().ensureActive()
                 val page = pdf.getPage(index)
                 if (!page.hasContents()) 0.0
-                else ListeningEstimate.countTextUnits(FastPageTextStripper().extract(pdf, page))
+                else ListeningEstimate.countTextUnits(stripper.extract(pdf, page))
             }
         }
 
     private class FastPageTextStripper : PDFTextStripper() {
+        private val writer = StringWriter()
+
         fun extract(pdf: PDDocument, page: com.tom_roush.pdfbox.pdmodel.PDPage): String {
-            val writer = StringWriter()
+            writer.buffer.setLength(0)
             document = pdf
             output = writer
             startPage = currentPageNo
@@ -88,11 +94,13 @@ internal object PdfSpeech {
         }
     }
 
-    fun matchBounds(context: Context, file: File, position: PdfSearchPosition): List<RectF> =
-        document(context, file).use { pdf ->
+    fun matchBounds(context: Context, file: File, position: PdfSearchPosition): List<RectF> {
+        pageCache.get(cacheKey(file, position.page))?.let { return it.matchBounds(position) }
+        return document(context, file).use { pdf ->
             checkSearchPermissions(pdf)
             PdfPageTextStripper(collectBounds = true).extract(pdf, position.page - 1).matchBounds(position)
         }
+    }
 
     private fun checkSearchPermissions(pdf: PDDocument) {
         if (!pdf.currentAccessPermission.canExtractContent()) {
@@ -107,7 +115,19 @@ internal object PdfSpeech {
         } else embedded
     }
 
+    private fun ensureSecurityProvider() {
+        if (securityProviderInitialized) return
+        synchronized(this) {
+            if (!securityProviderInitialized) {
+                val provider = Security.getProvider("AndroidOpenSSL") ?: Security.getProviders().firstOrNull()
+                if (provider != null) SecurityProvider.setProvider(provider)
+                securityProviderInitialized = true
+            }
+        }
+    }
+
     private fun document(context: Context, file: File): PDDocument {
+        ensureSecurityProvider()
         PDFBoxResourceLoader.init(context.applicationContext)
         val memory = MemoryUsageSetting.setupMixed(8L * 1024 * 1024).setTempDir(context.cacheDir)
         return PDDocument.load(file, memory)

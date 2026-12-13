@@ -3,7 +3,6 @@ package com.sigmoid1723.bookreader
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
-import org.apache.commons.io.input.BoundedInputStream
 
 /** Read a single book from a wrapper, never using archive paths as filesystem paths. */
 internal fun withZippedBook(source: File, destination: File, format: String, read: (File, String) -> Book): Book {
@@ -26,7 +25,7 @@ internal fun withZippedBook(source: File, destination: File, format: String, rea
         val temp = File.createTempFile("unpack-", ".tmp", destination.parentFile)
         try {
             zip.getInputStream(entry).use { input ->
-                val bounded = BoundedInputStream.builder().setInputStream(input).setMaxCount(limit + 1).get()
+                val bounded = BoundedInputStream(input, limit + 1)
                 val copied = temp.outputStream().use { bounded.copyTo(it) }
                 if (copied != entry.size) throw IOException("The book archive is damaged.")
             }

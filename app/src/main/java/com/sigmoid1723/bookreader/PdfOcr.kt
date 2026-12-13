@@ -1,7 +1,12 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.MlKit
@@ -11,11 +16,10 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.rendering.ImageType
-import com.tom_roush.pdfbox.rendering.PDFRenderer
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutionException
+import kotlin.math.ceil
 
 internal object PdfOcr {
     // Imported file paths are content-addressed. Share recent results between narration and the reader.
@@ -32,10 +36,25 @@ internal object PdfOcr {
             MlKit.initialize(context.applicationContext)
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also { recognizer = it }
         }
-        val box = pdf.getPage(index).cropBox
-        val scale = minOf(2.5f, 2048f / maxOf(box.width, box.height))
-        val renderer = PDFRenderer(pdf).apply { isSubsamplingAllowed = true }
-        val bitmap = renderer.renderImage(index, scale, ImageType.RGB)
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+            PdfRenderer(descriptor)
+        } catch (e: Exception) {
+            descriptor.close()
+            throw e
+        }
+        val bitmap = renderer.use { r ->
+            r.openPage(index).use { page ->
+                val scale = minOf(2.5f, 2048f / maxOf(page.width, page.height).coerceAtLeast(1))
+                val width = ceil(page.width * scale).toInt().coerceAtLeast(1)
+                val height = ceil(page.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.WHITE)
+                    val transform = Matrix().apply { setScale(scale, scale) }
+                    page.render(this, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+            }
+        }
         try {
             val result = Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)))
             return pageText(result, bitmap.width, bitmap.height, pdf.documentCatalog.language)

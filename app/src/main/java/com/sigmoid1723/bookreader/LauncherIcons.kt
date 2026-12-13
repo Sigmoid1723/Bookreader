@@ -112,8 +112,9 @@ internal class LauncherIcons(private val context: Context) {
 @Suppress("DEPRECATION")
 internal fun Activity.applyBookIcon(appearance: Appearance) {
     val icon = appearance.launcherIcon
-    (application as BookreaderApp).launcherIcons.request(icon)
-    val label = applicationInfo.loadLabel(packageManager).toString()
+    val app = application as BookreaderApp
+    app.launcherIcons.request(icon)
+    val label = app.appLabel
     setTaskDescription(when {
         Build.VERSION.SDK_INT >= 33 -> TaskDescription.Builder().setLabel(label).setIcon(icon.resource).build()
         Build.VERSION.SDK_INT >= 28 -> TaskDescription(label, icon.resource)

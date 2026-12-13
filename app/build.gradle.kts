@@ -23,8 +23,8 @@ android {
         applicationId = "com.sigmoid1723.bookreader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.2.1"
+        versionCode = 16
+        versionName = "0.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -64,13 +64,22 @@ android {
     }
     androidResources {
         // Comics use the fixed-layout EPUB navigator, never Readium's DiViNa player.
-        ignoreAssetsPatterns += "divina"
+        // Filter bundled dependency strings to English and drop unused Readium bundled fonts.
+        localeFilters += listOf("en")
+        ignoreAssetsPatterns += listOf(
+            "divina",
+            "AccessibleDfA*",
+            "iAWriterDuospace*",
+            "OpenDyslexic*",
+            "LICENSE-IaWriterDuospace*",
+            "LICENSE-AccessibleDfa*",
+        )
     }
     packaging {
         resources {
-            // pdfbox-android pulls in BouncyCastle's unused post-quantum crypto lookup tables (~8.2 MB).
+            // Exclude unused BouncyCastle resources and Kotlin/Maven metadata.
             excludes += setOf(
-                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/**",
                 "DebugProbesKt.bin",
                 "META-INF/README.md",
                 "META-INF/DEPENDENCIES",
@@ -119,14 +128,15 @@ dependencies {
     implementation("androidx.media3:media3-session:1.7.1")
     implementation("org.readium.kotlin-toolkit:readium-adapter-pdfium-document:$readiumVersion")
     implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0") {
+        exclude(group = "org.bouncycastle")
+    }
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("me.zhanghai.android.libarchive:library:1.1.6")
-    implementation("commons-io:commons-io:2.16.1")
-    implementation("org.apache.commons:commons-compress:1.27.1")
+    androidTestImplementation("org.apache.commons:commons-compress:1.27.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")

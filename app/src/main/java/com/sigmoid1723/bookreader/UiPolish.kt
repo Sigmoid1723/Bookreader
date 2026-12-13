@@ -48,12 +48,13 @@ internal fun Modifier.tactileScale(
 ): Modifier = composed {
     val motion = rememberMotionEnabled()
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && motion) pressedScale else 1f,
         animationSpec = tween(if (motion && !pressed) 85 else 0),
         label = "tactileScale",
     )
     this.graphicsLayer {
+        val scale = scaleState.value
         scaleX = scale
         scaleY = scale
     }

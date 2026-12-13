@@ -2,13 +2,46 @@ package com.sigmoid1723.bookreader
 
 import android.util.Xml
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
-import org.apache.commons.io.input.BoundedInputStream
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
+
+internal class BoundedInputStream(
+    input: InputStream,
+    private val maxBytes: Long,
+) : FilterInputStream(input) {
+    var count: Long = 0L
+        private set
+
+    override fun read(): Int {
+        if (count >= maxBytes) return -1
+        val b = super.read()
+        if (b >= 0) count++
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        val remaining = maxBytes - count
+        if (remaining <= 0L) return -1
+        val n = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+        if (n > 0) count += n
+        return n
+    }
+
+    override fun skip(n: Long): Long {
+        if (n <= 0L) return 0L
+        val remaining = maxBytes - count
+        if (remaining <= 0L) return 0L
+        val skipped = super.skip(minOf(n, remaining))
+        if (skipped > 0L) count += skipped
+        return skipped
+    }
+}
 
 private const val MAX_XML_BYTES = 16L * 1024 * 1024
 
@@ -127,7 +160,7 @@ private fun XmlPullParser.attribute(localName: String): String? {
 
 // Only read the named XML parts, with a bound on the actual decompressed bytes.
 private inline fun parseXml(input: InputStream, visit: XmlPullParser.() -> Unit) {
-    val stream = BoundedInputStream.builder().setInputStream(input).setMaxCount(MAX_XML_BYTES + 1).get()
+    val stream = BoundedInputStream(input, MAX_XML_BYTES + 1)
     val parser = Xml.newPullParser()
     parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
     parser.setInput(stream.buffered(), null)

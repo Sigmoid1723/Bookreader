@@ -15,6 +15,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -29,9 +30,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
-import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
+import me.zhanghai.android.libarchive.ArchiveException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -686,20 +687,59 @@ internal object CustomVoices {
             return dest
         }
 
-        fun extractTar(tarStream: InputStream) {
-            TarArchiveInputStream(tarStream).use { tar ->
+        fun extractTarArchive(archiveFile: File, kind: ArchiveKind) {
+            val archive = Archive.readNew()
+            val directBuffer = ByteBuffer.allocateDirect(COPY_BUFFER_BYTES)
+            try {
+                Archive.readSupportFormatTar(archive)
+                Archive.readSupportFormatGnutar(archive)
+                when (kind) {
+                    ArchiveKind.TAR_BZ2 -> Archive.readSupportFilterBzip2(archive)
+                    ArchiveKind.TAR_GZ -> Archive.readSupportFilterGzip(archive)
+                    ArchiveKind.TAR -> Archive.readSupportFilterNone(archive)
+                    else -> throw IOException("Unsupported tar archive.")
+                }
+                Archive.readOpenFileName(archive, archiveFile.absolutePath.toByteArray(), COPY_BUFFER_BYTES.toLong())
                 while (true) {
-                    val entry = tar.nextEntry ?: break
-                    if (entry.isSymbolicLink || entry.isLink) continue
-                    val name = entry.name.trimEnd('/')
+                    val entry = Archive.readNextHeader(archive)
+                    if (entry == 0L) break
+                    val filetype = ArchiveEntry.filetype(entry)
+                    if (filetype != ArchiveEntry.AE_IFDIR && filetype != ArchiveEntry.AE_IFREG) continue
+                    val name = ArchiveEntry.pathname(entry)?.decodeToString()?.trimEnd('/') ?: continue
                     if (name.isEmpty()) continue
                     val dest = resolveSafeEntry(name)
-                    if (entry.isDirectory) {
+                    if (filetype == ArchiveEntry.AE_IFDIR) {
                         dest.mkdirs()
-                    } else if (entry.isFile) {
-                        copyBounded(tar, dest)
+                    } else {
+                        fileCount += 1
+                        if (fileCount > MAX_ARCHIVE_FILES) {
+                            throw IOException("Voice archive contains too many files.")
+                        }
+                        dest.parentFile?.mkdirs()
+                        var written = 0L
+                        dest.outputStream().use { out ->
+                            while (true) {
+                                directBuffer.clear()
+                                Archive.readData(archive, directBuffer)
+                                val length = directBuffer.position()
+                                if (length <= 0) break
+                                written += length
+                                totalWritten += length
+                                if (written > MAX_SINGLE_FILE_BYTES) {
+                                    throw IOException("A voice file (${dest.name}) exceeds the size limit.")
+                                }
+                                if (totalWritten > MAX_TOTAL_BYTES) {
+                                    throw IOException("Voice archive exceeds the 500 MB uncompressed limit.")
+                                }
+                                directBuffer.flip()
+                                directBuffer.get(buffer, 0, length)
+                                out.write(buffer, 0, length)
+                            }
+                        }
                     }
                 }
+            } finally {
+                Archive.readFree(archive)
             }
         }
 
@@ -752,29 +792,29 @@ internal object CustomVoices {
                 when (detectArchiveKind(tempDownload, rawDisplayName)) {
                     ArchiveKind.ZIP -> extractZip(tempDownload)
                     ArchiveKind.TAR_BZ2 -> try {
-                        BufferedInputStream(tempDownload.inputStream(), COPY_BUFFER_BYTES).use { raw ->
-                            BZip2CompressorInputStream(raw).use { bz -> extractTar(bz) }
-                        }
+                        extractTarArchive(tempDownload, ArchiveKind.TAR_BZ2)
                     } catch (e: IOException) {
                         throw e
+                    } catch (e: ArchiveException) {
+                        throw IOException("“$rawDisplayName” is a damaged .tar.bz2 archive.", e)
                     } catch (e: Exception) {
                         throw IOException("“$rawDisplayName” is a damaged .tar.bz2 archive.", e)
                     }
                     ArchiveKind.TAR_GZ -> try {
-                        BufferedInputStream(tempDownload.inputStream(), COPY_BUFFER_BYTES).use { raw ->
-                            GzipCompressorInputStream(raw).use { gz -> extractTar(gz) }
-                        }
+                        extractTarArchive(tempDownload, ArchiveKind.TAR_GZ)
                     } catch (e: IOException) {
                         throw e
+                    } catch (e: ArchiveException) {
+                        throw IOException("“$rawDisplayName” is a damaged .tar.gz archive.", e)
                     } catch (e: Exception) {
                         throw IOException("“$rawDisplayName” is a damaged .tar.gz archive.", e)
                     }
                     ArchiveKind.TAR -> try {
-                        BufferedInputStream(tempDownload.inputStream(), COPY_BUFFER_BYTES).use { raw ->
-                            extractTar(raw)
-                        }
+                        extractTarArchive(tempDownload, ArchiveKind.TAR)
                     } catch (e: IOException) {
                         throw e
+                    } catch (e: ArchiveException) {
+                        throw IOException("“$rawDisplayName” is a damaged .tar archive.", e)
                     } catch (e: Exception) {
                         throw IOException("“$rawDisplayName” is a damaged .tar archive.", e)
                     }

@@ -297,6 +297,7 @@ abstract class LibraryDatabase : RoomDatabase() {
 
 class BookreaderApp : Application() {
     internal val launcherIcons by lazy { LauncherIcons(this) }
+    internal val appLabel: String by lazy { applicationInfo.loadLabel(packageManager).toString() }
     private val activities = mutableSetOf<Activity>()
 
     val library by lazy {

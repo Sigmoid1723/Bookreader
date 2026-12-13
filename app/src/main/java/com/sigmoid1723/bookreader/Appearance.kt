@@ -38,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -1146,7 +1148,7 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val page = choice.pageTheme(LocalConfiguration.current, fixedLayout = !usePageTone)
     val frameShape = RoundedCornerShape(10.dp)
-    val breath by rememberBreathPhase(3_000)
+    val breathState = rememberBreathPhase(3_000)
     val tint = choice.secondary.highlight.copy(alpha = SPEECH_HIGHLIGHT_ALPHA / 255f).compositeOver(Color(page.backgroundColor))
     val mood = choice.accent.mood()
 
@@ -1205,10 +1207,13 @@ private fun HighlightPreview(choice: Appearance, usePageTone: Boolean = true) {
             Text(
                 "Read-aloud highlight",
                 Modifier
-                    .background(
-                        tint.copy(alpha = (0.78f + 0.22f * breath).coerceAtMost(1f)),
-                        RoundedCornerShape(4.dp),
-                    )
+                    .drawBehind {
+                        val a = (0.78f + 0.22f * breathState.value).coerceAtMost(1f)
+                        drawRoundRect(
+                            color = tint.copy(alpha = a),
+                            cornerRadius = CornerRadius(4.dp.toPx()),
+                        )
+                    }
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 color = Color(page.contentColor),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif),

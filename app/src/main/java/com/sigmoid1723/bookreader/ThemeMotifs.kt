@@ -145,6 +145,13 @@ internal fun rememberBreathPhase(durationMs: Int = 4_600): State<Float> {
  * Stark, flat-matte animated scenic world for the Empty Shelf card and Appearance showcase.
  * Zero gradients: built purely from solid matte color layers and crisp animated vector line-art.
  */
+private val HairlineStroke = Stroke(width = 1f)
+private val BookmarkPageStroke = Stroke(1.8f, join = StrokeJoin.Round)
+private val BookmarkRibbonStroke = Stroke(1.4f, join = StrokeJoin.Round)
+private val HighlightPageStroke = Stroke(1.6f)
+private val HighlightFrameStroke = Stroke(1.2f)
+private val HighlightLineFractions = floatArrayOf(0.32f, 0.69f)
+
 @Composable
 internal fun AnimatedThemeScene(
     accent: Accent,
@@ -153,7 +160,7 @@ internal fun AnimatedThemeScene(
     layout: CardLayout = CardLayout.Shelf,
 ) {
     val dark = LocalDarkAppearance.current
-    val phase by rememberAmbientPhase(14_000)
+    val phaseState = rememberAmbientPhase(14_000)
     val mood = accent.mood()
     val foil = lerp(mood.shimmerFoil, secondary.lightBrand, 0.45f)
     val art = rememberCardArt(accent, foil, layout)
@@ -164,7 +171,7 @@ internal fun AnimatedThemeScene(
         val h = size.height
         if (w <= 0f || h <= 0f || (!framed && w < h * .75f)) return@Canvas
 
-        val angle = phase * (2f * PI.toFloat())
+        val angle = phaseState.value * (2f * PI.toFloat())
         val breath = .5f - .5f * cos(2f * angle)
         // Solid architectural matte background
         drawRect(color = mood.matteSurface)
@@ -180,7 +187,7 @@ internal fun AnimatedThemeScene(
             topLeft = Offset(inset, inset),
             size = Size(w - inset * 2f, h - inset * 2f),
             cornerRadius = CornerRadius(6f, 6f),
-            style = Stroke(width = 1f),
+            style = HairlineStroke,
         )
     }
 }
@@ -201,7 +208,7 @@ internal fun Modifier.readerScenery(
     val accent = LocalAccent.current
     val mood = accent.mood()
     val dark = LocalDarkAppearance.current
-    val phase by rememberAmbientPhase(32_000)
+    val phaseState = rememberAmbientPhase(32_000)
     val line = lerp(surface, ink, strength)
     val toolbar = placement == ScenePlacement.Header || placement == ScenePlacement.Footer
     val shade = lerp(surface, mood.deepShadow, strength * if (toolbar && dark) 1.35f else .65f)
@@ -212,7 +219,7 @@ internal fun Modifier.readerScenery(
     } else null
     val scratch = remember { Path() }
     return drawBehind {
-        val angle = phase * (2f * PI.toFloat())
+        val angle = phaseState.value * (2f * PI.toFloat())
         clipRect {
             drawScenery(accent, angle, .5f - .5f * cos(2f * angle), line, shade, foil, dark, placement, scratch = scratch)
             // Shade the landscape only. Foreground controls retain their full contrast.
@@ -262,11 +269,11 @@ internal fun ReaderSky(
     val foil = lerp(accent.mood().shimmerFoil, LocalSecondaryAccent.current.lightBrand, .45f)
     val tint = if (surface == accent.darkBrand) lerp(surface, foil, .45f)
         else lerp(surface, if (dark) foil else accent.darkBrand, .36f)
-    val phase by if (visible) rememberAmbientPhase(32_000) else rememberUpdatedState(0f)
+    val phaseState = if (visible) rememberAmbientPhase(32_000) else rememberUpdatedState(0f)
     Canvas(modifier) {
         if (size.minDimension <= 0f) return@Canvas
         val radius = size.minDimension * .36f
-        val angle = phase * (2f * PI.toFloat())
+        val angle = phaseState.value * (2f * PI.toFloat())
         val drift = Offset(.14f * cos(angle), .08f * sin(angle)) * radius
         drawSkyMark(center + drift, radius, dark, tint)
     }
@@ -341,7 +348,7 @@ internal fun AnimatedHeroBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalDarkAppearance.current
-    val phase by rememberAmbientPhase(13_000)
+    val phaseState = rememberAmbientPhase(13_000)
     val mood = accent.mood()
     val foil = lerp(mood.shimmerFoil, secondary.lightBrand, 0.50f)
     val art = rememberCardArt(accent, foil, CardLayout.Hero)
@@ -352,7 +359,7 @@ internal fun AnimatedHeroBackdrop(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        val angle = phase * (2f * PI.toFloat())
+        val angle = phaseState.value * (2f * PI.toFloat())
         val breath = .5f - .5f * cos(2f * angle)
         // Solid matte dark surface
         drawRect(color = accent.darkBrand)
@@ -404,12 +411,16 @@ internal fun AnimatedBookmarkIllustration(
     secondary: Accent,
     modifier: Modifier = Modifier,
 ) {
-    val breath by rememberBreathPhase(3_400)
+    val breathState = rememberBreathPhase(3_400)
     val mood = accent.mood()
     val ribbonFill = accent.darkBrand
     val ribbonStroke = lerp(accent.lightBrand, secondary.lightBrand, 0.45f)
+    val leftPage = remember { Path() }
+    val rightPage = remember { Path() }
+    val ribbon = remember { Path() }
 
     Canvas(modifier.clipToBounds()) {
+        val breath = breathState.value
         val sway = (breath - 0.5f) * 5.5f
         val w = size.width
         val h = size.height
@@ -420,27 +431,25 @@ internal fun AnimatedBookmarkIllustration(
             color = ribbonStroke.copy(alpha = 0.16f + 0.08f * breath),
             radius = minOf(w, h) * 0.42f,
             center = Offset(w * 0.5f, h * 0.50f),
-            style = Stroke(1f),
+            style = HairlineStroke,
         )
 
-        val leftPage = Path().apply {
-            moveTo(w * 0.18f, h * 0.30f)
-            quadraticTo(w * 0.34f, h * 0.24f, w * 0.50f, h * 0.32f)
-            lineTo(w * 0.50f, h * 0.78f)
-            quadraticTo(w * 0.34f, h * 0.70f, w * 0.18f, h * 0.75f)
-            close()
-        }
-        val rightPage = Path().apply {
-            moveTo(w * 0.82f, h * 0.30f)
-            quadraticTo(w * 0.66f, h * 0.24f, w * 0.50f, h * 0.32f)
-            lineTo(w * 0.50f, h * 0.78f)
-            quadraticTo(w * 0.66f, h * 0.70f, w * 0.82f, h * 0.75f)
-            close()
-        }
+        leftPage.reset()
+        leftPage.moveTo(w * 0.18f, h * 0.30f)
+        leftPage.quadraticTo(w * 0.34f, h * 0.24f, w * 0.50f, h * 0.32f)
+        leftPage.lineTo(w * 0.50f, h * 0.78f)
+        leftPage.quadraticTo(w * 0.34f, h * 0.70f, w * 0.18f, h * 0.75f)
+        leftPage.close()
+        rightPage.reset()
+        rightPage.moveTo(w * 0.82f, h * 0.30f)
+        rightPage.quadraticTo(w * 0.66f, h * 0.24f, w * 0.50f, h * 0.32f)
+        rightPage.lineTo(w * 0.50f, h * 0.78f)
+        rightPage.quadraticTo(w * 0.66f, h * 0.70f, w * 0.82f, h * 0.75f)
+        rightPage.close()
         drawPath(leftPage, accent.lightBrand.copy(alpha = 0.16f))
         drawPath(rightPage, accent.lightBrand.copy(alpha = 0.10f))
-        drawPath(leftPage, accent.lightBrand.copy(alpha = 0.55f), style = Stroke(1.8f, join = StrokeJoin.Round))
-        drawPath(rightPage, accent.lightBrand.copy(alpha = 0.55f), style = Stroke(1.8f, join = StrokeJoin.Round))
+        drawPath(leftPage, accent.lightBrand.copy(alpha = 0.55f), style = BookmarkPageStroke)
+        drawPath(rightPage, accent.lightBrand.copy(alpha = 0.55f), style = BookmarkPageStroke)
 
         for (i in 0..3) {
             val y = h * (0.42f + i * 0.075f)
@@ -456,17 +465,16 @@ internal fun AnimatedBookmarkIllustration(
         val rx = w * 0.64f
         val topY = h * 0.20f
         val botY = h * 0.84f
-        val ribbon = Path().apply {
-            moveTo(rx - w * 0.055f, topY)
-            lineTo(rx + w * 0.055f, topY)
-            quadraticTo(rx + w * 0.055f + sway, h * 0.52f, rx + w * 0.055f + sway * 1.4f, botY)
-            lineTo(rx + sway * 1.4f, botY - h * 0.10f)
-            lineTo(rx - w * 0.055f + sway * 1.4f, botY)
-            quadraticTo(rx - w * 0.055f + sway, h * 0.52f, rx - w * 0.055f, topY)
-            close()
-        }
+        ribbon.reset()
+        ribbon.moveTo(rx - w * 0.055f, topY)
+        ribbon.lineTo(rx + w * 0.055f, topY)
+        ribbon.quadraticTo(rx + w * 0.055f + sway, h * 0.52f, rx + w * 0.055f + sway * 1.4f, botY)
+        ribbon.lineTo(rx + sway * 1.4f, botY - h * 0.10f)
+        ribbon.lineTo(rx - w * 0.055f + sway * 1.4f, botY)
+        ribbon.quadraticTo(rx - w * 0.055f + sway, h * 0.52f, rx - w * 0.055f, topY)
+        ribbon.close()
         drawPath(path = ribbon, color = ribbonFill)
-        drawPath(ribbon, mood.shimmerFoil.copy(alpha = 0.75f), style = Stroke(1.4f, join = StrokeJoin.Round))
+        drawPath(ribbon, mood.shimmerFoil.copy(alpha = 0.75f), style = BookmarkRibbonStroke)
     }
 }
 
@@ -480,12 +488,14 @@ internal fun AnimatedHighlightIllustration(
     secondary: Accent,
     modifier: Modifier = Modifier,
 ) {
-    val breath by rememberBreathPhase(3_400)
+    val breathState = rememberBreathPhase(3_400)
     val mood = accent.mood()
     val spineColor = lerp(accent.lightBrand, secondary.lightBrand, 0.35f)
     val foil = mood.shimmerFoil
+    val diamond = remember { Path() }
 
     Canvas(modifier.clipToBounds()) {
+        val breath = breathState.value
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
@@ -495,7 +505,7 @@ internal fun AnimatedHighlightIllustration(
             color = spineColor.copy(alpha = 0.14f + 0.08f * breath),
             radius = minOf(w, h) * 0.44f,
             center = Offset(w * 0.5f, h * 0.50f),
-            style = Stroke(1f),
+            style = HairlineStroke,
         )
 
         val pageRectTopLeft = Offset(w * 0.22f, h * 0.18f)
@@ -511,13 +521,13 @@ internal fun AnimatedHighlightIllustration(
             topLeft = pageRectTopLeft,
             size = pageSize,
             cornerRadius = CornerRadius(6f, 6f),
-            style = Stroke(1.6f),
+            style = HighlightPageStroke,
         )
 
         // Neutral page lines above and below the framed passage
         val lineXStart = w * 0.30f
         val lineXEnd = w * 0.70f
-        for (yFrac in floatArrayOf(0.32f, 0.69f)) {
+        for (yFrac in HighlightLineFractions) {
             drawLine(
                 color = accent.lightBrand.copy(alpha = 0.28f),
                 start = Offset(lineXStart, h * yFrac),
@@ -538,7 +548,7 @@ internal fun AnimatedHighlightIllustration(
             topLeft = Offset(frameLeft, frameTop),
             size = Size(frameWidth, frameHeight),
             cornerRadius = CornerRadius(4f, 4f),
-            style = Stroke(1.2f),
+            style = HighlightFrameStroke,
         )
         drawLine(
             color = spineColor,
@@ -559,13 +569,12 @@ internal fun AnimatedHighlightIllustration(
         val signetHalf = (3.4f + 0.8f * breath)
         val cx = frameRight
         val cy = frameTop
-        val diamond = Path().apply {
-            moveTo(cx, cy - signetHalf)
-            lineTo(cx + signetHalf, cy)
-            lineTo(cx, cy + signetHalf)
-            lineTo(cx - signetHalf, cy)
-            close()
-        }
+        diamond.reset()
+        diamond.moveTo(cx, cy - signetHalf)
+        diamond.lineTo(cx + signetHalf, cy)
+        diamond.lineTo(cx, cy + signetHalf)
+        diamond.lineTo(cx - signetHalf, cy)
+        diamond.close()
         drawPath(diamond, foil)
         drawPath(diamond, accent.darkBrand, style = Stroke(1f, join = StrokeJoin.Round))
     }
@@ -581,7 +590,7 @@ internal fun AnimatedAudioWave(
     modifier: Modifier = Modifier,
 ) {
     val motion = rememberMotionEnabled()
-    val phase by if (playing && motion) {
+    val phaseState = if (playing && motion) {
         val t = rememberInfiniteTransition(label = "audioWave")
         t.animateFloat(
             initialValue = 0f,
@@ -597,6 +606,7 @@ internal fun AnimatedAudioWave(
     val phases = remember { floatArrayOf(0f, 1.9f, 3.6f) }
     val staticHeights = remember { floatArrayOf(0.45f, 0.80f, 0.55f) }
     Canvas(modifier) {
+        val phase = phaseState.value
         val barCount = 3
         val barWidth = (size.width / 5.4f).coerceAtLeast(2f)
         val gap = (size.width - barWidth * barCount) / (barCount - 1).coerceAtLeast(1)

@@ -2303,7 +2303,7 @@ class ReaderActivity : FragmentActivity() {
                 ) {
                     if (status == SpeechStatus.PLAYING) {
                         AnimatedAudioWave(
-                            playing = true,
+                            playing = !headerVisible,
                             color = accent.lightBrand,
                             modifier = Modifier.size(width = 16.dp, height = 16.dp),
                         )
@@ -2349,7 +2349,7 @@ class ReaderActivity : FragmentActivity() {
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
                 modifier = Modifier.width(248.dp).readerScenery(
-                    accent.darkBrand, strength = .32f, placement = ScenePlacement.Playback,
+                    accent.darkBrand, strength = .32f, placement = ScenePlacement.Playback, visible = menuOpen,
                 ),
                 shape = RoundedCornerShape(16.dp),
                 containerColor = accent.darkBrand,

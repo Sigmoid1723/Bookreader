@@ -22,6 +22,19 @@ import kotlin.math.sin
 
 internal enum class CardLayout { Shelf, Action, Preview, Hero }
 
+private val PineForegroundSpecs = arrayOf(
+    Triple(-25f, 42f, .80f to 1.7f),
+    Triple(27f, 43f, .78f to 3.2f),
+    Triple(1f, 42f, 1.12f to 0f),
+)
+private val SurfacePineSpecs = arrayOf(
+    Triple(-26f, 40f, .76f to 1.6f),
+    Triple(26f, 41f, .74f to 3.1f),
+    Triple(0f, 40f, 1.06f to 0f),
+)
+private val AlpineStars = arrayOf(Offset(-24f, -34f), Offset(18f, -38f), Offset(35f, -27f))
+private val SurfaceMotifRim = Stroke(1.2f, cap = StrokeCap.Round)
+
 @Composable
 internal fun rememberCardArt(accent: Accent, foil: Color, layout: CardLayout): CardArt {
     return remember(accent, foil, layout) { CardArt(accent, foil, layout) }
@@ -380,12 +393,7 @@ internal class CardArt(private val accent: Accent, private val foil: Color, val 
             }
         }
         // Three foreground sculpted pines with crisp matte silhouettes and golden lit rims.
-        val specs = arrayOf(
-            Triple(-25f, 42f, .80f to 1.7f),
-            Triple(27f, 43f, .78f to 3.2f),
-            Triple(1f, 42f, 1.12f to 0f),
-        )
-        for (spec in specs) {
+        for (spec in PineForegroundSpecs) {
             val tx = spec.first
             val baseY = spec.second
             val s = spec.third.first
@@ -654,10 +662,9 @@ internal class CardArt(private val accent: Accent, private val foil: Color, val 
         }
 
         // Three quiet frost glints twinkling above the peaks.
-        val stars = arrayOf(Offset(-24f, -34f), Offset(18f, -38f), Offset(35f, -27f))
-        for (i in stars.indices) {
+        for (i in AlpineStars.indices) {
             val glow = .6f + .4f * sin(2f * angle + i * 2.1f)
-            glint(stars[i], (2.2f + .8f * breath) * glow, glow * (if (hero) .42f else .82f))
+            glint(AlpineStars[i], (2.2f + .8f * breath) * glow, glow * (if (hero) .42f else .82f))
         }
 
         // Foreground alpine cloud bank hugging the lower slopes (no flat horizontal line).
@@ -830,7 +837,7 @@ internal fun DrawScope.drawSurfaceMotif(
     }
     val x = if (layoutDirection == LayoutDirection.Rtl) w - rawAnchorX else rawAnchorX
     val softLine = line.copy(alpha = line.alpha * .65f)
-    val rim = Stroke(1.2f, cap = StrokeCap.Round)
+    val rim = SurfaceMotifRim
     val edge = Stroke(.75.dp.toPx(), cap = StrokeCap.Round)
 
     // Full-width subtle ground layers for themes with horizon silhouettes.
@@ -897,12 +904,7 @@ internal fun DrawScope.drawSurfaceMotif(
     }) {
         when (accent) {
             Accent.GREEN -> {
-                val trees = arrayOf(
-                    Triple(-26f, 40f, .76f to 1.6f),
-                    Triple(26f, 41f, .74f to 3.1f),
-                    Triple(0f, 40f, 1.06f to 0f),
-                )
-                for (t in trees) {
+                for (t in SurfacePineSpecs) {
                     val tx = t.first
                     val by = t.second
                     val s = t.third.first

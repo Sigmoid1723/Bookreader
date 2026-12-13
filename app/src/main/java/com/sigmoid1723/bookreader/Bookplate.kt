@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,7 +113,7 @@ internal fun ShelfCover(
         }
         val coverModifier = if (heroInteraction != null) {
             val pressed by heroInteraction.collectIsPressedAsState()
-            val angle by animateFloatAsState(
+            val angleState = animateFloatAsState(
                 if (rememberMotionEnabled() && pressed) -16f else 0f,
                 animationSpec = spring(dampingRatio = .8f, stiffness = 550f),
                 label = "coverHinge",
@@ -123,7 +124,7 @@ internal fun ShelfCover(
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, .5f)
                     cameraDistance = 320.dp.toPx()
-                    rotationY = angle
+                    rotationY = angleState.value
                 }
                 .shadow(elevation = 7.dp, shape = CoverShape, ambientColor = Color.Black.copy(alpha = 0.45f))
                 .clip(CoverShape)
@@ -138,8 +139,9 @@ internal fun ShelfCover(
             if (cover == null) {
                 ClothCover(book)
             } else {
+                val imageBitmap = remember(cover) { cover.asImageBitmap() }
                 Image(
-                    cover.asImageBitmap(),
+                    imageBitmap,
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()

@@ -37,7 +37,7 @@ internal fun ReaderIllustration(
     val lightInk = dark || onCard
     val ink = if (lightInk) accent.lightBrand else accent.darkBrand
     val foil = if (lightInk) accent.mood().shimmerFoil else lerp(accent.darkBrand, Color(0xFFAC641D), .68f)
-    val phase by if (visible) rememberAmbientPhase(24_000) else rememberUpdatedState(0f)
+    val phaseState = if (visible) rememberAmbientPhase(24_000) else rememberUpdatedState(0f)
     val path = remember { Path() }
 
     Canvas(modifier.clipToBounds()) {
@@ -45,7 +45,7 @@ internal fun ReaderIllustration(
         val sky = showSky && size.width >= 56.dp.toPx()
         val width = if (sky) 96f else 72f
         val factor = minOf(size.width / width, size.height / 32f)
-        val angle = phase * (2f * PI.toFloat())
+        val angle = phaseState.value * (2f * PI.toFloat())
         val sway = sin(angle)
         withTransform({
             translate((size.width - factor * width) / 2, (size.height - factor * 32f) / 2)
@@ -56,6 +56,13 @@ internal fun ReaderIllustration(
         }
     }
 }
+
+private val MiniPineTrees = arrayOf(Triple(17f, .76f, 1.6f), Triple(53f, .72f, 3.1f), Triple(35f, 1.0f, 0f))
+private val MiniWaveStroke = Stroke(1.6f, cap = StrokeCap.Round)
+private val MiniBlossomCenters = arrayOf(Offset(17f, 19f), Offset(36f, 14f), Offset(55f, 18f))
+private val MiniOliveTrees = floatArrayOf(19f, 54f)
+private val MiniAlpinePeaks = arrayOf(Triple(24f, 13f, 18f), Triple(46f, 6f, 22f))
+private val MiniAlpineClouds = arrayOf(Triple(15f, 26f, 1f), Triple(52f, 22f, -1f))
 
 internal fun DrawScope.drawReaderIllustration(
     accent: Accent, ink: Color, foil: Color, angle: Float, path: Path,
@@ -78,8 +85,7 @@ internal fun DrawScope.drawReaderIllustration(
             path.lineTo(4f, 31f)
             path.close()
             drawPath(path, wash)
-            val trees = arrayOf(Triple(17f, .76f, 1.6f), Triple(53f, .72f, 3.1f), Triple(35f, 1.0f, 0f))
-            for ((tx, s, ph) in trees) {
+            for ((tx, s, ph) in MiniPineTrees) {
                 rotate(3.5f * sin(2f * angle + ph), Offset(tx, 29f)) {
                     stroke(Offset(tx, 23f), Offset(tx, 29f), wash)
                     path.reset()
@@ -106,7 +112,7 @@ internal fun DrawScope.drawReaderIllustration(
                 path.moveTo(4f, y)
                 path.cubicTo(18f, y - bend, 26f, y + bend, 36f, y)
                 path.cubicTo(48f, y - bend, 56f, y + bend, 68f, y)
-                drawPath(path, if (i == 0) line else wash, style = Stroke(1.6f, cap = StrokeCap.Round))
+                drawPath(path, if (i == 0) line else wash, style = MiniWaveStroke)
             }
             withTransform({
                 translate(31f + 3f * sin(angle), 19f + 1.3f * sin(2f * angle))
@@ -164,8 +170,7 @@ internal fun DrawScope.drawReaderIllustration(
         }
         Accent.PURPLE -> {
             // Three free-floating 5-petal blossoms (no branch) + two drifting petals.
-            val centers = arrayOf(Offset(17f, 19f), Offset(36f, 14f), Offset(55f, 18f))
-            centers.forEachIndexed { i, c ->
+            MiniBlossomCenters.forEachIndexed { i, c ->
                 val p = c + Offset(1.5f * sin(angle + i), 1.8f * cos(angle + i * 1.4f))
                 val r = if (i == 1) 3.4f else 2.5f
                 rotate(14f * sin(angle + i * 1.3f), p) {
@@ -248,7 +253,7 @@ internal fun DrawScope.drawReaderIllustration(
             path.close()
             drawPath(path, wash)
             // Flanking trees
-            for (tx in floatArrayOf(19f, 54f)) {
+            for (tx in MiniOliveTrees) {
                 rotate(3f * sin(2f * angle + tx), Offset(tx, 26f)) {
                     stroke(Offset(tx, 20f), Offset(tx, 26f), wash)
                     drawCircle(line, 4.4f, Offset(tx, 18f))
@@ -282,8 +287,7 @@ internal fun DrawScope.drawReaderIllustration(
         }
         Accent.CHARCOAL -> {
             // Two chiseled alpine peaks with snow caps + drifting flat-matte clouds.
-            val peaks = arrayOf(Triple(24f, 13f, 18f), Triple(46f, 6f, 22f))
-            for ((px, py, hw) in peaks) {
+            for ((px, py, hw) in MiniAlpinePeaks) {
                 path.reset()
                 path.moveTo(px - hw, 29f)
                 path.lineTo(px, py)
@@ -298,7 +302,7 @@ internal fun DrawScope.drawReaderIllustration(
                 path.close()
                 drawPath(path, glint)
             }
-            for ((cx, cy, dir) in arrayOf(Triple(15f, 26f, 1f), Triple(52f, 22f, -1f))) {
+            for ((cx, cy, dir) in MiniAlpineClouds) {
                 val ox = cx + 2.5f * dir * sin(angle)
                 path.reset()
                 path.moveTo(ox - 8f, cy)

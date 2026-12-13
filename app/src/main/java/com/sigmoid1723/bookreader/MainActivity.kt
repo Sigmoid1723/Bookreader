@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -1294,6 +1295,10 @@ private fun SelectionBottomBar(
 }
 
 private const val AddToLibraryLabel = "Add to library"
+private val BookRowShape = RoundedCornerShape(10.dp)
+private val ShelfChipShape = RoundedCornerShape(6.dp)
+private val SmallButtonShape = RoundedCornerShape(8.dp)
+private val BookMenuShape = RoundedCornerShape(12.dp)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1322,7 +1327,7 @@ private fun BookShelfRow(
     val selected = selectionMode && remember(isSelected) {
         derivedStateOf(structuralEqualityPolicy(), isSelected)
     }.value
-    val rowShape = RoundedCornerShape(10.dp)
+    val rowShape = BookRowShape
     val rowBg = if (selected) colors.primaryContainer.copy(alpha = 0.40f) else Color.Transparent
     val rowAction = if (!selectionMode) {
         Modifier.combinedClickable(
@@ -1460,9 +1465,9 @@ private fun BookShelfRow(
                     displayed.forEach { shelf ->
                         Text(
                             shelf.name,
-                            Modifier.clip(RoundedCornerShape(6.dp))
+                            Modifier.clip(ShelfChipShape)
                                 .background(colors.surfaceContainerHigh)
-                                .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                                .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f), ShelfChipShape)
                                 .then(if (!selectionMode) Modifier.clickable { onShelfClick(shelf.id) } else Modifier)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
@@ -1474,7 +1479,7 @@ private fun BookShelfRow(
                     if (assignedShelves.size > displayed.size) {
                         Text(
                             "+${assignedShelves.size - displayed.size}",
-                            Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(6.dp))
+                            Modifier.background(colors.surfaceContainerHighest, ShelfChipShape)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
@@ -1497,7 +1502,7 @@ private fun BookShelfRow(
             OutlinedButton(
                 onClick = { onAddToLibrary(book) },
                 enabled = !importing,
-                shape = RoundedCornerShape(8.dp),
+                shape = SmallButtonShape,
                 border = BorderStroke(1.dp, colors.outlineVariant),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
@@ -1536,7 +1541,7 @@ private fun BookShelfRow(
                         DropdownMenu(
                             expanded = true,
                             onDismissRequest = onDismissMenu,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = BookMenuShape,
                             containerColor = colors.surfaceContainerLow,
                             border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
@@ -1704,11 +1709,6 @@ private fun ReadingPanel(
         }
         val heroShape = RoundedCornerShape(16.dp)
         val rawProgress = (book.progress ?: 0.0).toFloat().coerceIn(0f, 1f)
-        val animatedProgress by animateFloatAsState(
-            targetValue = rawProgress,
-            animationSpec = if (motion) tween(durationMillis = 650) else tween(0),
-            label = "heroProgress",
-        )
 
         Surface(
             shape = heroShape,
@@ -1783,21 +1783,12 @@ private fun ReadingPanel(
                         ) {
                             if (book.progress != null) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                            .background(cardInk.copy(alpha = 0.22f)),
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(animatedProgress)
-                                                .clip(CircleShape)
-                                                .background(detail),
-                                        )
-                                    }
+                                    HeroProgressBar(
+                                        progress = rawProgress,
+                                        motion = motion,
+                                        trackColor = cardInk.copy(alpha = 0.22f),
+                                        fillColor = detail,
+                                    )
                                     Text(
                                         "${(rawProgress * 100).roundToInt()}% read",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1838,6 +1829,36 @@ private fun ReadingPanel(
             }
         }
     }
+}
+
+@Composable
+private fun HeroProgressBar(
+    progress: Float,
+    motion: Boolean,
+    trackColor: Color,
+    fillColor: Color,
+) {
+    val animatedProgress = animateFloatAsState(
+        targetValue = progress,
+        animationSpec = if (motion) tween(durationMillis = 650) else tween(0),
+        label = "heroProgress",
+    )
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .drawBehind {
+                val fraction = animatedProgress.value.coerceIn(0f, 1f)
+                if (fraction > 0f) {
+                    drawRect(
+                        color = fillColor,
+                        size = size.copy(width = size.width * fraction),
+                    )
+                }
+            },
+    )
 }
 
 @Composable
@@ -1968,7 +1989,7 @@ private fun RowScope.ShelfAction(label: String, enabled: Boolean, onClick: () ->
 private fun SortMenu(sort: LibrarySort, enabled: Boolean, onChoose: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    val rotation by animateFloatAsState(
+    val rotationState = animateFloatAsState(
         if (expanded) 180f else 0f,
         animationSpec = tween(if (rememberMotionEnabled()) 85 else 0),
         label = "sortChevron",
@@ -1982,7 +2003,7 @@ private fun SortMenu(sort: LibrarySort, enabled: Boolean, onChoose: (LibrarySort
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text("Sort", style = MaterialTheme.typography.labelLarge)
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp).graphicsLayer { rotationZ = rotation })
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp).graphicsLayer { rotationZ = rotationState.value })
         }
         DropdownMenu(
             expanded = expanded,
