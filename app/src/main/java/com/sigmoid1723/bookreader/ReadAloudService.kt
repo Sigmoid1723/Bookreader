@@ -51,6 +51,8 @@ import org.readium.navigator.media.tts.android.AndroidTtsPreferences
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.epub.EpubLayout
+import org.readium.r2.shared.publication.presentation.presentation
 import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.Url
@@ -69,6 +71,7 @@ internal data class SpeechState(
     val sleepTimerDeadlineMs: Long? = null,
     val chapterTimerAvailable: Boolean = false,
     val needsVoiceSetup: Boolean = false,
+    val sectionLabel: String? = null,
 )
 
 private class VoiceSetupRequired(language: Locale?) : IOException(voiceSetupMessage(language))
@@ -120,6 +123,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             }
             context.startService(Intent(context, ReadAloudService::class.java).setAction(SpeechCommand.SELECT.name)
                 .putExtra(ReaderActivity.BOOK_ID, book.id).putExtra("title", book.title))
+        }
+
+        internal fun clearError() {
+            mutableState.update { if (it.status == SpeechStatus.ERROR) SpeechState() else it }
         }
 
         internal fun send(context: Context, bookId: String, command: SpeechCommand, locator: Locator? = null) {
@@ -417,10 +424,31 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             speech = player
             currentCoroutineContext().ensureActive()
             val bookLanguage = player.settings.value.language.locale
+            val navigation = if (book.format != "PDF") BookNavigation(publication) else null
+            val fixedLayout = publication.metadata.presentation.layout == EpubLayout.FIXED
+            var lastSectionLabel: String? = null
+            fun recordSection(locator: Locator): String? {
+                val label = if (book.format == "PDF") {
+                    SpeechResume.pdfPage(locator)?.let { "Page $it" }
+                } else {
+                    navigation?.let { chapterTitleForLocator(it, locator, fixedLayout) }?.takeIf { it.isNotBlank() }
+                }
+                if (label != null && label != lastSectionLabel) {
+                    lastSectionLabel = label
+                    ReadAloudPrefs.setListeningSection(this@ReadAloudService, id, label)
+                }
+                return label
+            }
+            val initialSection = recordSection(startPassage ?: player.location.value.utteranceLocator)
             var controlsRef: CallAwarePlayer? = null
             updateVoice = { applyVoice(id, player, hybridEngine, installedVoices, bookLanguage, controlsRef) }
             updateVoice?.invoke()
-            mutableState.update { it.copy(language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() }) }
+            mutableState.update {
+                it.copy(
+                    language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() },
+                    sectionLabel = initialSection ?: it.sectionLabel,
+                )
+            }
             val fader = SleepTimerVolumeFader(streamVolumeControlFactory(this), scope)
             activeFader?.restoreImmediately()
             activeFader = fader
@@ -618,11 +646,13 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                         val frozen = frozenCheckpoint?.takeIf { it.first == passage }?.second
                         val offset = frozen ?: checkpointOffset.takeIf { checkpoint == passage } ?: 0
                         savePassage(passage, offset)
+                        val section = recordSection(passage)
                         mutableState.update {
                             if (it.bookId == id) it.copy(
                                 passage = passage,
                                 wordOffset = frozen ?: location.range?.first ?: offset,
                                 chapterTimerAvailable = chapters?.chapterAt(passage.href) != null,
+                                sectionLabel = section ?: it.sectionLabel,
                             ) else it
                         }
                     }
@@ -664,7 +694,11 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     val reason = failure.error.cause?.message ?: failure.error.message
                     throw IOException("Read-aloud stopped. $reason")
                 }
-                prefs.edit().remove(id).remove(ReadAloudPrefs.pausedAtKey(id)).apply()
+                prefs.edit()
+                    .remove(id)
+                    .remove(ReadAloudPrefs.pausedAtKey(id))
+                    .remove(ReadAloudPrefs.listeningSectionKey(id))
+                    .apply()
                 mutableState.value = SpeechState()
             }
         } catch (e: CancellationException) {

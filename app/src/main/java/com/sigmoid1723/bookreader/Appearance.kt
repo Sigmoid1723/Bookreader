@@ -356,7 +356,7 @@ internal fun AppearanceButton(
             containerColor = colors.surfaceContainerLow,
             contentColor = colors.onSurface,
         ),
-        contentPadding = PaddingValues(horizontal = if (showReadingMode) 12.dp else 14.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = if (showReadingMode) 12.dp else 10.dp, vertical = 6.dp),
     ) {
         Text("Appearance", style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }

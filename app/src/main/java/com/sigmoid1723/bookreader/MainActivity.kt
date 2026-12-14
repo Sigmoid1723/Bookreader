@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
@@ -65,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
@@ -100,6 +104,8 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     private val preferences = app.getSharedPreferences("library", Context.MODE_PRIVATE)
     var sort by mutableStateOf(LibrarySort.entries.find { it.name == preferences.getString("sort", null) }
         ?: LibrarySort.LAST_READ)
+        private set
+    var quickPlayMode by mutableStateOf(preferences.getBoolean("quick_play_mode", false))
         private set
     var pendingImport by mutableStateOf<List<Uri>>(emptyList())
         private set
@@ -170,6 +176,26 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     fun chooseSort(order: LibrarySort) {
         sort = order
         preferences.edit().putString("sort", order.name).apply()
+    }
+
+    fun setQuickPlay(enabled: Boolean) {
+        if (quickPlayMode == enabled) return
+        quickPlayMode = enabled
+        preferences.edit().putBoolean("quick_play_mode", enabled).apply()
+    }
+
+    fun toggleQuickPlay() = setQuickPlay(!quickPlayMode)
+
+    fun markQuickPlayed(bookId: String) {
+        viewModelScope.launch {
+            try {
+                library.books.markRead(bookId, System.currentTimeMillis())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep quick play responsive even if timestamp persistence fails.
+            }
+        }
     }
 
     fun setStarred(id: String, starred: Boolean) {
@@ -457,6 +483,24 @@ class MainActivity : ComponentActivity() {
             val books by remember(model.sort) { model.observeBooks() }.collectAsStateWithLifecycle(initialValue = null)
             val shelves by remember { model.observeShelves() }.collectAsStateWithLifecycle(initialValue = emptyList())
             val bookShelves by remember { model.observeBookShelves() }.collectAsStateWithLifecycle(initialValue = emptyList())
+            val speechState by ReadAloudService.state.collectAsStateWithLifecycle()
+            val readAloudPrefs = remember { ReadAloudService.settings(this@MainActivity) }
+            var readAloudPrefsVersion by remember { mutableIntStateOf(0) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(readAloudPrefs, lifecycleOwner) {
+                val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                    readAloudPrefsVersion++
+                }
+                val lifecycleObserver = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) readAloudPrefsVersion++
+                }
+                readAloudPrefs.registerOnSharedPreferenceChangeListener(prefListener)
+                lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+                onDispose {
+                    readAloudPrefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+                    lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                }
+            }
             LaunchedEffect(shelves, model.selectedShelfId) {
                 val activeId = model.selectedShelfId
                 if (activeId != null && shelves.none { it.id == activeId }) {
@@ -524,7 +568,16 @@ class MainActivity : ComponentActivity() {
                     }, onOpen = ::open, onOpenSample = {
                         startActivity(Intent(this@MainActivity, ReaderActivity::class.java)
                             .putExtra(ReaderActivity.BOOK_ID, SAMPLE_BOOK_ID))
-                    })
+                    }, speechState = speechState, readAloudPrefsVersion = readAloudPrefsVersion,
+                        onQuickPlayAction = ::handleQuickPlay,
+                        onQuickPlayStop = {
+                            val activeId = ReadAloudService.state.value.bookId
+                            if (activeId != null) {
+                                ReadAloudService.send(this@MainActivity, activeId, SpeechCommand.STOP)
+                            }
+                        },
+                        onDismissSpeechError = { ReadAloudService.clearError() },
+                        onOpenSpeechSettings = { openSpeechSettings() })
                 }
                 model.error?.let {
                     AlertDialog(
@@ -596,6 +649,25 @@ class MainActivity : ComponentActivity() {
         Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.BOOK_ID, book.id)
 
     private fun open(book: Book) = startActivity(readerIntent(book))
+
+    private fun handleQuickPlay(book: Book) {
+        if (!QuickPlayHelper.isQuickPlayable(book)) return
+        val current = ReadAloudService.state.value
+        if (current.bookId == book.id) {
+            when (current.status) {
+                SpeechStatus.PLAYING -> ReadAloudService.send(this, book.id, SpeechCommand.PAUSE)
+                SpeechStatus.PAUSED, SpeechStatus.READY -> ReadAloudService.send(this, book.id, SpeechCommand.PLAY)
+                SpeechStatus.LOADING, SpeechStatus.PREPARING -> ReadAloudService.send(this, book.id, SpeechCommand.STOP)
+                SpeechStatus.IDLE, SpeechStatus.ERROR -> {
+                    model.markQuickPlayed(book.id)
+                    ReadAloudService.send(this, book.id, SpeechCommand.START)
+                }
+            }
+        } else {
+            model.markQuickPlayed(book.id)
+            ReadAloudService.send(this, book.id, SpeechCommand.START)
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -613,7 +685,16 @@ private fun LibraryScreen(
     onChooseRestoreFile: () -> Unit,
     onOpen: (Book) -> Unit,
     onOpenSample: () -> Unit,
+    speechState: SpeechState,
+    readAloudPrefsVersion: Int,
+    onQuickPlayAction: (Book) -> Unit,
+    onQuickPlayStop: () -> Unit,
+    onDismissSpeechError: () -> Unit,
+    onOpenSpeechSettings: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val readAloudPrefs = remember(context) { ReadAloudService.settings(context) }
+    val quickPlayMode = model.quickPlayMode
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val selectionMode = model.selectionMode
@@ -714,6 +795,12 @@ private fun LibraryScreen(
     }
     val recent = remember(sectionBooks) {
         sectionBooks.maxByOrNull { it.lastReadAt ?: Long.MIN_VALUE }?.takeIf { it.lastReadAt != null }
+    }
+    val displayedBooks = remember(visibleBooks, quickPlayMode) {
+        if (quickPlayMode) visibleBooks.filter(QuickPlayHelper::isQuickPlayable) else visibleBooks
+    }
+    val activeSpeechBook = remember(books, speechState.bookId) {
+        speechState.bookId?.let { id -> books.firstOrNull { it.id == id } }
     }
 
     if (showBackupDialog) {
@@ -818,19 +905,58 @@ private fun LibraryScreen(
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     "Library",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.displaySmall.copy(
                         fontWeight = FontWeight.SemiBold,
+                        fontSize = 24.sp,
                     ),
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!selectionMode) {
+                    if (books.isNotEmpty() || quickPlayMode) {
+                        val quickPlayInteraction = remember { MutableInteractionSource() }
+                        val isPlayingAudio = speechState.status == SpeechStatus.PLAYING
+                        Surface(
+                            onClick = {
+                                focusManager.clearFocus()
+                                model.toggleQuickPlay()
+                            },
+                            interactionSource = quickPlayInteraction,
+                            modifier = Modifier.size(40.dp).tactileScale(quickPlayInteraction, 0.94f).semantics {
+                                selected = quickPlayMode
+                                contentDescription = if (quickPlayMode) "Exit quick play" else "Quick play"
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (quickPlayMode) colors.primaryContainer else colors.surfaceContainerLow,
+                            contentColor = if (quickPlayMode) colors.onPrimaryContainer else colors.onSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (quickPlayMode) colors.primary.copy(alpha = 0.6f) else colors.outlineVariant,
+                            ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (quickPlayMode && isPlayingAudio) {
+                                    AnimatedAudioWave(
+                                        playing = true,
+                                        color = colors.onPrimaryContainer,
+                                        modifier = Modifier.size(width = 18.dp, height = 15.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        painterResource(R.drawable.speaker),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (books.isNotEmpty() || searching) {
                         val searchInteraction = remember { MutableInteractionSource() }
                         Surface(
@@ -971,6 +1097,30 @@ private fun LibraryScreen(
                             color = colors.primary,
                             trackColor = colors.surfaceContainerHighest,
                         )
+                    } else if (quickPlayMode && books.isNotEmpty()) {
+                        if (!selectionMode && sectionBooks.isNotEmpty()) {
+                            QuickPlayBanner(
+                                appearance = appearance,
+                                playableCount = displayedBooks.size,
+                                activeBookTitle = activeSpeechBook?.title
+                                    ?: if (speechState.bookId == SAMPLE_BOOK_ID) "The Lion and the Mouse" else null,
+                                speechStatus = speechState.status,
+                            )
+                        } else if (showRecent && sectionBooks.isEmpty()) {
+                            Surface(
+                                Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                            ) {
+                                Text(
+                                    "Files you open from a file manager appear here.",
+                                    Modifier.padding(16.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                     } else if (!showRecent &&
                         (sectionBooks.isEmpty() || (!searching && effectiveFilter == LibraryFilter.ALL && activeShelf == null && recent != null))) {
                         ReadingPanel(appearance, recent, model.importing, onImport, onOpen,
@@ -997,7 +1147,7 @@ private fun LibraryScreen(
                             val scope = if (showRecent) null else listOfNotNull(
                                 activeShelf?.name, effectiveFilter.label, model.sort.label,
                             ).joinToString(" · ")
-                            SelectAllHeaderRow(visibleBooks, model, controlsHeight, scope)
+                            SelectAllHeaderRow(displayedBooks, model, controlsHeight, scope)
                         } else {
                             Column(Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }) {
                                 if (!showRecent) {
@@ -1087,11 +1237,13 @@ private fun LibraryScreen(
                                 }
                             }
                         }
-                        if (!showRecent || visibleBooks.isNotEmpty() || selectionMode) {
+                        if (!showRecent || displayedBooks.isNotEmpty() || selectionMode) {
                             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
                         }
-                        if (visibleBooks.isEmpty()) {
+                        if (displayedBooks.isEmpty()) {
                             val (emptyTitle, emptyBody) = when {
+                                quickPlayMode && visibleBooks.isNotEmpty() ->
+                                    "No playable books" to "Image-only comics are hidden in Quick play. Turn off Quick play or adjust your filters."
                                 query.isNotBlank() -> "No matching books" to "Try another title or author."
                                 activeShelf != null && effectiveFilter == LibraryFilter.ALL ->
                                     "No books in “${activeShelf.name}”" to "Use a book’s options menu or Select mode to add books to this shelf."
@@ -1125,50 +1277,128 @@ private fun LibraryScreen(
                     }
                 }
                 // Keep the viewport at the same index when a star moves a book above it.
-                items(visibleBooks) { book ->
-                    val assigned = if (showRecent) emptyList() else assignedShelvesByBook[book.id].orEmpty()
-                    BookShelfRow(
-                        book = book,
-                        selectionMode = selectionMode,
-                        isSelected = { model.isSelected(book.id) },
-                        showRecent = showRecent,
-                        actionWidth = actionWidth,
-                        importing = model.importing,
-                        removing = model.removing,
-                        assignedShelves = assigned,
-                        menuExpanded = menuBookId == book.id,
-                        onOpen = onOpen,
-                        onToggleSelection = model::toggleSelection,
-                        onToggleStar = model::setStarred,
-                        onAddToLibrary = {
-                            model.activeFilter = LibraryFilter.ALL
-                            model.selectedShelfId = null
-                            model.addToLibrary(it)
-                        },
-                        onShelfClick = { shelfId ->
-                            model.selectedShelfId = if (model.selectedShelfId == shelfId) null else shelfId
-                        },
-                        onOpenMenu = {
-                            focusManager.clearFocus()
-                            menuBookId = book.id
-                        },
-                        onDismissMenu = { if (menuBookId == book.id) menuBookId = null },
-                        onEditDetails = {
-                            menuBookId = null
-                            editingBookId = book.id
-                        },
-                        onAssignShelves = {
-                            menuBookId = null
-                            assignClearSelection = false
-                            assignShelvesTargetIds = setOf(book.id)
-                        },
-                        onSetReadingStatus = { status ->
-                            menuBookId = null
-                            model.setReadingStatus(book.id, status)
-                        },
-                    )
+                items(displayedBooks, key = { it.id }) { book ->
+                    if (quickPlayMode) {
+                        val subtitle = remember(
+                            book.id,
+                            book.format,
+                            book.locator,
+                            book.progress,
+                            speechState,
+                            readAloudPrefsVersion,
+                        ) {
+                            QuickPlayHelper.continueSubtitle(book, speechState, readAloudPrefs)
+                        }
+                        QuickPlayBookRow(
+                            book = book,
+                            subtitle = subtitle,
+                            selectionMode = selectionMode,
+                            isSelected = { model.isSelected(book.id) },
+                            showRecent = showRecent,
+                            actionWidth = actionWidth,
+                            importing = model.importing,
+                            removing = model.removing,
+                            menuExpanded = menuBookId == book.id,
+                            onOpen = onOpen,
+                            onQuickPlay = onQuickPlayAction,
+                            onToggleSelection = model::toggleSelection,
+                            onToggleStar = model::setStarred,
+                            onAddToLibrary = {
+                                model.activeFilter = LibraryFilter.ALL
+                                model.selectedShelfId = null
+                                model.addToLibrary(it)
+                            },
+                            onOpenMenu = {
+                                focusManager.clearFocus()
+                                menuBookId = book.id
+                            },
+                            onDismissMenu = { if (menuBookId == book.id) menuBookId = null },
+                            onEditDetails = {
+                                menuBookId = null
+                                editingBookId = book.id
+                            },
+                            onAssignShelves = {
+                                menuBookId = null
+                                assignClearSelection = false
+                                assignShelvesTargetIds = setOf(book.id)
+                            },
+                            onSetReadingStatus = { status ->
+                                menuBookId = null
+                                model.setReadingStatus(book.id, status)
+                            },
+                        )
+                    } else {
+                        val assigned = if (showRecent) emptyList() else assignedShelvesByBook[book.id].orEmpty()
+                        BookShelfRow(
+                            book = book,
+                            selectionMode = selectionMode,
+                            isSelected = { model.isSelected(book.id) },
+                            showRecent = showRecent,
+                            actionWidth = actionWidth,
+                            importing = model.importing,
+                            removing = model.removing,
+                            assignedShelves = assigned,
+                            menuExpanded = menuBookId == book.id,
+                            onOpen = onOpen,
+                            onToggleSelection = model::toggleSelection,
+                            onToggleStar = model::setStarred,
+                            onAddToLibrary = {
+                                model.activeFilter = LibraryFilter.ALL
+                                model.selectedShelfId = null
+                                model.addToLibrary(it)
+                            },
+                            onShelfClick = { shelfId ->
+                                model.selectedShelfId = if (model.selectedShelfId == shelfId) null else shelfId
+                            },
+                            onOpenMenu = {
+                                focusManager.clearFocus()
+                                menuBookId = book.id
+                            },
+                            onDismissMenu = { if (menuBookId == book.id) menuBookId = null },
+                            onEditDetails = {
+                                menuBookId = null
+                                editingBookId = book.id
+                            },
+                            onAssignShelves = {
+                                menuBookId = null
+                                assignClearSelection = false
+                                assignShelvesTargetIds = setOf(book.id)
+                            },
+                            onSetReadingStatus = { status ->
+                                menuBookId = null
+                                model.setReadingStatus(book.id, status)
+                            },
+                        )
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = .45f))
                 }
+            }
+            if (!selectionMode && speechState.bookId != null && speechState.status != SpeechStatus.IDLE) {
+                NowPlayingMiniBar(
+                    speechState = speechState,
+                    activeBook = activeSpeechBook,
+                    appearance = appearance,
+                    onOpenActiveBook = {
+                        when {
+                            activeSpeechBook != null -> onOpen(activeSpeechBook)
+                            speechState.bookId == SAMPLE_BOOK_ID -> onOpenSample()
+                        }
+                    },
+                    onTogglePlayPause = {
+                        val target = activeSpeechBook ?: Book(
+                            id = speechState.bookId ?: return@NowPlayingMiniBar,
+                            title = "The Lion and the Mouse",
+                            author = "",
+                            format = "EPUB",
+                            added = 0L,
+                        )
+                        onQuickPlayAction(target)
+                    },
+                    onStop = onQuickPlayStop,
+                    onDismissError = onDismissSpeechError,
+                    onOpenSpeechSettings = onOpenSpeechSettings,
+                    modifier = Modifier.padding(top = 6.dp, bottom = if (!showRecent && sectionBooks.isNotEmpty()) 2.dp else 8.dp),
+                )
             }
             if (!selectionMode && !showRecent && sectionBooks.isNotEmpty()) {
                 ImportBookCard(model.importing, onImport, Modifier.padding(vertical = 8.dp))
@@ -1862,7 +2092,7 @@ private fun HeroProgressBar(
 }
 
 @Composable
-private fun BookFileDetails(book: Book, color: Color = LocalContentColor.current) {
+internal fun BookFileDetails(book: Book, color: Color = LocalContentColor.current) {
     val context = LocalContext.current
     val library = (context.applicationContext as BookreaderApp).library
     var sizeBytes by remember(library, book.id, book.format) { mutableStateOf(library.cachedFileSize(book)) }

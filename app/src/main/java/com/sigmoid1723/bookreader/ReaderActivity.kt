@@ -711,6 +711,7 @@ class ReaderActivity : FragmentActivity() {
                             }
                             readingLocation = locator
                             readingProgress = locator.locations.totalProgression
+                            cacheReadingSection(selected, locator = locator)
                             library.books.savePosition(selected.id, locator.toJSON().toString(), readingProgress)
                         }
                     }
@@ -831,6 +832,7 @@ class ReaderActivity : FragmentActivity() {
                         val visible = fragment.readingAnchor(speechScript, locator)
                         val saved = visible.toJSON()
                         saved.put("displayLayout", layout)
+                        cacheReadingSection(selected, locator = visible)
                         library.books.savePosition(selected.id, saved.toString(), progress)
                     }
                 }
@@ -1319,7 +1321,25 @@ class ReaderActivity : FragmentActivity() {
         "$screenWidthDp/$screenHeightDp/$fontScale/${appearance.percent}/$textLayout$typography"
     }
 
+    private fun cacheReadingSection(selected: Book, locator: Locator? = null, pdfPage: Int? = null) {
+        if (selected.format in BookFormats.comics) return
+        val label = when {
+            pdfPage != null && pdfPage > 0 -> "Page $pdfPage"
+            locator != null -> navigation?.let {
+                val fixed = publication?.metadata?.presentation?.layout == EpubLayout.FIXED
+                chapterTitleForLocator(it, locator, fixed)
+            }
+            else -> null
+        }
+        if (!label.isNullOrBlank()) {
+            ReadAloudPrefs.setReadingSection(this, selected.id, label)
+        }
+    }
+
     private fun save(selected: Book, locator: String, progress: Double) {
+        if (selected.format == "PDF") {
+            cacheReadingSection(selected, pdfPage = locator.toIntOrNull())
+        }
         lifecycleScope.launch { library.books.savePosition(selected.id, locator, progress) }
     }
 
@@ -1423,8 +1443,10 @@ class ReaderActivity : FragmentActivity() {
                     val progress = navigator?.let { reader ->
                         publication?.let { reader.readingProgress(it, locator, requireNotNull(navigation)) }
                     } ?: locator.locations.totalProgression
+                    cacheReadingSection(selected, locator = locator)
                     library.books.savePosition(selected.id, locator.toJSON().toString(), progress)
                 } else if (repagePdf && pages > 0) {
+                    cacheReadingSection(selected, pdfPage = page)
                     library.books.savePosition(selected.id, page.toString(), page.toDouble() / pages)
                 }
                 val state = ReadAloudService.state.value

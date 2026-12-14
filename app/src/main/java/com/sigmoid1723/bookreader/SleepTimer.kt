@@ -34,6 +34,8 @@ internal object ReadAloudPrefs {
     const val SMART_RESUME = "smart_resume"
 
     fun pausedAtKey(bookId: String) = "paused_at_$bookId"
+    fun listeningSectionKey(bookId: String) = "listening_section_$bookId"
+    fun readingSectionKey(bookId: String) = "reading_section_$bookId"
 
     fun isSleepFadeOutEnabled(context: Context): Boolean =
         ReadAloudService.settings(context).getBoolean(SLEEP_FADE_OUT, true)
@@ -47,6 +49,31 @@ internal object ReadAloudPrefs {
 
     fun setSmartResumeEnabled(context: Context, enabled: Boolean) {
         ReadAloudService.settings(context).edit().putBoolean(SMART_RESUME, enabled).apply()
+    }
+
+    fun getListeningSection(context: Context, bookId: String): String? =
+        ReadAloudService.settings(context).getString(listeningSectionKey(bookId), null)?.takeIf { it.isNotBlank() }
+
+    fun setListeningSection(context: Context, bookId: String, label: String?) {
+        setSection(context, listeningSectionKey(bookId), label)
+    }
+
+    fun getReadingSection(context: Context, bookId: String): String? =
+        ReadAloudService.settings(context).getString(readingSectionKey(bookId), null)?.takeIf { it.isNotBlank() }
+
+    fun setReadingSection(context: Context, bookId: String, label: String?) {
+        setSection(context, readingSectionKey(bookId), label)
+    }
+
+    private fun setSection(context: Context, key: String, label: String?) {
+        val prefs = ReadAloudService.settings(context)
+        val normalized = label?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = prefs.getString(key, null)
+        if (normalized == null) {
+            if (existing != null) prefs.edit().remove(key).apply()
+        } else if (existing != normalized) {
+            prefs.edit().putString(key, normalized).apply()
+        }
     }
 }
 
