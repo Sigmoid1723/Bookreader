@@ -4,32 +4,54 @@ on:
     paths-ignore: ["**.md"]
   pull_request:
     paths-ignore: ["**.md"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Android API ${{ matrix.api }}
+    name: Android ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - api: 35
-            test-args: ""
-          - api: 26
+          - name: "API 35 (shard 1/3)"
+            api: 35
+            upload-apk: true
+            artifact-suffix: "api-35-shard-1"
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.numShards=3 -Pandroid.testInstrumentationRunnerArguments.shardIndex=0"
+          - name: "API 35 (shard 2/3)"
+            api: 35
+            upload-apk: false
+            artifact-suffix: "api-35-shard-2"
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.numShards=3 -Pandroid.testInstrumentationRunnerArguments.shardIndex=1"
+          - name: "API 35 (shard 3/3)"
+            api: 35
+            upload-apk: false
+            artifact-suffix: "api-35-shard-3"
+            test-args: "-Pandroid.testInstrumentationRunnerArguments.numShards=3 -Pandroid.testInstrumentationRunnerArguments.shardIndex=2"
+          - name: "API 26"
+            api: 26
+            upload-apk: false
+            artifact-suffix: "api-26"
             test-args: "-Pandroid.testInstrumentationRunnerArguments.class=com.sigmoid1723.bookreader.DocumentImportTest,com.sigmoid1723.bookreader.PdfSpeechTest,com.sigmoid1723.bookreader.CallAwarePlayerTest"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ !matrix.upload-apk }}
       - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-      - uses: actions/upload-artifact@v4
-        if: matrix.api == 35
+      - uses: actions/upload-artifact@v7
+        if: matrix.upload-apk
         # An exhausted artifact quota must not prevent the instrumentation suite from running.
         continue-on-error: true
         with:
@@ -42,23 +64,34 @@ jobs:
           curl -fsSL --retry 3 https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-1.52.0-signed.apk -o "$RUNNER_TEMP/espeak.apk"
           echo "741b46abf84d843f9b0cce80136f60ffee9b9fe591601b9701aa2a9ff99c9ddf  $RUNNER_TEMP/espeak.apk" | sha256sum --check
       # The released APK does not report word boundaries for the EPUB page-turn tests.
-      - uses: actions/checkout@v4
+      - name: Cache offline speech engine APK
+        id: espeak-cache
         if: matrix.api == 35
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/espeak-cache/espeak.apk
+          key: espeak-ng-debug-ee9fa7cc4704d683020526f47a9655f14c8d5f4c
+      - uses: actions/checkout@v7
+        if: matrix.api == 35 && steps.espeak-cache.outputs.cache-hit != 'true'
         with:
           repository: espeak-ng/espeak-ng
           ref: ee9fa7cc4704d683020526f47a9655f14c8d5f4c
           path: espeak-ng
           persist-credentials: false
       - name: Build offline speech engine with word-boundary callbacks
-        if: matrix.api == 35
+        if: matrix.api == 35 && steps.espeak-cache.outputs.cache-hit != 'true'
         working-directory: espeak-ng/android
         env:
           GRADLE_USER_HOME: ${{ runner.temp }}/espeak-gradle
         run: |
           ./gradlew assembleDebug --no-daemon
-          cp build/outputs/apk/debug/espeak-debug.apk "$RUNNER_TEMP/espeak.apk"
+          mkdir -p "$RUNNER_TEMP/espeak-cache"
+          cp build/outputs/apk/debug/espeak-debug.apk "$RUNNER_TEMP/espeak-cache/espeak.apk"
           # The emulator needs free space to initialize its userdata partition.
           rm -rf "$GRADLE_USER_HOME" build .cxx
+      - name: Stage offline speech engine APK
+        if: matrix.api == 35
+        run: cp "$RUNNER_TEMP/espeak-cache/espeak.apk" "$RUNNER_TEMP/espeak.apk"
       - name: Prepare hosted runner for the Android emulator
         # The system image can require a 7 GiB userdata partition even for a smaller AVD.
         # The Android build does not use the hosted runner's preinstalled .NET SDK.
@@ -71,6 +104,10 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          profile: pixel_5
+          cores: 4
+          ram-size: 3072M
+          disable-spellchecker: true
           # Confirm immersive mode before Android can show a tutorial over the reader.
           script: |
             adb shell svc power stayon true
@@ -80,11 +117,17 @@ jobs:
             adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
             timeout 90 sh -c 'while adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*com.reecedunn.espeak/.DownloadVoiceData" >/dev/null; do sleep 1; done'
             adb shell settings put secure tts_default_synth com.reecedunn.espeak
-            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || { adb logcat -d > emulator.log; exit 1; }
-      - uses: actions/upload-artifact@v4
+            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || {
+              adb logcat -d > emulator.log
+              grep -E "FATAL EXCEPTION|Process.*has died|AndroidRuntime|SIGSEGV|SIGABRT" emulator.log | tail -n 80 || true
+              exit 1
+            }
+      - uses: actions/upload-artifact@v7
         if: failure()
+        continue-on-error: true
         with:
-          name: instrumentation-results-api-${{ matrix.api }}
+          retention-days: 3
+          name: instrumentation-results-${{ matrix.artifact-suffix }}
           path: |
             app/build/reports/androidTests/
             emulator.log

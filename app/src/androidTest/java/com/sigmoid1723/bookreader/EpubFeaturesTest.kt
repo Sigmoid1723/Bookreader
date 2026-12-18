@@ -667,12 +667,7 @@ class EpubFeaturesTest {
             }
         }
         fun chooseAccent(accent: Accent, title: String = "Primary color") {
-            val option = By.desc("$title: ${accent.label}")
-            repeat(6) {
-                device.findObject(option)?.let { it.click(); return }
-                control(By.scrollable(true).pkg(app.packageName)).scroll(Direction.DOWN, .65f)
-            }
-            control(option).click()
+            findInAppearance(device, By.desc("$title: ${accent.label}"), longSwipe = true).click()
         }
         try {
             light.save(app)
@@ -715,7 +710,7 @@ class EpubFeaturesTest {
                 expectPassage()
                 tap("Appearance")
                 control(By.text("Reading mode"))
-                control(By.text("Font size"))
+                findInAppearance(device, By.text("Font size"))
                 chooseAccent(Accent.SEPIA)
                 tap("Cancel")
                 assertEquals(dark, Appearance.load(app))
@@ -1027,6 +1022,7 @@ class EpubFeaturesTest {
                 control(By.desc("Read aloud"))
                 assertEquals("Showing the reader controls repaginated the book", originalLayout.toString(), layout(beforeReflow).toString())
                 tap("Appearance")
+                findInAppearance(device, By.desc("Increase font size"))
                 repeat(5) { control(By.desc("Increase font size")).click() }
                 scene.onActivity { ReadAloudService.send(it, book.id, SpeechCommand.PLAY) }
                 await("Narration did not resume before applying the new font size") {

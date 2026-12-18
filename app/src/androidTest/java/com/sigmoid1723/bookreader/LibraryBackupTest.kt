@@ -8,7 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -211,7 +213,7 @@ class LibraryBackupTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 control(By.desc("Library options")).click()
                 control(By.text("Backup & restore")).click()
-                control(By.text("Choose backup file")).click()
+                scrollToControl(By.text("Choose backup file")).click()
                 control(By.text("Restore backup?"))
                 control(By.text("Restore app preferences"))
                 control(By.text("Restore")).click()
@@ -432,7 +434,7 @@ class LibraryBackupTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 control(By.desc("Library options")).click()
                 control(By.text("Backup & restore")).click()
-                control(By.text("Choose backup file")).click()
+                scrollToControl(By.text("Choose backup file")).click()
                 control(By.text("Could not read backup"))
                 control(By.text("Close")).click()
             }
@@ -529,6 +531,15 @@ class LibraryBackupTest {
         } catch (e: IOException) {
             return e
         }
+    }
+
+    private fun scrollToControl(selector: BySelector, timeoutMs: Long = 10_000): UiObject2 {
+        device.findObject(selector)?.let { return it }
+        repeat(4) {
+            device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 0.65f)
+            device.findObject(selector)?.let { return it }
+        }
+        return control(selector, timeoutMs)
     }
 
     private fun control(selector: BySelector, timeoutMs: Long = 10_000) =
