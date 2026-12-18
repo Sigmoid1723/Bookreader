@@ -117,11 +117,7 @@ jobs:
             adb shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
             timeout 90 sh -c 'while adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*com.reecedunn.espeak/.DownloadVoiceData" >/dev/null; do sleep 1; done'
             adb shell settings put secure tts_default_synth com.reecedunn.espeak
-            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || {
-              adb logcat -d > emulator.log
-              grep -E "FATAL EXCEPTION|Process.*has died|AndroidRuntime|SIGSEGV|SIGABRT" emulator.log | tail -n 80 || true
-              exit 1
-            }
+            ./gradlew :app:connectedDebugAndroidTest ${{ matrix.test-args }} || { adb logcat -d > emulator.log; grep -E "FATAL EXCEPTION|Process.*has died|AndroidRuntime|SIGSEGV|SIGABRT" emulator.log | tail -n 80 || true; exit 1; }
       - uses: actions/upload-artifact@v7
         if: failure()
         continue-on-error: true
