@@ -31,9 +31,13 @@ internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolea
 private fun appearanceScrollBounds(device: UiDevice): Rect {
     fun find(): UiObject2? {
         device.findObject(By.scrollable(true).hasDescendant(By.text("Theme")))?.let { return it }
-        return device.findObjects(By.scrollable(true)).firstOrNull {
-            runCatching { it.className }.getOrNull() != "android.webkit.WebView"
-        }
+        val scrollables = device.findObjects(By.scrollable(true))
+            .filter { runCatching { it.className }.getOrNull() != "android.webkit.WebView" }
+        val displayWidth = device.displayWidth
+        return scrollables.firstOrNull { node ->
+            runCatching { node.visibleBounds }.getOrNull()
+                ?.let { b -> b.left > 0 && b.right < displayWidth && b.height() > 0 } == true
+        } ?: scrollables.firstOrNull()
     }
     val deadline = SystemClock.elapsedRealtime() + 10_000
     while (true) {
@@ -51,12 +55,12 @@ internal fun findInAppearance(device: UiDevice, target: BySelector, longSwipe: B
     device.findObject(target)?.let { return it }
     val bounds = appearanceScrollBounds(device)
     val cx = bounds.centerX()
-    // Overlap consecutive swipes so narrow controls (e.g. 42dp segmented rows) cannot be skipped.
-    val lowY = bounds.top + (bounds.height() * (if (longSwipe) 0.78f else 0.72f)).toInt()
-    val highY = bounds.top + (bounds.height() * (if (longSwipe) 0.28f else 0.36f)).toInt()
+    // Overlap consecutive drags so narrow controls (e.g. 42dp segmented rows) cannot be skipped.
+    val lowY = bounds.top + (bounds.height() * 0.72f).toInt()
+    val highY = bounds.top + (bounds.height() * 0.38f).toInt()
     for ((from, to) in listOf(lowY to highY, highY to lowY)) {
-        repeat(12) {
-            device.swipe(cx, from, cx, to, 25)
+        repeat(16) {
+            device.drag(cx, from, cx, to, 45)
             device.waitForIdle(1_000)
             device.findObject(target)?.let { return it }
         }

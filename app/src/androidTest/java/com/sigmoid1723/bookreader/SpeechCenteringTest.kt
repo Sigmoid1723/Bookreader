@@ -64,14 +64,22 @@ class SpeechCenteringTest {
 
     private fun clickSnippet(quote: String) {
         val selector = By.text(Pattern.compile(".*${Pattern.quote(quote)}.*", Pattern.DOTALL))
-        val visible = device.wait(Until.findObject(selector), 2_000)
-        if (visible != null) {
-            visible.click()
-            return
+        repeat(3) {
+            device.waitForIdle(1_000)
+            val visible = device.wait(Until.findObject(selector), 2_000)
+            if (visible != null) {
+                visible.click()
+                if (device.wait(Until.gone(By.text("Find in book")), 3_000)) return
+            }
+            // In landscape, the soft keyboard can cover or intercept clicks on the dialog's result list.
+            if (device.hasObject(By.text("Find in book"))) {
+                device.pressBack()
+                device.waitForIdle(500)
+            }
+            if (!device.hasObject(By.text("Find in book"))) return
+            control(selector).click()
+            if (device.wait(Until.gone(By.text("Find in book")), 3_000)) return
         }
-        // In landscape, the soft keyboard can cover the dialog's result list until dismissed.
-        device.pressBack()
-        control(selector).click()
     }
 
     @Test fun defaultBrowseIdleTimeoutIsInComfortableRange() {

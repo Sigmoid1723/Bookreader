@@ -237,8 +237,18 @@ class BookSearchTest {
         control(By.clazz("android.widget.EditText")).text = query
     }
 
-    private fun clickSnippet(quote: String) =
-        control(By.text(Pattern.compile(".*${Pattern.quote(quote)}.*", Pattern.DOTALL))).click()
+    private fun clickSnippet(quote: String) {
+        val selector = By.text(Pattern.compile(".*${Pattern.quote(quote)}.*", Pattern.DOTALL))
+        repeat(3) { attempt ->
+            device.waitForIdle(1_000)
+            control(selector).click()
+            if (device.wait(Until.gone(By.text("Find in book")), 3_000)) return
+            if (attempt == 0 && device.hasObject(By.text("Find in book"))) {
+                device.pressBack()
+                device.waitForIdle(500)
+            }
+        }
+    }
 
     private fun awaitSavedHref(book: Book, href: String) {
         val returned = runBlocking {
