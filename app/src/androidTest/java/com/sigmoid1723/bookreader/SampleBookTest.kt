@@ -113,6 +113,7 @@ class SampleBookTest {
             }
         } finally {
             app.stopService(Intent(app, ReadAloudService::class.java))
+            ReadAloudService.clearError()
             runBlocking { library.removeFromShelf(setOf(book.id)) }
             library.file(book).delete()
         }

@@ -1,9 +1,9 @@
 package com.sigmoid1723.bookreader
 
+import android.graphics.Rect
+import android.os.SystemClock
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
-import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -25,31 +25,40 @@ private fun openAppearanceDialog(device: UiDevice) {
     }
 }
 
-internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolean = false): androidx.test.uiautomator.UiObject2 =
+internal fun findInAppearance(device: UiDevice, label: String, longSwipe: Boolean = false): UiObject2 =
     findInAppearance(device, By.text(label), longSwipe)
 
-private fun appearanceScroller(device: UiDevice): UiObject2 {
-    device.findObject(By.scrollable(true).hasDescendant(By.text("Theme")))?.let { return it }
-    device.findObjects(By.scrollable(true)).firstOrNull { it.className != "android.webkit.WebView" }?.let { return it }
-    return requireNotNull(
-        device.wait(Until.findObject(By.scrollable(true).hasDescendant(By.text("Theme"))), 5_000)
-            ?: device.findObjects(By.scrollable(true)).firstOrNull { it.className != "android.webkit.WebView" }
-            ?: device.wait(Until.findObject(By.scrollable(true)), 10_000),
-    ) { "Missing scrollable Appearance container" }
+private fun appearanceScrollBounds(device: UiDevice): Rect {
+    fun find(): UiObject2? {
+        device.findObject(By.scrollable(true).hasDescendant(By.text("Theme")))?.let { return it }
+        return device.findObjects(By.scrollable(true)).firstOrNull {
+            runCatching { it.className }.getOrNull() != "android.webkit.WebView"
+        }
+    }
+    val deadline = SystemClock.elapsedRealtime() + 10_000
+    while (true) {
+        find()?.let { node ->
+            runCatching { node.visibleBounds }.getOrNull()?.takeIf { it.height() > 0 }?.let { return it }
+        }
+        if (SystemClock.elapsedRealtime() >= deadline) {
+            error("Missing scrollable Appearance container")
+        }
+        SystemClock.sleep(100)
+    }
 }
 
 internal fun findInAppearance(device: UiDevice, target: BySelector, longSwipe: Boolean = false): UiObject2 {
     device.findObject(target)?.let { return it }
-    val step = if (longSwipe) 0.65f else 0.50f
-    for (direction in listOf(Direction.DOWN, Direction.UP)) {
-        for (i in 0 until 14) {
-            val moved = try {
-                appearanceScroller(device).scroll(direction, step)
-            } catch (_: StaleObjectException) {
-                true
-            }
+    val bounds = appearanceScrollBounds(device)
+    val cx = bounds.centerX()
+    // Overlap consecutive swipes so narrow controls (e.g. 42dp segmented rows) cannot be skipped.
+    val lowY = bounds.top + (bounds.height() * (if (longSwipe) 0.78f else 0.72f)).toInt()
+    val highY = bounds.top + (bounds.height() * (if (longSwipe) 0.28f else 0.36f)).toInt()
+    for ((from, to) in listOf(lowY to highY, highY to lowY)) {
+        repeat(12) {
+            device.swipe(cx, from, cx, to, 25)
+            device.waitForIdle(1_000)
             device.findObject(target)?.let { return it }
-            if (!moved) break
         }
     }
     return requireNotNull(device.wait(Until.findObject(target), 15_000)) { "Missing $target" }

@@ -521,6 +521,7 @@ class SleepTimerTest {
     }
 
     private fun start(book: Book) {
+        ReadAloudService.clearError()
         revealReaderControls(device)
         click(By.desc("Read aloud"))
         awaitState { it.bookId == book.id && it.status == SpeechStatus.PLAYING && it.passage != null }

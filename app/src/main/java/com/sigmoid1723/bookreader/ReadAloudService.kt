@@ -255,6 +255,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             closeFromNotification()
             return START_NOT_STICKY
         }
+        if (intent?.action == null) {
+            if (playbackJob?.isActive != true) {
+                showLoadingNotification()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            return super.onStartCommand(intent, flags, startId)
+        }
         val command = SpeechCommand.entries.find { it.name == intent?.action }
             ?: return super.onStartCommand(intent, flags, startId)
         val id = intent?.getStringExtra(ReaderActivity.BOOK_ID) ?: return START_NOT_STICKY
@@ -263,6 +272,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 if (playbackJob?.isActive != true) stopSelf(startId)
                 return START_NOT_STICKY
             }
+            showLoadingNotification()
             val locatorJson = intent.getStringExtra("locator")
             val startPlaying = command == SpeechCommand.START
             val opening = OpeningSpeechPlayer(id, intent.getStringExtra("title"), startPlaying, ::onStopRequested)
@@ -282,7 +292,6 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             selectTimer = null
             updateOptions = null
             playbackJob?.cancel()
-            showLoadingNotification()
             mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
                 sleepTimer = chosenTimer, sleepTimerDeadlineMs = chosenDeadline)
             playbackJob = scope.launch {

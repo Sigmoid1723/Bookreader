@@ -107,6 +107,15 @@ class PdfSpeechTest {
         fail("$description. Playback: ${ReadAloudService.state.value}")
     }
 
+    private fun stopReadAloud() {
+        ReadAloudService.state.value.bookId?.let { ReadAloudService.send(app, it, SpeechCommand.STOP) }
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        while (ReadAloudService.state.value.status != SpeechStatus.IDLE && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50)
+        }
+        app.stopService(Intent(app, ReadAloudService::class.java))
+    }
+
     @Test fun speechFollowsColumnsAndResumesInsideThePage() {
         val book = fixture("river-survey.pdf")
         val publication = PdfSpeech.open(app, app.library.file(book), book)
@@ -252,7 +261,7 @@ class PdfSpeechTest {
                 }
             }
         } finally {
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             prefs.edit().putFloat("speed", speed).apply()
             original.save(app)
             file.delete()
@@ -343,7 +352,7 @@ class PdfSpeechTest {
             }
         } finally {
             original.save(app)
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             prefs.edit().putFloat("speed", speed).apply()
         }
     }
@@ -370,7 +379,7 @@ class PdfSpeechTest {
                 ReadAloudService.state.value.passage?.let { it.href == first?.href && it != first } == true
             }
         } finally {
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             if (screenOff) device.wakeUp()
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
@@ -476,7 +485,7 @@ class PdfSpeechTest {
             }
         } finally {
             instrumentation.runOnMainSync { controller?.release() }
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
@@ -510,7 +519,7 @@ class PdfSpeechTest {
                 }
             }
         } finally {
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
@@ -557,7 +566,7 @@ class PdfSpeechTest {
             }
             await("Narration did not continue to the next scan in the background") { isReading(3) }
         } finally {
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
             prefs.edit().putFloat("speed", oldSpeed).apply()
         }
     }
@@ -621,7 +630,7 @@ class PdfSpeechTest {
             }
         } finally {
             instrumentation.runOnMainSync { controller?.release() }
-            app.stopService(Intent(app, ReadAloudService::class.java))
+            stopReadAloud()
         }
     }
 }
