@@ -126,12 +126,36 @@ internal object SpeechPassage {
             locations = locator.locations.copy(otherLocations = locator.locations.otherLocations - "speechPrefix"))
     }
 
+    private val TRAILING_ABBREV_RE = Regex(
+        """(?:^|[\s"“‘(\[])(?:Mr|Mrs|Ms|Dr|Prof|Rev|St|Mme|Sr|Jr|Capt|Col|Gen|Lt|Sgt|Hon|No|vs|etc|e\.g|i\.e)\.$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun mergeAbbreviationRanges(text: String, ranges: List<IntRange>): List<IntRange> {
+        if (ranges.size <= 1) return ranges
+        val merged = ArrayList<IntRange>(ranges.size)
+        var i = 0
+        while (i < ranges.size) {
+            val start = ranges[i].first
+            var end = ranges[i].last
+            while (i + 1 < ranges.size) {
+                val slice = text.substring(start.coerceAtLeast(0), (end + 1).coerceAtMost(text.length)).trimEnd()
+                if (!TRAILING_ABBREV_RE.containsMatchIn(slice)) break
+                i++
+                end = ranges[i].last
+            }
+            merged += start..end
+            i++
+        }
+        return merged
+    }
+
     fun tokenizer(language: Language?): TextTokenizer {
         val sentences = DefaultTextContentTokenizer(TextUnit.Sentence, language)
         val limit = TextToSpeech.getMaxSpeechInputLength()
         return TextTokenizer { text ->
             buildList {
-                for (sentence in sentences.tokenize(text)) {
+                for (sentence in mergeAbbreviationRanges(text, sentences.tokenize(text))) {
                     var start = sentence.first
                     while (sentence.last - start + 1 > limit) {
                         var end = start + limit

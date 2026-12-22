@@ -54,6 +54,7 @@ internal fun CustomAssetsDialog(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var previewingVoiceId by remember { mutableStateOf<String?>(null) }
+    var showVoiceGuide by remember { mutableStateOf(false) }
 
     fun installFonts(uris: List<Uri>) {
         if (uris.isEmpty() || busyMessage != null) return
@@ -250,7 +251,7 @@ internal fun CustomAssetsDialog(
                         }
                     } else {
                         Text(
-                            "Install offline neural TTS voice packages (Sherpa-ONNX / Piper / Kokoro / Matcha archives in .tar.bz2, .tar.gz, or .zip, or select .onnx + tokens.txt / .onnx.json). Every voice is verified in an isolated sandbox before saving.",
+                            "Install offline neural TTS voice packages (Sherpa-ONNX / Piper / Kokoro / Supertonic / Kitten / Matcha archives in .tar.bz2, .tar.gz, or .zip, or select .onnx + tokens.txt / .onnx.json). Every voice is verified in an isolated sandbox before saving.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -267,6 +268,13 @@ internal fun CustomAssetsDialog(
                             enabled = !isBusy,
                             busy = busyMessage != null,
                         )
+                        TextButton(
+                            onClick = { showVoiceGuide = true },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text("Get offline neural voices")
+                        }
                         if (customVoices.isEmpty()) {
                             EmptyAssetHint("No custom TTS voices installed yet.")
                         } else {
@@ -362,6 +370,19 @@ internal fun CustomAssetsDialog(
                 }
             }
         }
+    }
+    if (showVoiceGuide) {
+        OfflineVoicePacksGuideDialog(
+            onInstallNow = {
+                val override = CustomVoices.voiceImportOverride
+                if (override != null) {
+                    override()?.let(::installVoice)
+                } else {
+                    voicePicker.launch(CustomVoices.PICKER_MIME_TYPES)
+                }
+            },
+            onDismiss = { showVoiceGuide = false },
+        )
     }
 }
 

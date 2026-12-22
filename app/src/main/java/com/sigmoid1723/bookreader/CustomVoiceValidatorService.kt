@@ -13,12 +13,14 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsMatchaModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -40,6 +42,12 @@ internal data class NativeVoiceValidationSpec(
     val noiseScaleW: Float,
     val lengthScale: Float,
     val sampleProbe: String,
+    val textEncoderPath: String = "",
+    val vectorEstimatorPath: String = "",
+    val ttsJsonPath: String = "",
+    val unicodeIndexerPath: String = "",
+    val voiceStylePath: String = "",
+    val languageTag: String = "",
 ) {
     fun toOfflineTtsConfig(numThreads: Int = 2): OfflineTtsConfig {
         val modelConfig = when (engineType) {
@@ -63,7 +71,7 @@ internal data class NativeVoiceValidationSpec(
                     model = modelPath,
                     voices = voicesPath,
                     tokens = tokensPath,
-                    dataDir = dataDirPath,
+                    dataDir = "",
                     lexicon = lexiconPath,
                     lang = "",
                     dictDir = dictDirPath,
@@ -101,6 +109,20 @@ internal data class NativeVoiceValidationSpec(
                 debug = false,
                 provider = "cpu",
             )
+            CustomVoiceEngineType.SUPERTONIC -> OfflineTtsModelConfig(
+                supertonic = OfflineTtsSupertonicModelConfig(
+                    durationPredictor = modelPath,
+                    textEncoder = textEncoderPath,
+                    vectorEstimator = vectorEstimatorPath,
+                    vocoder = vocoderPath,
+                    ttsJson = ttsJsonPath,
+                    unicodeIndexer = unicodeIndexerPath,
+                    voiceStyle = voiceStylePath,
+                ),
+                numThreads = numThreads,
+                debug = false,
+                provider = "cpu",
+            )
         }
         return OfflineTtsConfig(
             model = modelConfig,
@@ -123,6 +145,12 @@ internal data class NativeVoiceValidationSpec(
         putFloat("noiseScaleW", noiseScaleW)
         putFloat("lengthScale", lengthScale)
         putString("sampleProbe", sampleProbe)
+        putString("textEncoderPath", textEncoderPath)
+        putString("vectorEstimatorPath", vectorEstimatorPath)
+        putString("ttsJsonPath", ttsJsonPath)
+        putString("unicodeIndexerPath", unicodeIndexerPath)
+        putString("voiceStylePath", voiceStylePath)
+        putString("languageTag", languageTag)
     }
 
     companion object {
@@ -141,6 +169,12 @@ internal data class NativeVoiceValidationSpec(
             noiseScaleW = bundle.getFloat("noiseScaleW", 0.8f),
             lengthScale = bundle.getFloat("lengthScale", 1.0f),
             sampleProbe = bundle.getString("sampleProbe").orEmpty().ifBlank { "Hello." },
+            textEncoderPath = bundle.getString("textEncoderPath").orEmpty(),
+            vectorEstimatorPath = bundle.getString("vectorEstimatorPath").orEmpty(),
+            ttsJsonPath = bundle.getString("ttsJsonPath").orEmpty(),
+            unicodeIndexerPath = bundle.getString("unicodeIndexerPath").orEmpty(),
+            voiceStylePath = bundle.getString("voiceStylePath").orEmpty(),
+            languageTag = bundle.getString("languageTag").orEmpty(),
         )
     }
 }
@@ -196,7 +230,7 @@ class CustomVoiceValidatorService : Service() {
 private fun validateInProcess(spec: NativeVoiceValidationSpec): Bundle {
     var tts: OfflineTts? = null
     return try {
-        val config = spec.toOfflineTtsConfig(numThreads = 1)
+        val config = spec.toOfflineTtsConfig(numThreads = 2)
         tts = OfflineTts(assetManager = null, config = config)
         val sampleRate = tts.sampleRate()
         val numSpeakers = tts.numSpeakers().coerceAtLeast(1)
@@ -207,7 +241,17 @@ private fun validateInProcess(spec: NativeVoiceValidationSpec): Bundle {
                 putString("error", "This voice reported an unsupported sample rate ($sampleRate Hz).")
             }
         }
-        val audio = tts.generate(text = spec.sampleProbe, sid = 0, speed = 1.0f)
+        val audio = if (spec.engineType == CustomVoiceEngineType.SUPERTONIC) {
+            val genConfig = GenerationConfig(
+                sid = 0,
+                speed = 1.0f,
+                numSteps = 5,
+                extra = mapOf("lang" to CustomVoices.supertonicLanguageCode(spec.languageTag)),
+            )
+            tts.generateWithConfig(text = spec.sampleProbe, config = genConfig)
+        } else {
+            tts.generate(text = spec.sampleProbe, sid = 0, speed = 1.0f)
+        }
         val samples = audio.samples
         if (samples.isEmpty()) {
             return Bundle().apply {
@@ -251,7 +295,7 @@ private fun validateInProcess(spec: NativeVoiceValidationSpec): Bundle {
 }
 
 internal object CustomVoiceValidatorClient {
-    private const val VALIDATION_TIMEOUT_MS = 25_000L
+    private const val VALIDATION_TIMEOUT_MS = 45_000L
 
     // Instrumentation can override validation when testing UI/lifecycle without bundling a multi-MB ONNX file.
     internal var validationOverride: ((NativeVoiceValidationSpec) -> NativeVoiceValidationResult)? = null

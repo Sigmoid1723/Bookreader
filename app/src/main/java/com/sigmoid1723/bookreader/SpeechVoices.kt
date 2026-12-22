@@ -216,6 +216,7 @@ internal fun SpeechVoiceDialog(
     onSelect: (String?) -> Unit,
     pauseNarration: suspend () -> Boolean,
     onPickingFileChanged: (Boolean) -> Unit = {},
+    onOpenCast: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -224,7 +225,9 @@ internal fun SpeechVoiceDialog(
     var customVoices by remember { mutableStateOf(CustomVoices.list(context)) }
     var fingerprints by remember { mutableStateOf(emptyMap<String, String>()) }
     var preview by remember { mutableStateOf<Voice?>(null) }
-    var previewingCustom by remember { mutableStateOf<CustomVoice?>(null) }
+    var previewingCustom by remember { mutableStateOf<Pair<CustomVoice, Int>?>(null) }
+    var expandedPackId by remember { mutableStateOf<String?>(null) }
+    var showGuide by remember { mutableStateOf(false) }
     var installingVoice by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
@@ -241,7 +244,17 @@ internal fun SpeechVoiceDialog(
                 val installedVoice = CustomVoices.install(context, uris)
                 customVoices = CustomVoices.list(context)
                 query = ""
-                infoMessage = "Installed “${installedVoice.name}”. Tap it to use for this book."
+                val becameDefault = installedVoice.engineType == CustomVoiceEngineType.SUPERTONIC ||
+                    ReadAloudPrefs.getDefaultNarratorVoice(context) == null
+                if (becameDefault) {
+                    ReadAloudPrefs.setDefaultNarratorVoice(context, installedVoice.preferenceValue(0))
+                    ReadAloudPrefs.setClaraPromptDismissed(context, true)
+                }
+                infoMessage = if (becameDefault) {
+                    "Installed “${installedVoice.name}” — set as default narrator."
+                } else {
+                    "Installed “${installedVoice.name}”. Tap it to use for this book."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -257,7 +270,9 @@ internal fun SpeechVoiceDialog(
         installVoiceUris(uris)
     }
 
-    val selectedCustomId = CustomVoices.customVoiceId(preferred)
+    val selectedSelection = CustomVoices.parsePreference(preferred)
+    val selectedCustomId = selectedSelection?.voiceId
+    val selectedCustomSpeakerId = selectedSelection?.speakerId ?: 0
     val selectedCustom = remember(customVoices, selectedCustomId) {
         selectedCustomId?.let { id -> customVoices.firstOrNull { it.id == id } }
     }
@@ -291,10 +306,10 @@ internal fun SpeechVoiceDialog(
     }
 
     LaunchedEffect(previewingCustom) {
-        val requested = previewingCustom ?: return@LaunchedEffect
+        val (requested, speakerId) = previewingCustom ?: return@LaunchedEffect
         message = null
         try {
-            if (!pauseNarration() || !CustomVoices.preview(context, requested, sample, speed)) {
+            if (!pauseNarration() || !CustomVoices.preview(context, requested, sample, speed, speakerId)) {
                 message = "Could not play this custom voice preview."
             }
         } finally {
@@ -380,7 +395,43 @@ internal fun SpeechVoiceDialog(
                         Text("Install custom voice", style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(
+                        onClick = { showGuide = true },
+                        enabled = !installingVoice && !isPreviewBusy,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) { Text("Get offline neural voices", style = MaterialTheme.typography.labelMedium) }
+                    if (onOpenCast != null) {
+                        TextButton(
+                            onClick = { onOpenCast() },
+                            enabled = !installingVoice && !isPreviewBusy,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(8.dp),
+                        ) { Text("Live Cast…", style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                if (customVoices.isEmpty()) {
+                    ClaraSetupPromptCard(
+                        installing = installingVoice,
+                        onDownload = { CustomVoices.openVoicePackDownload(context, CustomVoices.DEFAULT_CLARA_PACK.downloadUrl) },
+                        onImport = {
+                            val override = CustomVoices.voiceImportOverride
+                            if (override != null) {
+                                override()?.let(::installVoiceUris)
+                            } else {
+                                onPickingFileChanged(true)
+                                voicePicker.launch(CustomVoices.PICKER_MIME_TYPES)
+                            }
+                        },
+                        onMorePacks = { showGuide = true },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 when {
                     installed == null && customVoices.isEmpty() -> Text(
                         "Finding installed voices…",
@@ -418,46 +469,108 @@ internal fun SpeechVoiceDialog(
                                 }
                                 items(filteredCustom, key = { "custom:${it.id}" }) { custom ->
                                     val isSelected = selectedCustom?.id == custom.id
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSelected) colors.primaryContainer else Color.Transparent),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Box(Modifier.weight(1f)) {
-                                            VoiceOption(
-                                                title = custom.name,
-                                                subtitle = custom.displaySubtitle(),
-                                                selected = isSelected,
-                                                onClick = { onSelect(custom.preferenceValue) },
-                                            )
-                                        }
-                                        IconButton(
-                                            enabled = !isPreviewBusy && !installingVoice,
-                                            onClick = { previewingCustom = custom },
-                                            modifier = Modifier.size(38.dp),
+                                    val isExpanded = expandedPackId == custom.id
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .background(if (isSelected) colors.primaryContainer else Color.Transparent),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Icon(
-                                                Icons.Filled.PlayArrow,
-                                                "Preview ${custom.name}",
-                                                tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                            )
+                                            Box(Modifier.weight(1f)) {
+                                                VoiceOption(
+                                                    title = custom.name,
+                                                    subtitle = if (isSelected && custom.numSpeakers > 1) {
+                                                        val sp = VoiceSpeakerCatalog.speakerInfo(custom, selectedCustomSpeakerId)
+                                                        "${custom.displaySubtitle()} · ${sp.name}"
+                                                    } else custom.displaySubtitle(),
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        val sid = if (isSelected) selectedCustomSpeakerId else 0
+                                                        onSelect(custom.preferenceValue(sid))
+                                                    },
+                                                )
+                                            }
+                                            IconButton(
+                                                enabled = !isPreviewBusy && !installingVoice,
+                                                onClick = {
+                                                    val sid = if (isSelected) selectedCustomSpeakerId else 0
+                                                    previewingCustom = custom to sid
+                                                },
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.PlayArrow,
+                                                    "Preview ${custom.name}",
+                                                    tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                                )
+                                            }
+                                            IconButton(
+                                                enabled = !isPreviewBusy && !installingVoice,
+                                                onClick = {
+                                                    scope.launch {
+                                                        CustomVoices.remove(context, custom.id)
+                                                        customVoices = CustomVoices.list(context)
+                                                        if (isSelected) onSelect(null)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Close,
+                                                    "Remove ${custom.name}",
+                                                    tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                                )
+                                            }
                                         }
-                                        IconButton(
-                                            enabled = !isPreviewBusy && !installingVoice,
-                                            onClick = {
-                                                scope.launch {
-                                                    CustomVoices.remove(context, custom.id)
-                                                    customVoices = CustomVoices.list(context)
-                                                    if (isSelected) onSelect(null)
+                                        if (custom.numSpeakers > 1) {
+                                            TextButton(
+                                                onClick = { expandedPackId = if (isExpanded) null else custom.id },
+                                                modifier = Modifier.padding(start = 12.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    if (isExpanded) "Hide voices" else "Choose voice (${custom.numSpeakers})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                            if (isExpanded) {
+                                                val speakers = remember(custom.id, custom.numSpeakers, custom.speakerNames) {
+                                                    VoiceSpeakerCatalog.speakersFor(custom)
                                                 }
-                                            },
-                                            modifier = Modifier.size(38.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Close,
-                                                "Remove ${custom.name}",
-                                                tint = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                            )
+                                                Column(
+                                                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    for (sp in speakers) {
+                                                        val spSelected = isSelected && selectedCustomSpeakerId == sp.speakerId
+                                                        Row(
+                                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                                                .background(if (spSelected) colors.primaryContainer.copy(alpha = 0.8f) else colors.surfaceContainer.copy(alpha = 0.5f)),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Box(Modifier.weight(1f)) {
+                                                                VoiceOption(
+                                                                    title = sp.name,
+                                                                    subtitle = sp.detail,
+                                                                    selected = spSelected,
+                                                                    onClick = { onSelect(custom.preferenceValue(sp.speakerId)) },
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                enabled = !isPreviewBusy && !installingVoice,
+                                                                onClick = { previewingCustom = custom to sp.speakerId },
+                                                                modifier = Modifier.size(34.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Filled.PlayArrow,
+                                                                    "Preview ${sp.name}",
+                                                                    tint = if (spSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -533,6 +646,20 @@ internal fun SpeechVoiceDialog(
             ) { Text("Done") }
         },
     )
+    if (showGuide) {
+        OfflineVoicePacksGuideDialog(
+            onInstallNow = {
+                val override = CustomVoices.voiceImportOverride
+                if (override != null) {
+                    override()?.let(::installVoiceUris)
+                } else {
+                    onPickingFileChanged(true)
+                    voicePicker.launch(CustomVoices.PICKER_MIME_TYPES)
+                }
+            },
+            onDismiss = { showGuide = false },
+        )
+    }
 }
 
 @Composable

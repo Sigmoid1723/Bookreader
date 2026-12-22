@@ -58,13 +58,14 @@ import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.getOrElse
 
-internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, PREVIOUS_SENTENCE, NEXT_SENTENCE, SLEEP_TIMER, SLEEP_OPTIONS }
+internal enum class SpeechCommand { SELECT, START, PAUSE, PLAY, STOP, SPEED, VOICE, CAST, PREVIOUS_SENTENCE, NEXT_SENTENCE, SLEEP_TIMER, SLEEP_OPTIONS }
 internal enum class SpeechStatus { IDLE, PREPARING, LOADING, READY, PLAYING, PAUSED, ERROR }
 internal data class SpeechState(
     val bookId: String? = null,
     val status: SpeechStatus = SpeechStatus.IDLE,
     val message: String? = null,
     val passage: Locator? = null,
+    val pendingPassage: Locator? = null,
     val wordOffset: Int = 0,
     val language: Locale? = null,
     val sleepTimer: SleepTimer = SleepTimer.OFF,
@@ -72,6 +73,8 @@ internal data class SpeechState(
     val chapterTimerAvailable: Boolean = false,
     val needsVoiceSetup: Boolean = false,
     val sectionLabel: String? = null,
+    val activeSpeaker: String? = null,
+    val activeVoiceLabel: String? = null,
 )
 
 private class VoiceSetupRequired(language: Locale?) : IOException(voiceSetupMessage(language))
@@ -150,6 +153,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var currentRequest = 0
     private var session: MediaSession? = null
     private var updateVoice: (() -> Unit)? = null
+    private var updateCast: (() -> Unit)? = null
     private var selectTimer: ((SleepTimer) -> Unit)? = null
     private var updateOptions: (() -> Unit)? = null
     private var timerJob: Job? = null
@@ -157,6 +161,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
     private var chapterRange: IntRange? = null
     private var fadeDurationMs: Long = 0L
     private var activeFader: SleepTimerVolumeFader? = null
+    private var sharedCustomBackend: CustomTtsBackend? = null
+
+    private fun customBackend(): CustomTtsBackend =
+        sharedCustomBackend ?: CustomTtsBackend(applicationContext).also { sharedCustomBackend = it }
 
     private fun clearTimer(restoreVolume: Boolean = true) {
         timerJob?.cancel()
@@ -241,7 +249,11 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             SpeechCommand.PAUSE -> session?.player?.pause()
             SpeechCommand.PLAY -> session?.player?.play()
             SpeechCommand.SPEED -> session?.player?.setPlaybackSpeed(speechSpeed())
-            SpeechCommand.VOICE -> updateVoice?.invoke()
+            SpeechCommand.VOICE -> {
+                updateVoice?.invoke()
+                updateCast?.invoke()
+            }
+            SpeechCommand.CAST -> updateCast?.invoke()
             SpeechCommand.PREVIOUS_SENTENCE, SpeechCommand.NEXT_SENTENCE ->
                 (session?.player as? SpeechNotificationPlayer)?.skipSentence(forward = command == SpeechCommand.NEXT_SENTENCE)
             SpeechCommand.STOP -> onStopRequested()
@@ -289,11 +301,21 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             timerJob = null
             currentRequest = startId
             updateVoice = null
+            updateCast = null
             selectTimer = null
             updateOptions = null
             playbackJob?.cancel()
-            mutableState.value = SpeechState(id, if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
-                sleepTimer = chosenTimer, sleepTimerDeadlineMs = chosenDeadline)
+            val pendingPassage = if (startPlaying) {
+                SpeechResume.parseSavedLocator(locatorJson)
+                    ?.takeIf { !it.text.highlight.isNullOrEmpty() && it.locations["speechOffset"] != null }
+            } else null
+            mutableState.value = SpeechState(
+                id,
+                if (startPlaying) SpeechStatus.LOADING else SpeechStatus.PREPARING,
+                pendingPassage = pendingPassage,
+                sleepTimer = chosenTimer,
+                sleepTimerDeadlineMs = chosenDeadline,
+            )
             playbackJob = scope.launch {
                 playbackLock.withLock { read(id, locatorJson, startId, opening) }
             }
@@ -334,11 +356,15 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             }
             val publication = requireNotNull(opened)
             val bookLocale = publication.metadata.language?.locale?.takeIf { it.language.isNotEmpty() }
-            val preferred = prefs.getString(speechVoiceKey(id), null)
+            val preferred = ReadAloudPrefs.effectiveNarratorVoice(this@ReadAloudService, id)
             val customVoices = withContext(Dispatchers.IO) { CustomVoices.list(this@ReadAloudService) }
-            val preferredCustom = CustomVoices.customVoiceId(preferred)
-                ?.let { cid -> customVoices.firstOrNull { it.id == cid } }
+            val preferredCustomSel = CustomVoices.parsePreference(preferred)
+            val preferredCustom = preferredCustomSel
+                ?.let { sel -> customVoices.firstOrNull { it.id == sel.voiceId } }
                 ?.takeIf { withContext(Dispatchers.IO) { CustomVoices.verifyIntegrity(this@ReadAloudService, it) } }
+            val preferredCustomSid = preferredCustom?.let { pack ->
+                (preferredCustomSel?.speakerId ?: 0).coerceIn(0, (pack.numSpeakers - 1).coerceAtLeast(0))
+            } ?: 0
             val hasSystemVoice = installedVoices.isNotEmpty() &&
                 (bookLocale == null || installedVoices.any { it.name == preferred } ||
                     rankedSpeechVoices(installedVoices, bookLocale).isNotEmpty())
@@ -347,6 +373,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     ?.takeIf { withContext(Dispatchers.IO) { CustomVoices.verifyIntegrity(this@ReadAloudService, it) } }
             } else null
             val initialCustomVoice = preferredCustom ?: fallbackCustom
+            val initialCustomSpeakerId = if (preferredCustom != null) preferredCustomSid else 0
             if (initialCustomVoice == null && !hasSystemVoice) {
                 throw VoiceSetupRequired(bookLocale)
             }
@@ -374,9 +401,16 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                                 context = this@ReadAloudService,
                                 androidEngine = androidEngine,
                                 initialCustomVoice = initialCustomVoice,
+                                initialCustomSpeakerId = initialCustomSpeakerId,
                                 initialLanguage = bookLocale ?: Locale.getDefault(),
                                 initialPreferences = preferences,
+                                sharedCustomBackend = customBackend(),
                             )
+                            hybrid.onActiveSpeakerChanged = { speaker, voiceLabel ->
+                                mutableState.update {
+                                    if (it.bookId == id) it.copy(activeSpeaker = speaker, activeVoiceLabel = voiceLabel) else it
+                                }
+                            }
                             hybridEngine = hybrid
                             Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
                         } else if (initialCustomVoice != null) {
@@ -384,9 +418,16 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                                 context = this@ReadAloudService,
                                 androidEngine = null,
                                 initialCustomVoice = initialCustomVoice,
+                                initialCustomSpeakerId = initialCustomSpeakerId,
                                 initialLanguage = bookLocale ?: Locale.getDefault(),
                                 initialPreferences = preferences,
+                                sharedCustomBackend = customBackend(),
                             )
+                            hybrid.onActiveSpeakerChanged = { speaker, voiceLabel ->
+                                mutableState.update {
+                                    if (it.bookId == id) it.copy(activeSpeaker = speaker, activeVoiceLabel = voiceLabel) else it
+                                }
+                            }
                             hybridEngine = hybrid
                             Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
                         } else {
@@ -397,9 +438,16 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                             context = this@ReadAloudService,
                             androidEngine = null,
                             initialCustomVoice = initialCustomVoice,
+                            initialCustomSpeakerId = initialCustomSpeakerId,
                             initialLanguage = bookLocale ?: Locale.getDefault(),
                             initialPreferences = preferences,
+                            sharedCustomBackend = customBackend(),
                         )
+                        hybrid.onActiveSpeakerChanged = { speaker, voiceLabel ->
+                            mutableState.update {
+                                if (it.bookId == id) it.copy(activeSpeaker = speaker, activeVoiceLabel = voiceLabel) else it
+                            }
+                        }
                         hybridEngine = hybrid
                         Try.success(SleepTimerSpeechEngine(hybrid, scope) { prepareUtterance(it) })
                     } else {
@@ -451,7 +499,30 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             val initialSection = recordSection(startPassage ?: player.location.value.utteranceLocator)
             var controlsRef: CallAwarePlayer? = null
             updateVoice = { applyVoice(id, player, hybridEngine, installedVoices, bookLanguage, controlsRef) }
+            updateCast = {
+                val engine = hybridEngine
+                if (engine != null) {
+                    val enabled = ReadAloudPrefs.isLiveCastEnabled(this@ReadAloudService, id)
+                    if (!enabled) {
+                        engine.setLiveCastRouter(null)
+                        mutableState.update { if (it.bookId == id) it.copy(activeSpeaker = null, activeVoiceLabel = null) else it }
+                    } else {
+                        scope.launch {
+                            val chars = withContext(Dispatchers.IO) { library.books.charactersForBook(id) }
+                            val validCustom = withContext(Dispatchers.IO) { CustomVoices.list(this@ReadAloudService) }
+                            if (currentRequest == startId && ReadAloudPrefs.isLiveCastEnabled(this@ReadAloudService, id) && chars.isNotEmpty()) {
+                                engine.setLiveCastRouter(LiveCastRouter(chars), validCustom)
+                            } else if (currentRequest == startId) {
+                                engine.setLiveCastRouter(null)
+                                mutableState.update { if (it.bookId == id) it.copy(activeSpeaker = null, activeVoiceLabel = null) else it }
+                            }
+                        }
+                    }
+                }
+            }
             updateVoice?.invoke()
+            hybridEngine?.warmUpIfCustom()
+            updateCast?.invoke()
             mutableState.update {
                 it.copy(
                     language = bookLanguage.takeIf { locale -> locale.language.isNotEmpty() },
@@ -583,6 +654,9 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                 }
             }
 
+            val lookahead = ChapterSentenceLookahead(publication, scope, bookLocale).also {
+                it.preload((startPassage ?: player.location.value.utteranceLocator).href)
+            }
             prepareUtterance = prepare@{ text ->
                 if (currentRequest != startId) return@prepare null
                 val current = passage()
@@ -603,6 +677,13 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                     checkpoint = null
                     checkpointOffset = 0
                 }
+                val upcoming = lookahead.nextAfter(current.href, text, count = 2)
+                hybridEngine?.setNextUtteranceContext(
+                    href = current.href.toString(),
+                    fullText = text,
+                    dropOffset = resumeAt,
+                    upcomingTexts = upcoming,
+                )
                 resumeAt
             }
             countdown()
@@ -659,6 +740,7 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                         mutableState.update {
                             if (it.bookId == id) it.copy(
                                 passage = passage,
+                                pendingPassage = null,
                                 wordOffset = frozen ?: location.range?.first ?: offset,
                                 chapterTimerAvailable = chapters?.chapterAt(passage.href) != null,
                                 sectionLabel = section ?: it.sectionLabel,
@@ -685,7 +767,18 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
                                 started -> SpeechStatus.PAUSED
                                 else -> SpeechStatus.READY
                             }
-                            mutableState.update { it.copy(status = status) }
+                            val resolvedPassage = if (status == SpeechStatus.PLAYING) {
+                                SpeechPassage.withContext(player.location.value.utteranceLocator)
+                            } else null
+                            mutableState.update {
+                                it.copy(
+                                    status = status,
+                                    passage = it.passage ?: resolvedPassage,
+                                    pendingPassage = null,
+                                    activeSpeaker = if (status == SpeechStatus.PLAYING) it.activeSpeaker else null,
+                                    activeVoiceLabel = if (status == SpeechStatus.PLAYING) it.activeVoiceLabel else null,
+                                )
+                            }
                             false
                         }
                     }
@@ -714,7 +807,8 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
             throw e
         } catch (e: Exception) {
             if (currentRequest == startId) {
-                mutableState.update { it.copy(status = SpeechStatus.ERROR, needsVoiceSetup = e is VoiceSetupRequired,
+                mutableState.update { it.copy(status = SpeechStatus.ERROR, pendingPassage = null,
+                    needsVoiceSetup = e is VoiceSetupRequired,
                     message = (e as? IOException)?.message ?: "Could not start read-aloud.") }
             }
         } finally {
@@ -938,14 +1032,21 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         bookLanguage: Locale,
         controls: CallAwarePlayer?,
     ) {
-        val preferred = settings(this).getString(speechVoiceKey(bookId), null)
-        val custom = CustomVoices.findValid(this, preferred)
+        val preferred = ReadAloudPrefs.effectiveNarratorVoice(this, bookId)
+        val customSel = CustomVoices.parsePreference(preferred)
+        val custom = customSel?.let { CustomVoices.findValid(this, it.voiceId) }
             ?.takeIf { CustomVoices.verifyIntegrity(this, it) }
+        val customSid = custom?.let { pack ->
+            (customSel?.speakerId ?: 0).coerceIn(0, (pack.numSpeakers - 1).coerceAtLeast(0))
+        } ?: 0
         val wasPlaying = controls?.playWhenReady == true
         val wasCustom = hybrid?.isUsingCustomVoice() == true
+        val prevVoiceId = hybrid?.currentCustomVoiceId()
+        val prevSpeakerId = hybrid?.currentCustomSpeakerId()
         if (custom != null) {
-            hybrid?.setCustomVoice(custom)
-            if (wasPlaying && !wasCustom) {
+            val changed = !wasCustom || prevVoiceId != custom.id || prevSpeakerId != customSid
+            hybrid?.setCustomVoice(custom, customSid)
+            if (wasPlaying && changed) {
                 controls?.pause()
                 controls?.play()
             }
@@ -954,10 +1055,10 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         if (installed.isEmpty()) {
             val fallback = pickBestCustomVoice(CustomVoices.list(this), bookLanguage)
                 ?.takeIf { CustomVoices.verifyIntegrity(this, it) }
-            hybrid?.setCustomVoice(fallback)
+            hybrid?.setCustomVoice(fallback, 0)
             return
         }
-        hybrid?.setCustomVoice(null)
+        hybrid?.setCustomVoice(null, 0)
         val voice = if (installed.any { it.name == preferred }) {
             speech.voices.firstOrNull { it.id.value == preferred && !it.requiresNetwork }
         } else null
@@ -1015,22 +1116,117 @@ class ReadAloudService : MediaSessionService(), TtsNavigator.Listener {
         selectTimer = null
         updateOptions = null
         updateVoice = null
+        updateCast = null
         mutableState.value = SpeechState()
         val player = session?.player
         releaseMediaSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
         player?.pause()
         playbackJob?.cancel()
+        sharedCustomBackend?.releaseModel()
         stopSelf()
     }
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
         scope.cancel()
+        sharedCustomBackend?.close()
+        sharedCustomBackend = null
         activeFader?.restoreImmediately()
         activeFader = null
         releaseMediaSession()
         if (state.value.status != SpeechStatus.ERROR) mutableState.value = SpeechState()
         super.onDestroy()
+    }
+}
+
+/**
+ * Asynchronously indexes the tokenized sentences of the active chapter so CustomTtsBackend
+ * can pre-synthesize sentence N+1 while sentence N plays, cutting inter-sentence gaps to ~0 ms.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private class ChapterSentenceLookahead(
+    private val publication: Publication,
+    private val scope: CoroutineScope,
+    private val language: Locale?,
+) {
+    @Volatile private var cachedHref: String? = null
+    @Volatile private var sentences: List<String> = emptyList()
+    @Volatile private var normalizedSentences: List<String> = emptyList()
+    @Volatile private var loadingHref: String? = null
+    private var lastIndex: Int = -1
+
+    private fun normalize(text: String): String =
+        text.trim().replace(Regex("\\s+"), " ")
+
+    fun preload(href: Url) {
+        val hrefKey = href.removeFragment().toString()
+        if (cachedHref == hrefKey || loadingHref == hrefKey) return
+        loadingHref = hrefKey
+        lastIndex = -1
+        scope.launch(Dispatchers.IO) {
+            val loaded = runCatching {
+                val link = publication.readingOrder.firstOrNull {
+                    it.url().removeFragment().isEquivalent(href.removeFragment())
+                } ?: return@runCatching emptyList()
+                val res = publication.get(link) ?: return@runCatching emptyList()
+                val html = try {
+                    res.read().getOrNull()?.decodeToString().orEmpty()
+                } finally {
+                    res.close()
+                }
+                if (html.isBlank()) return@runCatching emptyList()
+                val doc = org.jsoup.Jsoup.parse(html)
+                doc.select("script, style, nav").remove()
+                val tokenizer = SpeechPassage.tokenizer(language?.let(::Language))
+                val out = ArrayList<String>()
+                val blocks = doc.select("p, blockquote, h1, h2, h3, h4, h5, h6")
+                for (el in blocks) {
+                    val blockText = el.text().trim()
+                    if (blockText.isEmpty()) continue
+                    for (range in tokenizer.tokenize(blockText)) {
+                        val s = blockText.substring(range).trim()
+                        if (s.isNotEmpty()) out += s
+                    }
+                }
+                out
+            }.getOrDefault(emptyList())
+            if (loadingHref == hrefKey) {
+                cachedHref = hrefKey
+                sentences = loaded
+                normalizedSentences = loaded.map(::normalize)
+                lastIndex = -1
+            }
+        }
+    }
+
+    fun nextAfter(href: Url, currentText: String, count: Int = 2): List<String> {
+        val hrefKey = href.removeFragment().toString()
+        if (cachedHref != hrefKey) {
+            preload(href)
+            return emptyList()
+        }
+
+        val normList = normalizedSentences
+        val rawList = sentences
+        if (normList.isEmpty()) return emptyList()
+        val target = normalize(currentText)
+        if (target.isEmpty()) return emptyList()
+
+        // First search forward from last matched position for O(1) monotonic lookup.
+        var found = -1
+        val startIdx = (lastIndex + 1).coerceIn(0, normList.lastIndex)
+        for (i in startIdx until minOf(normList.size, startIdx + 24)) {
+            if (normList[i] == target) {
+                found = i
+                break
+            }
+        }
+        if (found < 0) {
+            found = normList.indexOfFirst { it == target }
+        }
+        if (found < 0) return emptyList()
+        lastIndex = found
+        return (1..count).mapNotNull { offset -> rawList.getOrNull(found + offset) }
     }
 }

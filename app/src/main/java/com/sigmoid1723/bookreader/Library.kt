@@ -194,11 +194,41 @@ interface BookDao {
 
     @Delete
     suspend fun deleteHighlight(highlight: Highlight)
+
+    @Query("SELECT * FROM book_characters WHERE bookId = :bookId ORDER BY dialogueCount DESC, displayName COLLATE NOCASE, id")
+    fun observeCharacters(bookId: String): Flow<List<BookCharacter>>
+
+    @Query("SELECT * FROM book_characters WHERE bookId = :bookId ORDER BY dialogueCount DESC, displayName COLLATE NOCASE, id")
+    suspend fun charactersForBook(bookId: String): List<BookCharacter>
+
+    @Query("SELECT * FROM book_characters WHERE bookId != '$SAMPLE_BOOK_ID' ORDER BY bookId ASC, dialogueCount DESC, id ASC")
+    suspend fun allCharacters(): List<BookCharacter>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCharacter(character: BookCharacter): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCharacters(characters: List<BookCharacter>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCharacterIfAbsent(character: BookCharacter): Long
+
+    @Update
+    suspend fun updateCharacter(character: BookCharacter)
+
+    @Delete
+    suspend fun deleteCharacter(character: BookCharacter)
+
+    @Query("DELETE FROM book_characters WHERE bookId = :bookId")
+    suspend fun deleteCharactersForBook(bookId: String)
+
+    @Query("UPDATE book_characters SET voicePreference = NULL WHERE voicePreference = :prefix OR voicePreference LIKE :prefix || ':%'")
+    suspend fun clearCustomVoiceAssignments(prefix: String)
 }
 
 @Database(
-    entities = [Book::class, Bookmark::class, Highlight::class, Shelf::class, BookShelf::class],
-    version = 8,
+    entities = [Book::class, Bookmark::class, Highlight::class, Shelf::class, BookShelf::class, BookCharacter::class],
+    version = 9,
     exportSchema = false,
 )
 abstract class LibraryDatabase : RoomDatabase() {
@@ -292,6 +322,27 @@ abstract class LibraryDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_book_shelves_shelfId ON book_shelves (shelfId)")
             }
         }
+
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS book_characters (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bookId TEXT NOT NULL,
+                        canonicalKey TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        aliases TEXT NOT NULL,
+                        genderHint TEXT NOT NULL,
+                        dialogueCount INTEGER NOT NULL,
+                        voicePreference TEXT,
+                        pitchShift REAL NOT NULL,
+                        FOREIGN KEY(bookId) REFERENCES books(id) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_characters_bookId ON book_characters (bookId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_book_characters_bookId_canonicalKey ON book_characters (bookId, canonicalKey)")
+            }
+        }
     }
 }
 
@@ -305,7 +356,7 @@ class BookreaderApp : Application() {
             .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3,
                 LibraryDatabase.MIGRATION_3_4, LibraryDatabase.MIGRATION_4_5,
                 LibraryDatabase.MIGRATION_5_6, LibraryDatabase.MIGRATION_6_7,
-                LibraryDatabase.MIGRATION_7_8)
+                LibraryDatabase.MIGRATION_7_8, LibraryDatabase.MIGRATION_8_9)
             .build()
         Library(this, db.books(), db)
     }
@@ -358,6 +409,23 @@ class Library(
     private val fileSizes = ConcurrentHashMap<String, Long>()
 
     fun file(book: Book) = File(directory, "${book.id}.${book.format.lowercase()}")
+
+    internal suspend fun replaceCharacters(bookId: String, characters: List<BookCharacter>) {
+        val db = database
+        if (db != null) {
+            db.withTransaction {
+                books.deleteCharactersForBook(bookId)
+                if (characters.isNotEmpty()) {
+                    books.insertCharacters(characters.map { it.copy(id = 0, bookId = bookId) })
+                }
+            }
+        } else {
+            books.deleteCharactersForBook(bookId)
+            if (characters.isNotEmpty()) {
+                books.insertCharacters(characters.map { it.copy(id = 0, bookId = bookId) })
+            }
+        }
+    }
 
     internal fun booksDirectory(): File = directory
 

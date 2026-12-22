@@ -1,6 +1,7 @@
 package com.sigmoid1723.bookreader
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -9,6 +10,7 @@ import android.media.AudioTrack
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
+import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import java.io.BufferedInputStream
 import java.io.EOFException
@@ -41,6 +43,229 @@ internal enum class CustomVoiceEngineType(val label: String) {
     KOKORO("Kokoro"),
     MATCHA("Matcha"),
     KITTEN("Kitten"),
+    SUPERTONIC("Supertonic"),
+}
+
+internal enum class VoiceGender(val label: String) {
+    FEMALE("Female"),
+    MALE("Male"),
+    NEUTRAL("Neutral"),
+}
+
+internal data class VoiceSpeakerInfo(
+    val speakerId: Int,
+    val name: String,
+    val detail: String,
+    val gender: VoiceGender,
+    val languageCode: String = "",
+)
+
+internal data class CustomVoiceSelection(
+    val voiceId: String,
+    val speakerId: Int,
+)
+
+internal data class RecommendedVoicePack(
+    val id: String,
+    val title: String,
+    val badge: String,
+    val sizeLabel: String,
+    val voicesLabel: String,
+    val detail: String,
+    val downloadUrl: String,
+)
+
+internal object VoiceSpeakerCatalog {
+    private val KOKORO_EN_V019 = listOf(
+        "af", "af_bella", "af_nicole", "af_sarah", "af_sky",
+        "am_adam", "am_michael",
+        "bf_emma", "bf_isabella",
+        "bm_george", "bm_lewis",
+    )
+
+    private val KOKORO_MULTI_V10 = listOf(
+        "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore",
+        "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
+        "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
+        "am_michael", "am_onyx", "am_puck", "am_santa",
+        "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
+        "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
+        "ef_dora", "em_alex", "em_santa",
+        "ff_siwis",
+        "hf_alpha", "hf_beta", "hm_omega", "hm_psi",
+        "if_sara", "im_nicola",
+        "jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo",
+        "pf_dora", "pm_alex", "pm_santa",
+        "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
+        "zm_yunjian", "zm_yunxi", "zm_yunxia", "em_santa",
+    )
+
+    private val KOKORO_LANG_LABEL = mapOf(
+        'a' to "US",
+        'b' to "UK",
+        'e' to "ES",
+        'f' to "FR",
+        'h' to "HI",
+        'i' to "IT",
+        'j' to "JA",
+        'p' to "PT",
+        'z' to "ZH",
+    )
+
+    private val KOKORO_LANG_CODE = mapOf(
+        'a' to "en",
+        'b' to "en",
+        'e' to "es",
+        'f' to "fr",
+        'h' to "hi",
+        'i' to "it",
+        'j' to "ja",
+        'p' to "pt",
+        'z' to "zh",
+    )
+
+    private val SUPERTONIC_VOICES = listOf(
+        Triple("Clara (F1)", "Female · Warm", VoiceGender.FEMALE),
+        Triple("Nora (F2)", "Female · Clear", VoiceGender.FEMALE),
+        Triple("Maya (F3)", "Female · Bright", VoiceGender.FEMALE),
+        Triple("Elena (F4)", "Female · Expressive", VoiceGender.FEMALE),
+        Triple("Grace (F5)", "Female · Calm", VoiceGender.FEMALE),
+        Triple("Arthur (M1)", "Male · Deep", VoiceGender.MALE),
+        Triple("Liam (M2)", "Male · Clear", VoiceGender.MALE),
+        Triple("Marcus (M3)", "Male · Steady", VoiceGender.MALE),
+        Triple("Owen (M4)", "Male · Warm", VoiceGender.MALE),
+        Triple("Julian (M5)", "Male · Crisp", VoiceGender.MALE),
+    )
+
+    fun speakersFor(voice: CustomVoice): List<VoiceSpeakerInfo> {
+        val count = voice.numSpeakers.coerceAtLeast(1)
+        if (voice.speakerNames.size >= count) {
+            return (0 until count).map { sid -> fromRawSpeakerId(sid, voice.speakerNames[sid]) }
+        }
+        return when (voice.engineType) {
+            CustomVoiceEngineType.KOKORO -> when (count) {
+                KOKORO_MULTI_V10.size, 53 -> (0 until count).map { sid ->
+                    fromKokoroId(sid, KOKORO_MULTI_V10[sid])
+                }
+                KOKORO_EN_V019.size -> KOKORO_EN_V019.mapIndexed { sid, raw -> fromKokoroId(sid, raw) }
+                else -> (0 until count).map { sid ->
+                    val raw = KOKORO_MULTI_V10.getOrNull(sid)
+                    if (raw != null && count >= 12) fromKokoroId(sid, raw)
+                    else VoiceSpeakerInfo(
+                        speakerId = sid,
+                        name = "Voice ${sid + 1}",
+                        detail = "Voice ${sid + 1}",
+                        gender = if (sid % 2 == 0) VoiceGender.FEMALE else VoiceGender.MALE,
+                        languageCode = voice.locale.language,
+                    )
+                }
+            }
+            CustomVoiceEngineType.KITTEN -> (0 until count).map { sid ->
+                val gender = if (sid % 2 == 0) VoiceGender.MALE else VoiceGender.FEMALE
+                VoiceSpeakerInfo(
+                    speakerId = sid,
+                    name = "Voice ${sid + 1}",
+                    detail = if (count == 8) "Expressive ${gender.label}" else gender.label,
+                    gender = gender,
+                    languageCode = voice.locale.language.ifEmpty { "en" },
+                )
+            }
+            CustomVoiceEngineType.SUPERTONIC -> when {
+                count == SUPERTONIC_VOICES.size -> SUPERTONIC_VOICES.mapIndexed { sid, (name, detail, gender) ->
+                    VoiceSpeakerInfo(
+                        speakerId = sid,
+                        name = name,
+                        detail = detail,
+                        gender = gender,
+                        languageCode = "",
+                    )
+                }
+                count >= 2 -> {
+                    val half = count / 2
+                    (0 until count).map { sid ->
+                        val isFemale = sid < half
+                        val gender = if (isFemale) VoiceGender.FEMALE else VoiceGender.MALE
+                        val label = if (isFemale) "Voice F${sid + 1}" else "Voice M${sid - half + 1}"
+                        VoiceSpeakerInfo(
+                            speakerId = sid,
+                            name = label,
+                            detail = "${gender.label} style",
+                            gender = gender,
+                        )
+                    }
+                }
+                else -> listOf(
+                    VoiceSpeakerInfo(
+                        speakerId = 0,
+                        name = "Style 1",
+                        detail = "Default style",
+                        gender = VoiceGender.NEUTRAL,
+                    )
+                )
+            }
+            CustomVoiceEngineType.VITS, CustomVoiceEngineType.MATCHA -> (0 until count).map { sid ->
+                VoiceSpeakerInfo(
+                    speakerId = sid,
+                    name = "Speaker ${sid + 1}",
+                    detail = if (count == 1) "Default voice" else "Speaker ${sid + 1}",
+                    gender = VoiceGender.NEUTRAL,
+                )
+            }
+        }
+    }
+
+    fun speakerInfo(voice: CustomVoice, speakerId: Int): VoiceSpeakerInfo {
+        val list = speakersFor(voice)
+        val clamped = speakerId.coerceIn(0, list.lastIndex)
+        return list[clamped]
+    }
+
+    private fun fromKokoroId(sid: Int, raw: String): VoiceSpeakerInfo {
+        val clean = raw.lowercase(Locale.US)
+        val first = clean.getOrNull(0)
+        val lang = first?.let { KOKORO_LANG_LABEL[it] }.orEmpty()
+        val langCode = first?.let { KOKORO_LANG_CODE[it] }.orEmpty()
+        val gender = when (clean.getOrNull(1)) {
+            'f' -> VoiceGender.FEMALE
+            'm' -> VoiceGender.MALE
+            else -> VoiceGender.NEUTRAL
+        }
+        val given = clean.substringAfter('_', "").takeIf { it.isNotEmpty() }
+            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            ?: "Default"
+        val detail = listOfNotNull(lang.takeIf { it.isNotEmpty() }, gender.label.takeUnless { gender == VoiceGender.NEUTRAL })
+            .joinToString(" ")
+            .ifEmpty { "Voice ${sid + 1}" }
+        return VoiceSpeakerInfo(
+            speakerId = sid,
+            name = given,
+            detail = detail,
+            gender = gender,
+            languageCode = langCode,
+        )
+    }
+
+    private fun fromRawSpeakerId(sid: Int, raw: String): VoiceSpeakerInfo {
+        val trimmed = raw.trim()
+        if (trimmed.matches(Regex("^[a-z]{2}_[a-z0-9]+$", RegexOption.IGNORE_CASE))) {
+            return fromKokoroId(sid, trimmed)
+        }
+        val lower = trimmed.lowercase(Locale.US)
+        val gender = when {
+            lower.endsWith("_f") || "female" in lower || lower.startsWith("af_") || lower.startsWith("bf_") -> VoiceGender.FEMALE
+            lower.endsWith("_m") || "male" in lower || lower.startsWith("am_") || lower.startsWith("bm_") -> VoiceGender.MALE
+            else -> VoiceGender.NEUTRAL
+        }
+        val niceName = trimmed.replace('_', ' ').replace('-', ' ').trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            }
+            .ifEmpty { "Speaker ${sid + 1}" }
+        val detail = if (gender != VoiceGender.NEUTRAL) gender.label else "Speaker ${sid + 1}"
+        return VoiceSpeakerInfo(speakerId = sid, name = niceName, detail = detail, gender = gender)
+    }
 }
 
 internal data class CustomVoice(
@@ -55,7 +280,7 @@ internal data class CustomVoice(
     val modelFile: String,
     val vocoderFile: String = "",
     val voicesFile: String = "",
-    val tokensFile: String,
+    val tokensFile: String = "",
     val lexiconFile: String = "",
     val dataDir: String = "",
     val dictDir: String = "",
@@ -63,8 +288,17 @@ internal data class CustomVoice(
     val noiseScale: Float = 0.667f,
     val noiseScaleW: Float = 0.8f,
     val lengthScale: Float = 1.0f,
+    val textEncoderFile: String = "",
+    val vectorEstimatorFile: String = "",
+    val ttsJsonFile: String = "",
+    val unicodeIndexerFile: String = "",
+    val voiceStyleFile: String = "",
+    val speakerNames: List<String> = emptyList(),
 ) {
     val preferenceValue: String get() = "${CustomVoices.VOICE_PREFIX}$id"
+
+    fun preferenceValue(speakerId: Int): String =
+        if (speakerId <= 0) preferenceValue else "${CustomVoices.VOICE_PREFIX}$id:$speakerId"
 
     val locale: Locale
         get() = languageTag.takeIf { it.isNotBlank() }
@@ -76,6 +310,7 @@ internal data class CustomVoice(
         val localeLabel = locale.takeIf { it.language.isNotEmpty() }?.getDisplayName()?.takeIf { it.isNotBlank() }
         if (localeLabel != null) append(" · $localeLabel")
         append(" · ${engineType.label}")
+        if (numSpeakers > 1) append(" · $numSpeakers voices")
         if (sampleRate > 0) append(" · ${sampleRate / 1000} kHz")
     }
 }
@@ -307,14 +542,46 @@ internal object OnnxModelInspector {
 
 internal object CustomVoices {
     internal const val VOICE_PREFIX = "custom:"
+    internal const val VOICE_PACKS_GUIDE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models"
+    internal val RECOMMENDED_VOICE_PACKS: List<RecommendedVoicePack> = listOf(
+        RecommendedVoicePack(
+            id = "supertonic-2-lite",
+            title = "Supertonic 2 Lite",
+            badge = "Fastest · Low-end phones",
+            sizeLabel = "81 MB",
+            voicesLabel = "10 voices (5F + 5M)",
+            detail = "Best for older or budget phones. Ultra-fast offline narration (EN, ES, FR, PT, KO) with zero skipped character names.",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2",
+        ),
+        RecommendedVoicePack(
+            id = "supertonic-3-multi",
+            title = "Supertonic 3 Multilingual",
+            badge = "Best overall",
+            sizeLabel = "122 MB",
+            voicesLabel = "10 voices (5F + 5M)",
+            detail = "Upgraded reading accuracy across 31 languages with fast flow-matching and zero skipped names.",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2",
+        ),
+        RecommendedVoicePack(
+            id = "kokoro-int8-multi",
+            title = "Kokoro-82M Multi-Lang",
+            badge = "Flagship phones only",
+            sizeLabel = "126 MB",
+            voicesLabel = "54 voices (28 English)",
+            detail = "Largest cast variety for high-end CPUs. Heavier on battery and slower on mid/low-end phones.",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
+        ),
+    )
+    internal val DEFAULT_CLARA_PACK: RecommendedVoicePack
+        get() = RECOMMENDED_VOICE_PACKS.first()
     internal val PICKER_MIME_TYPES = arrayOf("*/*")
 
     private const val DIR_NAME = "custom-voices"
     private const val CATALOG_FILE = "catalog.json"
     private const val COPY_BUFFER_BYTES = 64 * 1024
     private const val MAX_ARCHIVE_FILES = 3_000
-    private const val MAX_SINGLE_FILE_BYTES = 350L * 1024L * 1024L
-    private const val MAX_TOTAL_BYTES = 500L * 1024L * 1024L
+    private const val MAX_SINGLE_FILE_BYTES = 450L * 1024L * 1024L
+    private const val MAX_TOTAL_BYTES = 650L * 1024L * 1024L
     private const val MAX_TOKENS_BYTES = 5L * 1024L * 1024L
     private const val MAX_JSON_BYTES = 5L * 1024L * 1024L
 
@@ -328,13 +595,39 @@ internal object CustomVoices {
     // Instrumentation can override audio preview synthesis when using synthetic test voices.
     internal var previewOverride: (suspend (CustomVoice, String, Float) -> Boolean)? = null
 
-    fun customVoiceId(preferenceValue: String?): String? {
+    fun parsePreference(preferenceValue: String?): CustomVoiceSelection? {
         if (preferenceValue == null || !preferenceValue.startsWith(VOICE_PREFIX)) return null
-        val id = preferenceValue.removePrefix(VOICE_PREFIX).lowercase(Locale.US)
-        return id.takeIf { VALID_ID.matches(it) }
+        val payload = preferenceValue.removePrefix(VOICE_PREFIX)
+        val colon = payload.indexOf(':')
+        val rawId = (if (colon >= 0) payload.substring(0, colon) else payload).lowercase(Locale.US)
+        if (!VALID_ID.matches(rawId)) return null
+        val speakerId = if (colon >= 0) {
+            payload.substring(colon + 1).toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        } else 0
+        return CustomVoiceSelection(voiceId = rawId, speakerId = speakerId)
     }
 
-    fun isCustomPreference(preferenceValue: String?): Boolean = customVoiceId(preferenceValue) != null
+    fun customVoiceId(preferenceValue: String?): String? = parsePreference(preferenceValue)?.voiceId
+
+    fun isCustomPreference(preferenceValue: String?): Boolean = parsePreference(preferenceValue) != null
+
+    fun openVoicePacksGuide(context: Context): Boolean = openVoicePackDownload(context, VOICE_PACKS_GUIDE_URL)
+
+    fun openVoicePackDownload(context: Context, url: String): Boolean = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    }.getOrDefault(false)
+
+    internal fun supertonicLanguageCode(languageTag: String?): String {
+        val code = languageTag.orEmpty().trim()
+            .substringBefore('-')
+            .substringBefore('_')
+            .lowercase(Locale.US)
+        return if (code.length == 2 && code.all { it in 'a'..'z' }) code else "en"
+    }
 
     private fun rootDirectory(context: Context): File = File(context.filesDir, DIR_NAME)
 
@@ -358,14 +651,29 @@ internal object CustomVoices {
                 ?: continue
             val modelFile = obj.optString("modelFile", "")
             val tokensFile = obj.optString("tokensFile", "")
-            if (modelFile.isBlank() || tokensFile.isBlank()) continue
+            if (modelFile.isBlank() || (engineType != CustomVoiceEngineType.SUPERTONIC && tokensFile.isBlank())) continue
+            val speakersArr = obj.optJSONArray("speakerNames")
+            val speakerNames = if (speakersArr != null) {
+                (0 until speakersArr.length()).mapNotNull { idx ->
+                    speakersArr.optString(idx, "").takeIf { it.isNotBlank() }
+                }
+            } else emptyList()
+            val numSpeakers = obj.optInt("numSpeakers", 1).coerceAtLeast(1)
+            val rawName = CustomFonts.sanitizeDisplayName(obj.optString("name", "")).ifEmpty { "Custom voice" }
+            val normalizedName = if (engineType == CustomVoiceEngineType.KOKORO &&
+                (rawName.equals("Model.int8", ignoreCase = true) ||
+                    rawName.equals("Model.fp16", ignoreCase = true) ||
+                    rawName.equals("Model", ignoreCase = true))
+            ) {
+                if (numSpeakers > 11) "Kokoro Multi-Lang" else "Kokoro English"
+            } else rawName
             val voice = CustomVoice(
                 id = id,
-                name = CustomFonts.sanitizeDisplayName(obj.optString("name", "")).ifEmpty { "Custom voice" },
+                name = normalizedName,
                 engineType = engineType,
                 languageTag = obj.optString("languageTag", ""),
                 sampleRate = obj.optInt("sampleRate", 22_050),
-                numSpeakers = obj.optInt("numSpeakers", 1).coerceAtLeast(1),
+                numSpeakers = numSpeakers,
                 totalBytes = obj.optLong("totalBytes", 0L),
                 addedAt = obj.optLong("addedAt", 0L),
                 modelFile = modelFile,
@@ -379,6 +687,12 @@ internal object CustomVoices {
                 noiseScale = obj.optDouble("noiseScale", 0.667).toFloat(),
                 noiseScaleW = obj.optDouble("noiseScaleW", 0.8).toFloat(),
                 lengthScale = obj.optDouble("lengthScale", 1.0).toFloat(),
+                textEncoderFile = obj.optString("textEncoderFile", ""),
+                vectorEstimatorFile = obj.optString("vectorEstimatorFile", ""),
+                ttsJsonFile = obj.optString("ttsJsonFile", ""),
+                unicodeIndexerFile = obj.optString("unicodeIndexerFile", ""),
+                voiceStyleFile = obj.optString("voiceStyleFile", ""),
+                speakerNames = speakerNames,
             )
             if (hasRequiredFilesOnDisk(context, voice)) {
                 result += voice
@@ -411,6 +725,11 @@ internal object CustomVoices {
             noiseScaleW = voice.noiseScaleW,
             lengthScale = voice.lengthScale,
             languageTag = voice.languageTag,
+            textEncoderFile = voice.textEncoderFile,
+            vectorEstimatorFile = voice.vectorEstimatorFile,
+            ttsJsonFile = voice.ttsJsonFile,
+            unicodeIndexerFile = voice.unicodeIndexerFile,
+            voiceStyleFile = voice.voiceStyleFile,
         )
     }
 
@@ -478,6 +797,12 @@ internal object CustomVoices {
                     noiseScale = prepared.noiseScale,
                     noiseScaleW = prepared.noiseScaleW,
                     lengthScale = prepared.lengthScale,
+                    textEncoderFile = prepared.textEncoderFile,
+                    vectorEstimatorFile = prepared.vectorEstimatorFile,
+                    ttsJsonFile = prepared.ttsJsonFile,
+                    unicodeIndexerFile = prepared.unicodeIndexerFile,
+                    voiceStyleFile = prepared.voiceStyleFile,
+                    speakerNames = prepared.speakerNames,
                 )
                 verifiedIntegrity[id] = true
                 saveCatalog(context, listOf(installed) + existingList)
@@ -496,22 +821,61 @@ internal object CustomVoices {
             saveCatalog(context, updated)
             verifiedIntegrity.remove(id)
             voiceDirectory(context, id).deleteRecursively()
-            // Clear any per-book voice references pointing to the removed custom voice so playback falls back cleanly.
+            // Clear any per-book voice references pointing to the removed custom voice (including speaker IDs).
             val readAloudPrefs = ReadAloudService.settings(context)
-            val prefVal = target.preferenceValue
             val keysToRemove = readAloudPrefs.all.entries
-                .filter { (key, value) -> key.startsWith("voice:") && value == prefVal }
+                .filter { (key, value) -> key.startsWith("voice:") && customVoiceId(value as? String) == id }
                 .map { it.key }
             if (keysToRemove.isNotEmpty()) {
                 readAloudPrefs.edit().apply {
                     keysToRemove.forEach { remove(it) }
                 }.apply()
             }
+            if (customVoiceId(ReadAloudPrefs.getDefaultNarratorVoice(context)) == id) {
+                ReadAloudPrefs.setDefaultNarratorVoice(context, null)
+            }
+            runCatching {
+                (context.applicationContext as? BookreaderApp)?.library?.books
+                    ?.clearCustomVoiceAssignments("${VOICE_PREFIX}$id")
+            }
             true
         }
     }
 
-    suspend fun preview(context: Context, voice: CustomVoice, sample: String, speed: Float): Boolean {
+    internal fun orderKokoroLexicons(paths: List<String>, languageTag: String): List<String> {
+        val preferGb = languageTag.equals("en-GB", ignoreCase = true) ||
+            languageTag.equals("en_GB", ignoreCase = true)
+        return paths.sortedWith(compareBy<String>({ path ->
+            val name = path.substringAfterLast('/').lowercase(Locale.US)
+            when {
+                preferGb && name.contains("lexicon-gb-en") -> 0
+                preferGb && name.contains("lexicon-us-en") -> 1
+                !preferGb && name.contains("lexicon-us-en") -> 0
+                !preferGb && name.contains("lexicon-gb-en") -> 1
+                else -> 2
+            }
+        }, { it.substringAfterLast('/').lowercase(Locale.US) }))
+    }
+
+    internal fun filterRuleFsts(
+        paths: List<String>,
+        engineType: CustomVoiceEngineType,
+        languageTag: String,
+    ): List<String> {
+        if (engineType != CustomVoiceEngineType.KOKORO) return paths
+        if (languageTag.startsWith("zh", ignoreCase = true)) return paths
+        return paths.filterNot { path ->
+            path.substringAfterLast('/').endsWith("-zh.fst", ignoreCase = true)
+        }
+    }
+
+    suspend fun preview(
+        context: Context,
+        voice: CustomVoice,
+        sample: String,
+        speed: Float,
+        speakerId: Int = 0,
+    ): Boolean {
         previewOverride?.let { return it(voice, sample, speed) }
         return withContext(Dispatchers.IO) {
             if (!verifyIntegrity(context, voice)) return@withContext false
@@ -550,6 +914,8 @@ internal object CustomVoices {
                 val minBuffer = AudioTrack.getMinBufferSize(
                     sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
                 ).coerceAtLeast(4096)
+                val bufferBytes = maxOf(minBuffer * 4, sampleRate * 4)
+                val bufferFrames = (bufferBytes / 4).coerceAtLeast(1024)
                 track = AudioTrack.Builder()
                     .setAudioAttributes(attributes)
                     .setAudioFormat(
@@ -559,30 +925,65 @@ internal object CustomVoices {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(minBuffer * 2)
+                    .setBufferSizeInBytes(bufferBytes)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 if (kotlin.math.abs(trackSpeed - 1.0f) > 0.01f) {
                     runCatching { track.playbackParams = PlaybackParams().setSpeed(trackSpeed) }
                 }
-                track.play()
 
                 var wroteAny = false
+                var trackPlaying = false
+                var chunkCount = 0
+                val clampedSid = speakerId.coerceIn(0, (tts.numSpeakers() - 1).coerceAtLeast(0))
                 val coroutineCtx = currentCoroutineContext()
-                tts.generateWithCallback(text = sample.ifBlank { "Hello." }, sid = 0, speed = ttsSpeed) { samples ->
-                    if (cancelled.get() || !coroutineCtx.isActive) return@generateWithCallback 0
-                    if (samples.isNotEmpty()) {
-                        wroteAny = true
-                        var offset = 0
-                        while (offset < samples.size && !cancelled.get() && coroutineCtx.isActive) {
-                            val written = track.write(
-                                samples, offset, samples.size - offset, AudioTrack.WRITE_BLOCKING,
+                val normalizedSample = TtsTextNormalizer.normalizeForNeuralTts(sample).ifBlank { "Hello." }
+                val onChunk: (FloatArray) -> Int = { rawSamples ->
+                    if (cancelled.get() || !coroutineCtx.isActive) {
+                        0
+                    } else {
+                        if (rawSamples.isNotEmpty()) {
+                            wroteAny = true
+                            val samples = PcmAudioConditioner.condition(
+                                samples = rawSamples,
+                                sampleRate = sampleRate,
+                                fadeIn = chunkCount == 0,
+                                fadeOut = false,
                             )
-                            if (written <= 0) break
-                            offset += written
+                            chunkCount += 1
+                            var offset = 0
+                            if (!trackPlaying && samples.isNotEmpty() && !cancelled.get() && coroutineCtx.isActive) {
+                                val preRollCount = minOf(samples.size, (bufferFrames / 2).coerceAtLeast(1024))
+                                val preWritten = track.write(
+                                    samples, 0, preRollCount, AudioTrack.WRITE_BLOCKING,
+                                )
+                                if (preWritten > 0) {
+                                    offset += preWritten
+                                    runCatching { track.play() }
+                                    trackPlaying = true
+                                }
+                            }
+                            while (offset < samples.size && !cancelled.get() && coroutineCtx.isActive) {
+                                val written = track.write(
+                                    samples, offset, samples.size - offset, AudioTrack.WRITE_BLOCKING,
+                                )
+                                if (written <= 0) break
+                                offset += written
+                            }
                         }
+                        if (cancelled.get() || !coroutineCtx.isActive) 0 else 1
                     }
-                    if (cancelled.get() || !coroutineCtx.isActive) 0 else 1
+                }
+                if (voice.engineType == CustomVoiceEngineType.SUPERTONIC) {
+                    val config = GenerationConfig(
+                        sid = clampedSid,
+                        speed = ttsSpeed,
+                        numSteps = 5,
+                        extra = mapOf("lang" to supertonicLanguageCode(voice.languageTag)),
+                    )
+                    tts.generateWithConfigAndCallback(text = normalizedSample, config = config, callback = onChunk)
+                } else {
+                    tts.generateWithCallback(text = normalizedSample, sid = clampedSid, speed = ttsSpeed, callback = onChunk)
                 }
                 wroteAny && !cancelled.get()
             } catch (e: CancellationException) {
@@ -660,10 +1061,10 @@ internal object CustomVoices {
                     fileBytes += read
                     totalWritten += read
                     if (fileBytes > MAX_SINGLE_FILE_BYTES) {
-                        throw IOException("A file inside this voice package exceeds the 350 MB limit.")
+                        throw IOException("A file inside this voice package exceeds the 450 MB limit.")
                     }
                     if (totalWritten > MAX_TOTAL_BYTES) {
-                        throw IOException("This voice package exceeds the 500 MB uncompressed size limit.")
+                        throw IOException("This voice package exceeds the 650 MB uncompressed size limit.")
                     }
                     out.write(buffer, 0, read)
                 }
@@ -726,10 +1127,10 @@ internal object CustomVoices {
                                 written += length
                                 totalWritten += length
                                 if (written > MAX_SINGLE_FILE_BYTES) {
-                                    throw IOException("A voice file (${dest.name}) exceeds the size limit.")
+                                    throw IOException("A voice file (${dest.name}) exceeds the 450 MB size limit.")
                                 }
                                 if (totalWritten > MAX_TOTAL_BYTES) {
-                                    throw IOException("Voice archive exceeds the 500 MB uncompressed limit.")
+                                    throw IOException("Voice archive exceeds the 650 MB uncompressed limit.")
                                 }
                                 directBuffer.flip()
                                 directBuffer.get(buffer, 0, length)
@@ -864,6 +1265,12 @@ internal object CustomVoices {
         val noiseScale: Float,
         val noiseScaleW: Float,
         val lengthScale: Float,
+        val textEncoderFile: String = "",
+        val vectorEstimatorFile: String = "",
+        val ttsJsonFile: String = "",
+        val unicodeIndexerFile: String = "",
+        val voiceStyleFile: String = "",
+        val speakerNames: List<String> = emptyList(),
         val spec: NativeVoiceValidationSpec,
     )
 
@@ -898,6 +1305,99 @@ internal object CustomVoices {
         }.sortedBy { it.name }
         val fstFiles = allFiles.filter { it.name.endsWith(".fst", ignoreCase = true) }.sortedBy { it.name }
 
+        // Detect Supertonic flow-matching ONNX bundles (do not require tokens.txt or espeak-ng-data).
+        val supertonicDuration = onnxFiles.firstOrNull { it.name.contains("duration_predictor", ignoreCase = true) }
+        val supertonicTextEnc = onnxFiles.firstOrNull { it.name.contains("text_encoder", ignoreCase = true) }
+        val supertonicVectorEst = onnxFiles.firstOrNull { it.name.contains("vector_estimator", ignoreCase = true) }
+        val supertonicVocoder = onnxFiles.firstOrNull { it.name.contains("vocoder", ignoreCase = true) }
+        val supertonicTtsJson = allFiles.firstOrNull { it.name.equals("tts.json", ignoreCase = true) }
+        val supertonicUnicodeIdx = allFiles.firstOrNull {
+            it.name.equals("unicode_indexer.bin", ignoreCase = true) ||
+                it.name.equals("unicode_indexer.json", ignoreCase = true)
+        }
+        val supertonicVoiceBin = allFiles.firstOrNull {
+            val lower = it.name.lowercase(Locale.US)
+            lower == "voice.bin" || (lower.endsWith(".bin") && "voice" in lower && lower != "voices.bin")
+        }
+        val isSupertonic = supertonicDuration != null &&
+            supertonicTextEnc != null &&
+            supertonicVectorEst != null &&
+            supertonicVocoder != null &&
+            supertonicTtsJson != null &&
+            supertonicUnicodeIdx != null &&
+            supertonicVoiceBin != null
+
+        if (isSupertonic) {
+            validateJsonFile(supertonicTtsJson!!, "tts.json")
+            val unicodeIdxFile = supertonicUnicodeIdx!!
+            if (unicodeIdxFile.name.endsWith(".json", ignoreCase = true)) {
+                validateJsonFile(unicodeIdxFile, "unicode_indexer.json")
+            } else if (!unicodeIdxFile.isFile || unicodeIdxFile.length() !in 64L..MAX_JSON_BYTES) {
+                throw IOException("unicode_indexer.bin is missing, empty, or too large.")
+            }
+            validateVoicesBin(supertonicVoiceBin!!)
+            val modelRel = supertonicDuration!!.relativeTo(dir).invariantSeparatorsPath
+            val vocoderRel = supertonicVocoder!!.relativeTo(dir).invariantSeparatorsPath
+            val textEncRel = supertonicTextEnc!!.relativeTo(dir).invariantSeparatorsPath
+            val vectorEstRel = supertonicVectorEst!!.relativeTo(dir).invariantSeparatorsPath
+            val ttsJsonRel = supertonicTtsJson.relativeTo(dir).invariantSeparatorsPath
+            val unicodeIdxRel = unicodeIdxFile.relativeTo(dir).invariantSeparatorsPath
+            val voiceStyleRel = supertonicVoiceBin.relativeTo(dir).invariantSeparatorsPath
+            val durationInfo = inspectedByFile.getValue(supertonicDuration)
+            val languageTag = extractLanguageTag(durationInfo.metadata, "", supertonicDuration.name, sourceDisplayName)
+            val lowerSrc = sourceDisplayName.lowercase(Locale.US)
+            val displayName = when {
+                "supertonic-3" in lowerSrc || "supertonic_3" in lowerSrc -> "Supertonic 3 Multilingual"
+                "supertonic" in lowerSrc -> "Supertonic 2 Lite"
+                else -> extractDisplayName(durationInfo.metadata, "model", sourceDisplayName)
+            }
+            val speakerNames = extractSpeakerNames(allFiles, null)
+            val spec = buildSpecFromDir(
+                dir = dir,
+                engineType = CustomVoiceEngineType.SUPERTONIC,
+                modelFile = modelRel,
+                vocoderFile = vocoderRel,
+                voicesFile = "",
+                tokensFile = "",
+                lexiconFile = "",
+                dataDir = "",
+                dictDir = "",
+                ruleFsts = "",
+                noiseScale = 0.667f,
+                noiseScaleW = 0.8f,
+                lengthScale = 1.0f,
+                languageTag = languageTag,
+                textEncoderFile = textEncRel,
+                vectorEstimatorFile = vectorEstRel,
+                ttsJsonFile = ttsJsonRel,
+                unicodeIndexerFile = unicodeIdxRel,
+                voiceStyleFile = voiceStyleRel,
+            )
+            return PreparedVoice(
+                displayName = displayName,
+                engineType = CustomVoiceEngineType.SUPERTONIC,
+                languageTag = languageTag,
+                modelFile = modelRel,
+                vocoderFile = vocoderRel,
+                voicesFile = "",
+                tokensFile = "",
+                lexiconFile = "",
+                dataDir = "",
+                dictDir = "",
+                ruleFsts = "",
+                noiseScale = 0.667f,
+                noiseScaleW = 0.8f,
+                lengthScale = 1.0f,
+                textEncoderFile = textEncRel,
+                vectorEstimatorFile = vectorEstRel,
+                ttsJsonFile = ttsJsonRel,
+                unicodeIndexerFile = unicodeIdxRel,
+                voiceStyleFile = voiceStyleRel,
+                speakerNames = speakerNames,
+                spec = spec,
+            )
+        }
+
         // Locate or generate tokens.txt (supporting standard Piper .onnx.json files).
         var tokensFile = allFiles.firstOrNull { it.name.equals("tokens.txt", ignoreCase = true) }
         val piperJsonFile = allFiles.firstOrNull {
@@ -908,9 +1408,11 @@ internal object CustomVoices {
         var piperLengthScale = 1.0f
         var piperLanguage = ""
         var piperUsesEspeak = false
+        var parsedPiperJson: JSONObject? = null
 
         if (piperJsonFile != null && piperJsonFile.length() in 16L..MAX_JSON_BYTES) {
             val parsedPiper = runCatching { JSONObject(piperJsonFile.readText(Charsets.UTF_8)) }.getOrNull()
+            parsedPiperJson = parsedPiper
             if (parsedPiper != null) {
                 parsedPiper.optJSONObject("inference")?.let { inf ->
                     piperNoiseScale = inf.optDouble("noise_scale", 0.667).toFloat().coerceIn(0.01f, 2.0f)
@@ -1013,7 +1515,7 @@ internal object CustomVoices {
             "piper" in metaComment ||
             metaVoice.isNotBlank() ||
             piperUsesEspeak ||
-            engineType == CustomVoiceEngineType.KOKORO ||
+            (engineType == CustomVoiceEngineType.KOKORO && lexiconFiles.isEmpty()) ||
             engineType == CustomVoiceEngineType.KITTEN
 
         if (requiresEspeak && espeakDir == null) {
@@ -1022,17 +1524,23 @@ internal object CustomVoices {
             )
         }
 
+        val languageTag = extractLanguageTag(primaryInfo.metadata, piperLanguage, primaryModel.name, sourceDisplayName)
+        val displayName = extractDisplayName(primaryInfo.metadata, primaryModel.name, sourceDisplayName)
+        val speakerNames = extractSpeakerNames(allFiles, parsedPiperJson, primaryInfo.metadata)
+
         val modelRel = primaryModel.relativeTo(dir).invariantSeparatorsPath
         val vocoderRel = vocoderModel?.relativeTo(dir)?.invariantSeparatorsPath.orEmpty()
         val voicesRel = voicesBin?.relativeTo(dir)?.invariantSeparatorsPath.orEmpty()
         val tokensRel = tokensFile.relativeTo(dir).invariantSeparatorsPath
-        val lexiconRel = lexiconFiles.joinToString(",") { it.relativeTo(dir).invariantSeparatorsPath }
+        val rawLexicons = lexiconFiles.map { it.relativeTo(dir).invariantSeparatorsPath }
+        val orderedLexicons = if (engineType == CustomVoiceEngineType.KOKORO) {
+            orderKokoroLexicons(rawLexicons, languageTag)
+        } else rawLexicons
+        val lexiconRel = orderedLexicons.joinToString(",")
         val dataDirRel = espeakDir?.relativeTo(dir)?.invariantSeparatorsPath.orEmpty()
         val dictDirRel = dictDir?.relativeTo(dir)?.invariantSeparatorsPath.orEmpty()
-        val ruleFstsRel = fstFiles.joinToString(",") { it.relativeTo(dir).invariantSeparatorsPath }
-
-        val languageTag = extractLanguageTag(primaryInfo.metadata, piperLanguage, primaryModel.name, sourceDisplayName)
-        val displayName = extractDisplayName(primaryInfo.metadata, primaryModel.name, sourceDisplayName)
+        val rawFsts = fstFiles.map { it.relativeTo(dir).invariantSeparatorsPath }
+        val ruleFstsRel = filterRuleFsts(rawFsts, engineType, languageTag).joinToString(",")
 
         val spec = buildSpecFromDir(
             dir = dir,
@@ -1066,6 +1574,7 @@ internal object CustomVoices {
             noiseScale = piperNoiseScale,
             noiseScaleW = piperNoiseScaleW,
             lengthScale = piperLengthScale,
+            speakerNames = speakerNames,
             spec = spec,
         )
     }
@@ -1089,6 +1598,7 @@ internal object CustomVoices {
                     ("tokens" in inputsLower || "input_ids" in inputsLower || "style" in inputsLower)
             CustomVoiceEngineType.MATCHA ->
                 "matcha" in modelType || ("x" in inputsLower && ("x_length" in inputsLower || "x_lengths" in inputsLower))
+            CustomVoiceEngineType.SUPERTONIC -> true
         }
         val hasAudioOutput = outputsLower.any {
             it == "y" || it == "output" || it == "audio" || it == "mel" || "wav" in it || "audio" in it
@@ -1164,6 +1674,75 @@ internal object CustomVoices {
         }
     }
 
+    private fun validateJsonFile(file: File, label: String) {
+        if (!file.isFile || file.length() < 2L || file.length() > MAX_JSON_BYTES) {
+            throw IOException("$label is missing, empty, or too large.")
+        }
+        val text = file.readText(Charsets.UTF_8).trim()
+        val ok = (text.startsWith("{") && runCatching { JSONObject(text) }.isSuccess) ||
+            (text.startsWith("[") && runCatching { JSONArray(text) }.isSuccess)
+        if (!ok) {
+            throw IOException("$label is corrupted or not valid JSON.")
+        }
+    }
+
+    private fun extractSpeakerNames(
+        allFiles: List<File>,
+        piperJson: JSONObject?,
+        onnxMetadata: Map<String, String> = emptyMap(),
+    ): List<String> {
+        // Prefer ONNX metadata speaker_names / id2speaker when embedded by sherpa-onnx add_meta_data.py.
+        onnxMetadata["speaker_names"]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            val parsed = if (raw.startsWith("[")) {
+                runCatching {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf(String::isNotEmpty) }
+                }.getOrDefault(emptyList())
+            } else {
+                raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            }
+            if (parsed.isNotEmpty()) return parsed
+        }
+        onnxMetadata["id2speaker"]?.trim()?.takeIf { it.startsWith("{") }?.let { raw ->
+            val parsed = runCatching {
+                val obj = JSONObject(raw)
+                val pairs = mutableListOf<Pair<Int, String>>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val id = k.toIntOrNull() ?: continue
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotEmpty()) pairs += id to v
+                }
+                pairs.sortedBy { it.first }.map { it.second }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val speakerIdMap = piperJson?.optJSONObject("speaker_id_map")
+        if (speakerIdMap != null && speakerIdMap.length() > 0) {
+            val entries = mutableListOf<Pair<Int, String>>()
+            val keys = speakerIdMap.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val id = speakerIdMap.optInt(name, -1)
+                if (id >= 0 && name.isNotBlank()) entries += id to name
+            }
+            if (entries.isNotEmpty()) {
+                return entries.sortedBy { it.first }.map { it.second }
+            }
+        }
+        val speakersFile = allFiles.firstOrNull {
+            it.name.equals("speakers.txt", ignoreCase = true) || it.name.equals("voices.txt", ignoreCase = true)
+        }
+        if (speakersFile != null && speakersFile.length() in 1L..MAX_TOKENS_BYTES) {
+            val lines = runCatching {
+                speakersFile.readLines(Charsets.UTF_8).map { it.trim() }.filter { it.isNotEmpty() }
+            }.getOrDefault(emptyList())
+            if (lines.isNotEmpty()) return lines
+        }
+        return emptyList()
+    }
+
     private fun buildSpecFromDir(
         dir: File,
         engineType: CustomVoiceEngineType,
@@ -1179,13 +1758,27 @@ internal object CustomVoices {
         noiseScaleW: Float,
         lengthScale: Float,
         languageTag: String,
+        textEncoderFile: String = "",
+        vectorEstimatorFile: String = "",
+        ttsJsonFile: String = "",
+        unicodeIndexerFile: String = "",
+        voiceStyleFile: String = "",
     ): NativeVoiceValidationSpec {
         fun resolvePath(rel: String): String =
             if (rel.isBlank()) "" else File(dir, rel).absolutePath
 
-        fun resolveCsv(csv: String): String =
-            csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                .joinToString(",") { File(dir, it).absolutePath }
+        fun resolveLexiconCsv(csv: String): String {
+            val parts = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val ordered = if (engineType == CustomVoiceEngineType.KOKORO) {
+                orderKokoroLexicons(parts, languageTag)
+            } else parts
+            return ordered.joinToString(",") { File(dir, it).absolutePath }
+        }
+
+        fun resolveFstCsv(csv: String): String {
+            val parts = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            return filterRuleFsts(parts, engineType, languageTag).joinToString(",") { File(dir, it).absolutePath }
+        }
 
         val probe = when {
             languageTag.startsWith("zh", ignoreCase = true) -> "你好。"
@@ -1201,14 +1794,20 @@ internal object CustomVoices {
             vocoderPath = resolvePath(vocoderFile),
             voicesPath = resolvePath(voicesFile),
             tokensPath = resolvePath(tokensFile),
-            lexiconPath = resolveCsv(lexiconFile),
+            lexiconPath = resolveLexiconCsv(lexiconFile),
             dataDirPath = resolvePath(dataDir),
             dictDirPath = resolvePath(dictDir),
-            ruleFstsPath = resolveCsv(ruleFsts),
+            ruleFstsPath = resolveFstCsv(ruleFsts),
             noiseScale = noiseScale,
             noiseScaleW = noiseScaleW,
             lengthScale = lengthScale,
             sampleProbe = probe,
+            textEncoderPath = resolvePath(textEncoderFile),
+            vectorEstimatorPath = resolvePath(vectorEstimatorFile),
+            ttsJsonPath = resolvePath(ttsJsonFile),
+            unicodeIndexerPath = resolvePath(unicodeIndexerFile),
+            voiceStylePath = resolvePath(voiceStyleFile),
+            languageTag = languageTag,
         )
     }
 
@@ -1216,8 +1815,22 @@ internal object CustomVoices {
         val dir = voiceDirectory(context, voice.id)
         if (!dir.isDirectory) return false
         val model = safeResolveInside(dir, voice.modelFile) ?: return false
+        if (!model.isFile) return false
+        if (voice.engineType == CustomVoiceEngineType.SUPERTONIC) {
+            val required = listOf(
+                voice.textEncoderFile,
+                voice.vectorEstimatorFile,
+                voice.vocoderFile,
+                voice.ttsJsonFile,
+                voice.unicodeIndexerFile,
+                voice.voiceStyleFile,
+            )
+            return required.all { rel ->
+                rel.isNotBlank() && safeResolveInside(dir, rel)?.isFile == true
+            }
+        }
         val tokens = safeResolveInside(dir, voice.tokensFile) ?: return false
-        if (!model.isFile || !tokens.isFile) return false
+        if (!tokens.isFile) return false
         if (voice.vocoderFile.isNotBlank()) {
             val vocoder = safeResolveInside(dir, voice.vocoderFile) ?: return false
             if (!vocoder.isFile) return false
@@ -1273,7 +1886,11 @@ internal object CustomVoices {
         modelFileName: String,
         sourceDisplayName: String,
     ): String {
-        val rawStem = modelFileName.removeSuffix(".onnx")
+        val strippedModel = modelFileName.removeSuffix(".onnx")
+            .removeSuffix(".int8")
+            .removeSuffix(".fp16")
+            .removeSuffix(".quant")
+        val rawStem = strippedModel
             .takeUnless { it.equals("model", ignoreCase = true) || it.startsWith("model-steps-", ignoreCase = true) }
             ?: sourceDisplayName
                 .removeSuffix(".tar.bz2")
@@ -1349,6 +1966,12 @@ internal object CustomVoices {
                 put("noiseScale", voice.noiseScale.toDouble())
                 put("noiseScaleW", voice.noiseScaleW.toDouble())
                 put("lengthScale", voice.lengthScale.toDouble())
+                if (voice.textEncoderFile.isNotBlank()) put("textEncoderFile", voice.textEncoderFile)
+                if (voice.vectorEstimatorFile.isNotBlank()) put("vectorEstimatorFile", voice.vectorEstimatorFile)
+                if (voice.ttsJsonFile.isNotBlank()) put("ttsJsonFile", voice.ttsJsonFile)
+                if (voice.unicodeIndexerFile.isNotBlank()) put("unicodeIndexerFile", voice.unicodeIndexerFile)
+                if (voice.voiceStyleFile.isNotBlank()) put("voiceStyleFile", voice.voiceStyleFile)
+                if (voice.speakerNames.isNotEmpty()) put("speakerNames", JSONArray(voice.speakerNames))
             })
         }
         val target = catalogFile(context)

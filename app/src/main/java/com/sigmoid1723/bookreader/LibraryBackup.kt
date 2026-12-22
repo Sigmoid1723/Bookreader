@@ -169,7 +169,8 @@ internal object LibraryBackup {
                 .filter { it.bookId in activeIds && it.shelfId in shelfById }
             val bookmarks = library.books.allBookmarks().filter { it.bookId in activeIds }
             val highlights = library.books.allHighlights().filter { it.bookId in activeIds }
-            ExportSnapshot(activeBooks, shelves, shelfById, bookShelves, bookmarks, highlights)
+            val characters = library.books.allCharacters().filter { it.bookId in activeIds }
+            ExportSnapshot(activeBooks, shelves, shelfById, bookShelves, bookmarks, highlights, characters)
         }
 
         val readAloudPrefs = ReadAloudService.settings(context)
@@ -252,6 +253,20 @@ internal object LibraryBackup {
             })
         }
 
+        val charactersJson = JSONArray()
+        for (character in snapshot.characters) {
+            charactersJson.put(JSONObject().apply {
+                put("bookId", character.bookId)
+                put("canonicalKey", character.canonicalKey)
+                put("displayName", character.displayName)
+                put("aliases", character.aliases)
+                put("genderHint", character.genderHint)
+                put("dialogueCount", character.dialogueCount)
+                if (character.voicePreference != null) put("voicePreference", character.voicePreference)
+                put("pitchShift", character.pitchShift.toDouble())
+            })
+        }
+
         val preferencesJson = JSONObject().apply {
             put("appearance", JSONObject().apply {
                 put("size", appearance.percent)
@@ -303,6 +318,7 @@ internal object LibraryBackup {
             put("bookShelves", bookShelvesJson)
             put("bookmarks", bookmarksJson)
             put("highlights", highlightsJson)
+            if (charactersJson.length() > 0) put("characters", charactersJson)
             put("preferences", preferencesJson)
         }
 
@@ -565,6 +581,22 @@ internal object LibraryBackup {
                             )
                         }
                         restoredHighlightsCount += 1
+                    }
+
+                    for (character in parsed.characters) {
+                        if (character.bookId !in restoredBookIds) continue
+                        library.books.insertCharacterIfAbsent(
+                            BookCharacter(
+                                bookId = character.bookId,
+                                canonicalKey = character.canonicalKey,
+                                displayName = character.displayName,
+                                aliases = character.aliases,
+                                genderHint = character.genderHint,
+                                dialogueCount = character.dialogueCount,
+                                voicePreference = character.voicePreference,
+                                pitchShift = character.pitchShift,
+                            )
+                        )
                     }
                 }
             }
@@ -834,6 +866,26 @@ internal object LibraryBackup {
 
         val preferences = root.optJSONObject("preferences")?.let { parsePreferences(it) }
 
+        val characters = mutableListOf<BackupCharacter>()
+        val charactersArr = root.optJSONArray("characters") ?: JSONArray()
+        for (i in 0 until charactersArr.length()) {
+            val obj = charactersArr.optJSONObject(i) ?: continue
+            val bookId = obj.optString("bookId", "").trim()
+            val canonicalKey = obj.optString("canonicalKey", "").trim()
+            val displayName = obj.optString("displayName", "").trim()
+            if (bookId !in seenBookIds || canonicalKey.isEmpty() || displayName.isEmpty()) continue
+            characters += BackupCharacter(
+                bookId = bookId,
+                canonicalKey = canonicalKey,
+                displayName = displayName,
+                aliases = obj.optString("aliases", ""),
+                genderHint = obj.optString("genderHint", VoiceGender.NEUTRAL.name),
+                dialogueCount = obj.optInt("dialogueCount", 0).coerceAtLeast(0),
+                voicePreference = obj.optNullableString("voicePreference"),
+                pitchShift = obj.optDouble("pitchShift", 1.0).toFloat().coerceIn(0.6f, 1.5f),
+            )
+        }
+
         return ParsedBackup(
             schemaVersion = schemaVersion,
             appVersion = appVersion,
@@ -844,6 +896,7 @@ internal object LibraryBackup {
             bookmarks = bookmarks,
             highlights = highlights,
             preferences = preferences,
+            characters = characters,
         )
     }
 
@@ -935,6 +988,7 @@ internal object LibraryBackup {
         val bookShelves: List<BookShelf>,
         val bookmarks: List<Bookmark>,
         val highlights: List<Highlight>,
+        val characters: List<BookCharacter> = emptyList(),
     )
 
     private data class BackupBook(
@@ -999,6 +1053,17 @@ internal object LibraryBackup {
         val floatingPlaybackY: Float?,
     )
 
+    private data class BackupCharacter(
+        val bookId: String,
+        val canonicalKey: String,
+        val displayName: String,
+        val aliases: String,
+        val genderHint: String,
+        val dialogueCount: Int,
+        val voicePreference: String?,
+        val pitchShift: Float,
+    )
+
     private data class ParsedBackup(
         val schemaVersion: Int,
         val appVersion: String,
@@ -1009,6 +1074,7 @@ internal object LibraryBackup {
         val bookmarks: List<BackupBookmark>,
         val highlights: List<BackupHighlight>,
         val preferences: BackupPreferences?,
+        val characters: List<BackupCharacter> = emptyList(),
     )
 }
 

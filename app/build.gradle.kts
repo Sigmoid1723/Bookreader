@@ -23,8 +23,8 @@ android {
         applicationId = "com.sigmoid1723.bookreader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.2.3"
+        versionCode = 18
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -136,6 +136,7 @@ dependencies {
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("me.zhanghai.android.libarchive:library:1.1.6")
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation("org.apache.commons:commons-compress:1.27.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

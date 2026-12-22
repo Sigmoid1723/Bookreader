@@ -32,10 +32,56 @@ internal enum class SleepTimer(val label: String, val minutes: Int = 0) {
 internal object ReadAloudPrefs {
     const val SLEEP_FADE_OUT = "sleep_fade_out"
     const val SMART_RESUME = "smart_resume"
+    const val CLARA_PROMPT_DISMISSED = "clara_prompt_dismissed"
+    const val DEFAULT_NARRATOR_VOICE = "default_narrator_voice"
 
     fun pausedAtKey(bookId: String) = "paused_at_$bookId"
     fun listeningSectionKey(bookId: String) = "listening_section_$bookId"
     fun readingSectionKey(bookId: String) = "reading_section_$bookId"
+    fun liveCastEnabledKey(bookId: String) = "live_cast_enabled_$bookId"
+    fun liveCastScannedKey(bookId: String) = "live_cast_scanned_$bookId"
+
+    internal fun resolveNarratorPreference(perBookPref: String?, defaultPref: String?): String? =
+        perBookPref?.takeIf { it.isNotBlank() } ?: defaultPref?.takeIf { it.isNotBlank() }
+
+    fun isClaraPromptDismissed(context: Context): Boolean =
+        ReadAloudService.settings(context).getBoolean(CLARA_PROMPT_DISMISSED, false)
+
+    fun setClaraPromptDismissed(context: Context, dismissed: Boolean) {
+        ReadAloudService.settings(context).edit().putBoolean(CLARA_PROMPT_DISMISSED, dismissed).apply()
+    }
+
+    fun getDefaultNarratorVoice(context: Context): String? =
+        ReadAloudService.settings(context).getString(DEFAULT_NARRATOR_VOICE, null)?.takeIf { it.isNotBlank() }
+
+    fun setDefaultNarratorVoice(context: Context, preference: String?) {
+        val prefs = ReadAloudService.settings(context)
+        val normalized = preference?.takeIf { it.isNotBlank() }
+        prefs.edit().apply {
+            if (normalized != null) putString(DEFAULT_NARRATOR_VOICE, normalized)
+            else remove(DEFAULT_NARRATOR_VOICE)
+        }.apply()
+    }
+
+    fun effectiveNarratorVoice(context: Context, bookId: String): String? =
+        resolveNarratorPreference(
+            ReadAloudService.settings(context).getString(speechVoiceKey(bookId), null),
+            getDefaultNarratorVoice(context),
+        )
+
+    fun isLiveCastEnabled(context: Context, bookId: String): Boolean =
+        ReadAloudService.settings(context).getBoolean(liveCastEnabledKey(bookId), false)
+
+    fun setLiveCastEnabled(context: Context, bookId: String, enabled: Boolean) {
+        ReadAloudService.settings(context).edit().putBoolean(liveCastEnabledKey(bookId), enabled).apply()
+    }
+
+    fun isLiveCastScanned(context: Context, bookId: String): Boolean =
+        ReadAloudService.settings(context).getBoolean(liveCastScannedKey(bookId), false)
+
+    fun setLiveCastScanned(context: Context, bookId: String, scanned: Boolean) {
+        ReadAloudService.settings(context).edit().putBoolean(liveCastScannedKey(bookId), scanned).apply()
+    }
 
     fun isSleepFadeOutEnabled(context: Context): Boolean =
         ReadAloudService.settings(context).getBoolean(SLEEP_FADE_OUT, true)
@@ -256,6 +302,7 @@ internal class SleepTimerSpeechEngine(
 
     override fun speak(requestId: RequestId, text: String, language: Language?) {
         // Readium publishes the new utterance before requesting speech. Let its location flow update first.
+        pending?.cancel()
         pending = scope.launch {
             val offset = prepare(text) ?: return@launch
             shifted = requestId to offset

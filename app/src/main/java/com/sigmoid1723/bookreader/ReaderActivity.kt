@@ -43,6 +43,7 @@ import androidx.core.view.isVisible
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
@@ -255,6 +256,7 @@ class ReaderActivity : FragmentActivity() {
         ActivityResultContracts.CreateDocument(ExportFormat.PLAIN_TEXT.mimeType)
     ) { uri -> finishExportToUri(uri, ExportFormat.PLAIN_TEXT) }
     private var voiceDialogSource by mutableStateOf<VoiceDialogSource?>(null)
+    private var liveCastDialogOpen by mutableStateOf(false)
     private var pickingCustomVoice by mutableStateOf(false)
     private var appearance by mutableStateOf(Appearance())
     private var bookLength by mutableStateOf<BookReadingLength?>(null)
@@ -1058,7 +1060,12 @@ class ReaderActivity : FragmentActivity() {
             if (state.bookId == selected.id && state.status == SpeechStatus.ERROR && fullScreen) updateFullScreen(false)
             val status = if (state.bookId == selected.id) state.status else SpeechStatus.IDLE
             val active = status in listOf(SpeechStatus.PLAYING, SpeechStatus.PAUSED)
-            Triple(status, if (active) state.passage else null, if (active) state.wordOffset else 0)
+            val passage = when {
+                active -> state.passage
+                status == SpeechStatus.LOADING -> state.pendingPassage
+                else -> null
+            }
+            Triple(status, passage, if (active) state.wordOffset else 0)
         }.distinctUntilChanged().combine(snapshotFlow { appearance.secondary }) { (status, passage, offset), accent ->
             SpeechFollowUpdate(status, passage, offset, accent)
         }.collect { (status, passage, offset, accent) ->
@@ -1989,9 +1996,17 @@ class ReaderActivity : FragmentActivity() {
         val opened = publication
         val hasText = selected != null && selected.format !in BookFormats.comics
         LaunchedEffect(searchActive) {
-            updateSpeechDecoration(ReadAloudService.state.value.takeIf {
+            val target = ReadAloudService.state.value.takeIf {
                 selected != null && it.isListeningTo(selected)
-            }?.passage, appearance.secondary)
+            }?.let { state ->
+                when (state.status) {
+                    SpeechStatus.PLAYING, SpeechStatus.PAUSED -> state.passage
+                    SpeechStatus.LOADING -> state.pendingPassage
+                    else -> null
+                }
+            }
+            updateSpeechDecoration(target, appearance.secondary)
+            decorated = target.takeUnless { searchActive }
         }
         LaunchedEffect(searchSelection, searchActive) {
             val selection = searchSelection
@@ -2236,6 +2251,42 @@ class ReaderActivity : FragmentActivity() {
                 ResumeListeningChip(target) { resumeSavedNarration(selected, status) }
             }
         }
+        val castCharacters by remember(selected.id) {
+            library.books.observeCharacters(selected.id)
+        }.collectAsState(initial = emptyList())
+        val activeSpeaker = speech.activeSpeaker.takeIf { speech.bookId == selected.id && status == SpeechStatus.PLAYING }
+        val activeVoiceLabel = speech.activeVoiceLabel.takeIf { speech.bookId == selected.id && status == SpeechStatus.PLAYING }
+        val liveCastEnabled = remember(selected.id, liveCastDialogOpen, castCharacters.size) {
+            ReadAloudPrefs.isLiveCastEnabled(this@ReaderActivity, selected.id)
+        }
+        Surface(
+            onClick = { liveCastDialogOpen = true },
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = if (liveCastEnabled && castCharacters.isNotEmpty()) colors.primaryContainer else colors.surfaceContainerLow,
+            contentColor = if (liveCastEnabled && castCharacters.isNotEmpty()) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            border = BorderStroke(
+                1.dp,
+                if (liveCastEnabled && castCharacters.isNotEmpty()) colors.primary.copy(alpha = 0.45f)
+                else colors.outlineVariant,
+            ),
+        ) {
+            val label = when {
+                liveCastEnabled && castCharacters.isNotEmpty() && status == SpeechStatus.PLAYING -> {
+                    val who = activeSpeaker ?: "Narrator"
+                    "Live Cast · $who${activeVoiceLabel?.let { " · $it" }.orEmpty()}"
+                }
+                liveCastEnabled && castCharacters.isNotEmpty() -> "Live Cast · ${castCharacters.size} voices"
+                else -> "Live Cast"
+            }
+            Text(
+                label,
+                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (enabled && timer != SleepTimer.OFF) {
             var timerOpen by remember { mutableStateOf(false) }
             Surface(
@@ -2273,6 +2324,84 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         if (voiceDialogSource == VoiceDialogSource.TOOLBAR) BookVoiceDialog(selected)
+        if (liveCastDialogOpen) BookLiveCastDialog(selected)
+        var claraDismissed by remember { mutableStateOf(ReadAloudPrefs.isClaraPromptDismissed(this@ReaderActivity)) }
+        var hasCustomVoices by remember(voiceDialogSource, liveCastDialogOpen) {
+            mutableStateOf(CustomVoices.list(this@ReaderActivity).isNotEmpty())
+        }
+        var installingClara by remember { mutableStateOf(false) }
+        var claraStatus by remember { mutableStateOf<String?>(null) }
+        var claraError by remember { mutableStateOf<String?>(null) }
+        fun installClaraUris(uris: List<Uri>) {
+            if (uris.isEmpty() || installingClara) return
+            installingClara = true
+            claraStatus = null
+            claraError = null
+            lifecycleScope.launch {
+                try {
+                    val installed = CustomVoices.install(this@ReaderActivity, uris)
+                    val pref = installed.preferenceValue(0)
+                    ReadAloudPrefs.setDefaultNarratorVoice(this@ReaderActivity, pref)
+                    ReadAloudPrefs.setClaraPromptDismissed(this@ReaderActivity, true)
+                    ReadAloudService.settings(this@ReaderActivity).edit()
+                        .putString(speechVoiceKey(selected.id), pref)
+                        .apply()
+                    if (ReadAloudService.state.value.bookId == selected.id) {
+                        ReadAloudService.send(this@ReaderActivity, selected.id, SpeechCommand.VOICE)
+                    }
+                    hasCustomVoices = true
+                    claraDismissed = true
+                    claraStatus = "Installed “${installed.name}” — set as default narrator."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    claraError = e.message ?: "This voice file is invalid and was not installed."
+                } finally {
+                    installingClara = false
+                }
+            }
+        }
+        val claraPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            pickingCustomVoice = false
+            installClaraUris(uris)
+        }
+        if (!enabled && !hasCustomVoices && !claraDismissed) {
+            ClaraSetupPromptCard(
+                installing = installingClara,
+                onDownload = { CustomVoices.openVoicePackDownload(this@ReaderActivity, CustomVoices.DEFAULT_CLARA_PACK.downloadUrl) },
+                onImport = {
+                    val override = CustomVoices.voiceImportOverride
+                    if (override != null) {
+                        override()?.let(::installClaraUris)
+                    } else {
+                        pickingCustomVoice = true
+                        claraPicker.launch(CustomVoices.PICKER_MIME_TYPES)
+                    }
+                },
+                onMorePacks = { voiceDialogSource = VoiceDialogSource.TOOLBAR },
+                onDismiss = {
+                    claraDismissed = true
+                    ReadAloudPrefs.setClaraPromptDismissed(this@ReaderActivity, true)
+                },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            )
+        }
+        claraStatus?.let {
+            Text(
+                it,
+                Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.primary,
+            )
+        }
+        claraError?.let {
+            Text(
+                it,
+                Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+            )
+        }
     }
 
     @Composable
@@ -2290,6 +2419,23 @@ class ReaderActivity : FragmentActivity() {
         var choosingCustomSpeed by remember { mutableStateOf(false) }
         var choosingTimer by remember { mutableStateOf(false) }
         val canNavigate = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
+        val dockCastChars by remember(selected.id) {
+            library.books.observeCharacters(selected.id)
+        }.collectAsState(initial = emptyList())
+        val dockLiveSpeaking by remember(selected.id) {
+            ReadAloudService.state.map {
+                if (it.bookId == selected.id && it.status == SpeechStatus.PLAYING) {
+                    it.activeSpeaker to it.activeVoiceLabel
+                } else null
+            }.distinctUntilChanged()
+        }.collectAsState(initial = null)
+        val dockCastEnabled = remember(selected.id, liveCastDialogOpen, dockCastChars.size) {
+            ReadAloudPrefs.isLiveCastEnabled(this@ReaderActivity, selected.id)
+        }
+        val showLiveSpeakerInPill = status == SpeechStatus.PLAYING && dockCastEnabled && dockCastChars.isNotEmpty()
+        val liveSpeakerText = dockLiveSpeaking?.first ?: "Narrator"
+        val liveVoiceText = dockLiveSpeaking?.second
+        val liveBadgeText = if (!liveVoiceText.isNullOrBlank()) "$liveSpeakerText · $liveVoiceText" else liveSpeakerText
         val accent = LocalAccent.current
         val chipShape = RoundedCornerShape(8.dp)
         Box(Modifier.padding(10.dp)) {
@@ -2302,6 +2448,8 @@ class ReaderActivity : FragmentActivity() {
                     contentDescription = "Playback controls"
                     stateDescription = when {
                         menuOpen -> "Expanded"
+                        showLiveSpeakerInPill && countdown != null -> "Collapsed, speaking $liveBadgeText, sleep timer $countdown"
+                        showLiveSpeakerInPill -> "Collapsed, speaking $liveBadgeText"
                         countdown != null -> "Collapsed, sleep timer $countdown"
                         timer != SleepTimer.OFF -> "Collapsed, sleep timer ${timer.label}"
                         else -> "Collapsed"
@@ -2335,6 +2483,16 @@ class ReaderActivity : FragmentActivity() {
                             null,
                             Modifier.size(20.dp),
                             tint = ComposeColor.White,
+                        )
+                    }
+                    if (showLiveSpeakerInPill) {
+                        Text(
+                            liveBadgeText,
+                            modifier = Modifier.widthIn(max = if (countdown != null) 125.dp else 185.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ComposeColor.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (countdown != null) {
@@ -2536,6 +2694,41 @@ class ReaderActivity : FragmentActivity() {
                                     }
                                 }
                             }
+                            Surface(
+                                onClick = {
+                                    menuOpen = false
+                                    liveCastDialogOpen = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = ComposeColor.Black.copy(alpha = .22f),
+                                contentColor = ComposeColor.White,
+                                border = if (showLiveSpeakerInPill) BorderStroke(1.dp, accent.lightBrand.copy(alpha = .65f)) else null,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        when {
+                                            showLiveSpeakerInPill -> "Speaking: $liveBadgeText"
+                                            dockCastEnabled && dockCastChars.isNotEmpty() -> "Live Cast · ${dockCastChars.size} voices"
+                                            else -> "Live Cast"
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ComposeColor.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "Manage",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accent.lightBrand,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2733,7 +2926,7 @@ class ReaderActivity : FragmentActivity() {
             if (excerpt.length < text.length) excerpt.substringBeforeLast(' ') else excerpt
         }
         SpeechVoiceDialog(
-            preferred = prefs.getString(key, null), sample = sample, speed = speechSpeed,
+            preferred = ReadAloudPrefs.effectiveNarratorVoice(this, selected.id), sample = sample, speed = speechSpeed,
             initialLanguage = initialSpeech?.language ?: publication?.metadata?.language?.locale ?: Locale.getDefault(),
             bookLanguage = {
                 if (selected.format == "PDF" && initialSpeech?.language == null) {
@@ -2747,6 +2940,16 @@ class ReaderActivity : FragmentActivity() {
                 prefs.edit().apply {
                     if (voice != null) putString(key, voice) else remove(key)
                 }.apply()
+                if (voice == null) {
+                    if (ReadAloudPrefs.getDefaultNarratorVoice(this) != null) {
+                        ReadAloudPrefs.setDefaultNarratorVoice(this, null)
+                    }
+                } else if (ReadAloudPrefs.getDefaultNarratorVoice(this) == null) {
+                    val chosen = CustomVoices.findValid(this, voice)
+                    if (chosen?.engineType == CustomVoiceEngineType.SUPERTONIC) {
+                        ReadAloudPrefs.setDefaultNarratorVoice(this, voice)
+                    }
+                }
                 if (speech.value.bookId == selected.id) ReadAloudService.send(this, selected.id, SpeechCommand.VOICE)
                 voiceDialogSource = null
             },
@@ -2761,6 +2964,45 @@ class ReaderActivity : FragmentActivity() {
                 } else true
             },
             onPickingFileChanged = { pickingCustomVoice = it },
+            onOpenCast = {
+                voiceDialogSource = null
+                liveCastDialogOpen = true
+            },
+        )
+    }
+
+    @Composable
+    private fun BookLiveCastDialog(selected: Book) {
+        val speech = ReadAloudService.state
+        val initialSpeech = remember(selected.id) { speech.value.takeIf { it.bookId == selected.id } }
+        val bookLocale = remember(selected.id, initialSpeech?.language) {
+            initialSpeech?.language ?: publication?.metadata?.language?.locale ?: Locale.getDefault()
+        }
+        LiveCastDialog(
+            book = selected,
+            library = library,
+            bookLocale = bookLocale,
+            speed = speechSpeed,
+            pauseNarration = {
+                val state = ReadAloudService.state
+                val current = state.value
+                if (current.bookId == selected.id && current.status == SpeechStatus.PLAYING) {
+                    ReadAloudService.send(this, selected.id, SpeechCommand.PAUSE)
+                    withTimeoutOrNull(3_000) {
+                        state.first { it.bookId != selected.id || it.status != SpeechStatus.PLAYING }
+                    } != null
+                } else true
+            },
+            onOpenVoiceDialog = {
+                voiceDialogSource = VoiceDialogSource.TOOLBAR
+            },
+            onCastChanged = {
+                if (speech.value.bookId == selected.id) {
+                    ReadAloudService.send(this, selected.id, SpeechCommand.CAST)
+                }
+            },
+            onPickingFileChanged = { pickingCustomVoice = it },
+            onDismiss = { liveCastDialogOpen = false },
         )
     }
 
