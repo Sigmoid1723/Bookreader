@@ -7,4 +7,15 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
-
+*.p12
+.env
+.env.*
+*.apk
+*.aab
+*.ap_
+*.hprof
+*.log
+captures/
+.cxx/
+.externalNativeBuild/
+.DS_Store

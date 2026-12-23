@@ -2,7 +2,7 @@
 
 ## App Identity
 - **Developer / Publisher Name:** Pineshelf Press
-- **Package Name (`applicationId`):** `com.pineshelfpress.bookreader`
+- **Package Name (`applicationId`):** `com.sigmoid1723.bookreader`
 - **App Name (30 chars max):** `Bookreader` *(or `Bookreader: EPUB, PDF & Audio` — 29 chars)*
 - **Category:** Books & Reference
 - **Tags:** Books & Reference, E-Book Reader, Offline
@@ -22,28 +22,29 @@ READ YOUR BOOKS OFFLINE
 • Import DRM-free MOBI, AZW, AZW3, PRC and PalmDOC books using uncompressed or PalmDOC-compressed text
 • Read CBZ, CBR, CB7 and CBT comics with full-page artwork and bookmarks
 • Import one or many books at once from your device or cloud document providers, or open supported files directly from Android file managers
-• Automatic cover previews on the shelf, stars, sorting (Last read, Recently added, Title, Author, Most read), and library search
+• Automatic cover previews on the shelf, stars, custom shelves, reading status filters, metadata editing, sorting (Last read, Recently added, Title, Author, Most read), Quick play, and library search
 • Try the bundled offline sample book (The Lion and the Mouse) right away on an empty shelf
 
-LISTEN WITH BACKGROUND READ-ALOUD
-• Uses your device's installed Android offline speech engine—continues reading with the screen off or while using other apps
-• Tap any word on the page to start listening from its sentence, with live sentence highlighting that follows across pages
-• Floating playback dock with pause/resume, previous/next sentence controls, and 0.5× to 2× speed
-• Browse, search, and preview installed offline voices and save a voice per book
-• Sleep timer (15, 30, or 60 minutes, plus End of chapter for books with a table of contents)
+LISTEN WITH BACKGROUND READ-ALOUD, NEURAL TTS & LIVE CAST
+• Uses your device's installed Android offline speech engine or custom offline neural TTS packs (Kokoro-82M, Supertonic, KittenTTS, and Piper/VITS via Sherpa-ONNX)
+• Continues reading with the screen off or while using other apps
+• Live Cast scans books offline to detect characters and assigns unique per-character voices with a narrator fallback
+• Tap any word on the page to start listening from its sentence, with centered live sentence highlighting that follows across pages
+• Floating playback dock with pause/resume, previous/next sentence controls, 0.5×–2× quick presets, and custom speed up to 5×
+• Browse, search, and preview installed offline voices and speaker profiles, and save a voice per book
+• Sleep timer (15, 30, or 60 minutes, plus End of chapter) with volume fade-out and smart resume rewind
 • Automatically pauses for incoming phone calls and resumes afterward
-• Full lock-screen and media notification controls, with a one-tap Close app action
+• Full lock-screen and media notification controls with live progress/ETA and a one-tap Close app action
 
 SCANNED PDF OCR (ON-DEVICE)
 • Automatically recognizes Latin-script text on scanned PDF pages offline so you can listen, tap sentences, and highlight passages without uploading anything
 
 COMFORTABLE READING CONTROLS
 • Paged or Continuous scroll modes for all formats
-• System, Light, and Dark modes plus 5 customizable Primary and Secondary color accents (Pine, Indigo, Plum, Walnut, Slate)
-• Publisher default, bundled offline Noto Serif, and Noto Sans fonts, with 75%–200% font scaling
-• Independent "Invert page colors" switch for PDF dark reading
-• Offline Find in book search across text formats and selectable PDFs
-• Multiple saved bookmarks per book that stay anchored across font-size and layout changes
+• System, Light, and Dark modes plus 8 WCAG-AA verified Primary and Secondary accent palettes (Pine, Teal, Indigo, Plum, Crimson, Walnut, Olive, Slate) with theme-aware launcher icons
+• Independent Light, Dark, or Warm (sepia) page tone for reflowable books and "Invert page colors" for PDFs
+• Publisher default, bundled offline Noto Serif, Crimson Text, Noto Sans, and Atkinson Hyperlegible fonts, plus custom .ttf/.otf fonts, line spacing, margins, and 75%–200% scaling
+• Offline Find in book search, anchored bookmarks, 5-color highlights & notes (with Markdown/TXT export), progress scrubber with jump history, and offline .zip backup & restore
 
 ## Store Assets Checklist
 - **App Icon (512 × 512 PNG):** `playstore/icon-512x512.png`
